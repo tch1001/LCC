@@ -135,7 +135,7 @@ theorem compileWide_behaviors [ExternalCalls] (h : Execution opts name text c) {
         b = .Terminates t r) ∧
       ∀ b, ProgramBehaves (Asm.semantics p') b ↔ b = .Terminates t r := by
   obtain ⟨passes, unit, h₁, h₂, h₃⟩ := compileWide_iff.mp compiled
-  have csem := wideUnit_behaviors unit hX (.inr hP) (h.unit_linked passes hX.natural run)
+  have csem := wideUnit_behaviors unit hX (.inr hP) (h.unit_linked passes hX.natural hX.local_ run)
   exact ⟨h₂, h₃, csem, traceResult_behaviors h₁ csem⟩
 
 /-! ## Models that do not look at declared types -/

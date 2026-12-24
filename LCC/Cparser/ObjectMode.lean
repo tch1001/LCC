@@ -74,6 +74,16 @@ theorem eval_cast {t e u} : eval τ Γ m (.mk (.ECast t e) u) = (do
   · rw [eval, Objects.eval]
   · rw [eval, Temp.eval]
 
+theorem eval_compound {t i u} : eval τ Γ m (.mk (.ECompound t i) u) = (do
+    guard τ
+    let n := Γ.names.size (← Γ.names.type t)
+    let (m, b) := Mem.alloc m 0 n
+    let (_, m, X) ← Temp.initial Γ (Temp.Ctx.only Γ b n) m (.mk (.EVar Temp.origin) t) i
+    return (.place b POfs.zero, m, Temp.mark b :: settle X)) := by
+  cases τ
+  · rw [eval, Objects.eval] <;> intros <;> first | rfl | contradiction
+  · rw [eval, Temp.eval]; rfl
+
 theorem eval_call {f args u} : eval τ Γ m (.mk (.ECall f args) u) = (do
     let t ← Γ.type f
     match result τ t with

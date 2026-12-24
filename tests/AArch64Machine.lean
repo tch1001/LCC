@@ -1,0 +1,107 @@
+/- Run with lake env lean tests/AArch64Machine.lean
+
+   Axioms of the theorems about the A64 machine, and encodings of single
+   instructions against words that LLVM's assembler produces for the text in
+   the comments. -/
+import LCC.AArch64.Executable
+import LCC.AArch64.Machine.CopyStep
+import LCC.AArch64.Machine.ExtraStep
+
+namespace LCC.AArch64
+
+#print axioms Machine.decode_encode
+#print axioms Machine.instruction_step
+#print axioms Machine.copy_step
+#print axioms Machine.extra_step
+#print axioms Machine.machine_forward
+#print axioms Machine.load_loaded
+#print axioms MachineBackend.machine_backward
+#print axioms MachineBackend.behavior_improves
+#print axioms MachineBackend.same_behaviors
+#print axioms MachineBackend.compile_correct
+#print axioms MachineBackend.compile_behavior
+#print axioms MachineBackend.closed_behavior
+#print axioms MachineCompiler.transf_c_program_correct
+#print axioms MachineCompiler.transf_c_units_correct
+#print axioms MachineCompiler.closed_correct
+#print axioms MachineCompiler.refines
+#print axioms MachineCompiler.closed_refines
+#print axioms MachineCompiler.launch_correct
+#print axioms MachineCompiler.calls_refines
+#print axioms Machine.systemCalls_faithful
+#print axioms MachineCompiler.process_correct
+#print axioms Machine.stubs_faithful
+#print axioms Executable.executable_correct
+#print axioms Executable.executable_run
+#print axioms Executable.executable_safe
+#print axioms Machine.exec_writes
+#print axioms Machine.exec_reads
+
+namespace Machine
+open Asm
+
+def nowhere : Env := ⟨[], 0x1000, fun _ => none, fun _ _ => none⟩
+def words (i : Instruction) : Option (List Word) := (lower nowhere 0x1000 i).map (·.map Inst.encode)
+
+-- add x0, x1, x2, lsl #3; sub w5, w6, #2748, lsl #12; madd x0, x1, x2, x3; umulh x9, x10, x11
+#guard words (.Padd .X .X0 (.RR0 .X1) .X2 (.SOlsl 3)) == some [0x8b020c20#32]
+#guard words (.Psubimm .W (.RR1 .X5) (.RR1 .X6) (0xabc * 4096)) == some [0x516af0c5#32]
+#guard words (.Pmadd .X .X0 .X1 .X2 (.RR0 .X3)) == some [0x9b020c20#32]
+#guard words (.Pumulh .X9 .X10 .X11) == some [0x9bcb7d49#32]
+-- ldr x3, [sp, #32760]; str w4, [x5, w6, sxtw #2]; ldursh w1, [x2, #-3]; ldrb w1, [x2], #255
+#guard words (.Pldrx .X3 (.ADimm .XSP 32760)) == some [0xf97fffe3#32]
+#guard words (.Pstrw .X4 (.ADsxt (.RR1 .X5) .X6 2)) == some [0xb826d8a4#32]
+#guard words (.Pldrsh .W .X1 (.ADimm (.RR1 .X2) (-3))) == some [0x78dfd041#32]
+#guard words (.Pldrb .W .X1 (.ADpostincr (.RR1 .X2) 255)) == some [0x384ff441#32]
+-- ldp x29, x30, [sp], #16; stp x29, x30, [sp, #-512]!
+#guard words (.Pldp .X29 .X30 (.ADpostincr .XSP 16)) == some [0xa8c17bfd#32]
+#guard words (.Pstp .X29 .X30 (.ADpreincr .XSP (-512))) == some [0xa9a07bfd#32]
+-- and x1, x2, #0x5555555555555555; orr w1, w2, #0xff00ff; movk x7, #4660, lsl #48
+#guard words (.Pandimm .X .X1 (.RR0 .X2) 0x5555555555555555) == some [0x9200f041#32]
+#guard words (.Porrimm .W .X1 (.RR0 .X2) 0xff00ff) == some [0x32009c41#32]
+#guard words (.Pmovk .X .X7 4660 48) == some [0xf2e24687#32]
+-- sbfiz x1, x2, #3, #7; ubfx w1, w2, #3, #7; cset w3, hi; csel x1, x2, x3, le
+#guard words (.Psbfiz .X .X1 .X2 3 7) == some [0x937d1841#32]
+#guard words (.Pubfx .W .X1 .X2 3 7) == some [0x53032441#32]
+#guard words (.Pcset .X3 .TChi) == some [0x9a9f97e3#32]
+#guard words (.Pcsel .X1 .X2 .X3 .TCle) == some [0x9a83d041#32]
+-- rev16 w4, w5; clz x6, x7; udiv w1, w2, w3
+#guard words (.Prev16 .W .X4 .X5) == some [0x5ac004a4#32]
+#guard words (.Pclz .X .X6 .X7) == some [0xdac010e6#32]
+#guard words (.Pudiv .W .X1 .X2 .X3) == some [0x1ac30841#32]
+-- fmov d1, #1.5; fmadd d0, d1, d2, d3; fcvtzs x0, d5; ucvtf s1, w2; fcmp s3, #0.0
+#guard words (.Pfmovimmd .D1 (Float.of_bits 0x3ff8000000000000)) == some [0x1e6f1001#32]
+#guard words (.Pfmadd .D .D0 .D1 .D2 .D3) == some [0x1f420c20#32]
+#guard words (.Pfcvtzs .X .D .X0 .D5) == some [0x9e7800a0#32]
+#guard words (.Pucvtf .S .W .D1 .X2) == some [0x1e230041#32]
+#guard words (.Pfcmp0 .S .D3) == some [0x1e202068#32]
+-- ret; blr x16
+#guard words (.Pret .X30) == some [0xd65f03c0#32]
+#guard words (.Pblr .X16 ⟨[], .Xvoid, cc_default⟩) == some [0xd63f0200#32]
+
+/-- Every encoding is decoded again (`decode_encode`); other words are refused. -/
+def refused : List Word := [0x00000000#32, 0xffffffff#32, 0x4e208400#32, 0xd4000001#32, 0xb8bfc000#32]
+#guard refused.all fun w => (decode w).isNone
+
+/-! ## A loaded program -/
+
+/-- `int main(void) { int n = 10, s = 0; do s += n; while (--n); return s; }` -/
+def sum : Asm.Function where
+  fn_sig := ⟨[], .Xint, cc_default⟩
+  fn_code := [.Pmovz .W .X1 10 0, .Pmovz .W .X0 0 0, .Plabel .xH, .Padd .W .X0 (.RR0 .X0) .X1 .SOnone,
+    .Psubimm .W (.RR1 .X1) (.RR1 .X1) 1, .Pcbnz .W .X1 .xH, .Pret .X30]
+
+def program : Asm.Program where
+  prog_defs := [(.xH, .Gfun (.Internal sum))]
+  prog_public := [.xH]
+  prog_main := .xH
+
+def runFor (fuel : Nat) (s : MState) : Option Int32 :=
+  match fuel with
+  | 0 => none
+  | fuel + 1 => if s.pc = 0 then some ((s.x 0).setWidth 32) else (advance s).bind (runFor fuel)
+
+#guard ((load program 0x400000 16).bind fun r => runFor 100 r.start) == some 55
+
+end Machine
+end LCC.AArch64

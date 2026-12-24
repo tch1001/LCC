@@ -1,0 +1,343 @@
+/-
+  Compiles an unedited C file for AArch64 with the functions of the theorems
+  that go from the raw text to expanded assembly or to an executable file.
+
+    aarch64-source (linux|apple) FILE.c [--static] [FLAG ...]
+    aarch64-source (linux|apple) FILE.c --elf OUT [--static] [FLAG ...]
+
+  Run it from the project root.
+
+  The flags are -DNAME=VALUE, -funstructured-switch, -fpacked-structs and
+  -I DIR; -fstruct-passing and -std=c11 are on. All C files and headers of a
+  DIR can be included.
+
+  Prints what the theorems say that the program prints, and returns its exit
+  status. The verdict goes to stderr:
+    expanded N   Source.compileWith accepts the text for N bytes of stack
+    calls, expanded N   the same for Source.compileCalls, as calls have more
+                 arguments than the function has parameters
+    run, expanded N     Source.compileRun, as the call graph gives no bound for
+                 the stack, and a run of the Mach program does
+    assembly     only Source.compileAsm accepts it, as a builtin function has no
+                 expansion proof
+    calls, assembly     the same for Source.compileCallsAsm
+  "results, " in front of the verdict means that functions return structures.
+  Status 125 with a reason means that the text is refused. The external
+  functions are those of `console`.
+
+  With --static the text is not evaluated and Source.translate decides. The
+  verdict is "translated N", there is no output, and the status is 0.
+
+  With --elf, Source.compileExecutable writes a file for Linux, and the verdict
+  is "executable N". The external functions are `putchar` and `exit`. If the
+  call graph gives no bound for the stack, N is eight megabytes, and a run of
+  the Mach program must show that they are enough. If it does not, the verdict
+  is "executable N, if the stack is enough". With --static it is
+  Source.translateExecutable, and the verdict begins with "translated".
+
+  The checked preprocessor gets the headers of tests/preprocess/include, of
+  CCOMP_INCLUDE and of the directories given with -I; gcc provides the
+  transcript that it checks.
+-/
+import LCC.AArch64.Integration.SourceExecutable
+import LCC.Driver.Preprocess
+
+namespace LCC.AArch64.SourceTest
+open LCC.AArch64.Integration LCC.Cparser
+
+def budget : Nat := 1000000
+
+/-- For runs of the Mach program. -/
+def steps : Nat := 1000000000
+
+/-- An accepted text comes with the equation that the theorem needs. -/
+inductive Verdict [ABI] (opts : FrontendHook.Options) (temps : Bool)
+    (env : Preprocess.Env) (name source candidate : String) where
+  | refused (why : String)
+  /-- `Source.compileWith_correct` applies. -/
+  | expanded (N : Int) (c : Capture) (q : Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileWith console.model opts [] budget N env name source candidate temps = some (c, q, r, t))
+  /-- `Source.compileCalls_correct` applies. -/
+  | calls (N : Int) (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileCalls console.model opts [] budget N env name source candidate temps = some (c, q, r, t))
+  /-- `Source.compileRun_correct` applies. -/
+  | run (N : Int) (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileRun console.model opts [] budget steps N env name source candidate temps = some (c, q, r, t))
+  /-- `Source.compileAsm_correct` applies. -/
+  | assembly (c : Capture) (q : Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileAsm console.model opts [] budget env name source candidate temps = some (c, q, r, t))
+  /-- `Source.compileCallsAsm_correct` applies. -/
+  | callsAssembly (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileCallsAsm console.model opts [] budget env name source candidate temps = some (c, q, r, t))
+
+/-- Why `Source.read` refuses a text. -/
+def reason [ABI] (L : LCC.Integration.Source.Language (Int32 × Trace)) (opts : FrontendHook.Options) (env : Preprocess.Env)
+    (name source candidate : String) : String :=
+  match Preprocess.validate env source candidate with
+  | none => "preprocessor"
+  | some text => match Parse.parse_string name text with
+    | .error _ => "syntax"
+    | .ok ast => match capture opts name candidate with
+      | none => "front end"
+      | some c =>
+        if L.validate ast c.typed then "undefined, or a function without a model"
+        else "Elab: outside of the fragment"
+
+def stackSize [ABI] (opts : FrontendHook.Options) (s : Pipeline.Source) : Int :=
+  (Pipeline.stackSize (pipeline opts []) s).toOption.getD 0
+
+/-- What `linkedPasses` does not accept. -/
+def rejected [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (c : Capture) : String :=
+  if !unitPasses temps opts name c then "C-to-C passes" else
+  let T := Cfrontend.C2CProof.Objects.tableOf c.tr.c2cState c.tr.cAst
+    (Cfrontend.C2CProof.Objects.interned c.tr.c2cState.atoms c.tr.cAst)
+  let functions := match Cparser.CSemantics.Objects.names c.tr.cAst T.names with
+    | none => []
+    | some N => c.tr.cAst.filterMap fun g => match g.gdesc with
+      | .Gfundef f =>
+        if (Cfrontend.C2CProof.Objects.trFun { T with names := N } f).isSome then none else some f.fd_name.name
+      | _ => none
+  "C2C" ++ (if functions.isEmpty then "" else ": " ++ ", ".intercalate functions)
+
+/-- The text is evaluated once for all functions. -/
+def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
+    (name source candidate : String) : Verdict opts temps env name source candidate :=
+  match h : Source.read (Source.linked console.model temps) opts budget env name source candidate with
+  | some (c, r, t) =>
+    let N := stackSize opts (Pipeline.source c.tr)
+    match h' : compileLinked opts [] name c N temps with
+    | some q => .expanded N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none =>
+    let N := stackSize opts (wideSource c.tr)
+    match h' : compileWide (Pipeline.expanded (pipeline opts []) · N) opts name c temps with
+    | some q => .calls N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none =>
+    let N := ((Stack.need console.model steps (pipeline opts []) (wideSource c.tr)).getD 0 + 15) / 16 * 16
+    match h' : compileRun console.model opts [] name c steps N temps with
+    | some q => .run N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none =>
+    match h' : compileAsm opts [] name c temps with
+    | some q => .assembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none =>
+    match h' : compileWide (Pipeline.compile (pipeline opts [])) opts name c temps with
+    | some q => .callsAssembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none => .refused (rejected opts temps name c)
+  | none => .refused (reason (Source.linked console.model temps) opts env name source candidate)
+
+def megabyte : Nat := 1048576
+
+/-- A file to which `Source.compileExecutable_correct` applies. -/
+structure File [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
+  stack : Nat
+  how : Source.Enough
+  capture : Capture
+  file : ByteArray
+  output : List Int32
+  status : Int32
+  equation : Source.compileExecutable opts [] budget stack how env name source candidate temps =
+    some (capture, file, output, status)
+
+/-- The first way to know that the stack is enough. -/
+def attempt {α : Type} [ABI] (opts : FrontendHook.Options) (c : Capture) (file : Nat → Source.Enough → Option α) :
+    Option α :=
+  file (stackSize opts (Source.whole c.tr)).toNat .bound <|> file (8 * megabyte) (.run steps) <|>
+    file (8 * megabyte) .assumed
+
+/-- Why `Source.build` gives no file. -/
+def missing [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (c : Capture) : String :=
+  if linkedPasses opts name c temps (Source.whole c.tr).program then
+    match Source.expand (pipeline opts []) (Source.whole c.tr) (8 * megabyte) .assumed with
+    | none => "expansion"
+    | some q =>
+      let missing := (Machine.externals (LCC.Genv.globalenv q)).filterMap fun
+        | (_, .EF_external name _) => if name == "putchar" || name == "exit" then none else some name
+        | _ => some "a builtin function"
+      if missing != [] then "functions without code: " ++ ", ".intercalate missing
+      else match Machine.load q Machine.Elf.codeStart (8 * megabyte) Machine.stub with
+        | none => "loader"
+        | some i => match Machine.Elf.write i with
+          | none => "ELF writer"
+          | some f => if Machine.Elf.startable f (8 * megabyte) then "builtin functions" else "address space"
+  else rejected opts temps name c
+
+def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
+    (name source candidate : String) : Except String (File opts temps env name source candidate) :=
+  match h : Source.read (Source.linked device.model temps) opts budget env name source candidate with
+  | some (c, r, t) =>
+    match h' : outcome t with
+    | some (output, status) =>
+      let file (N : Nat) (how : Source.Enough) : Option (File opts temps env name source candidate) :=
+        match h'' : Source.build opts [] name N how temps c with
+        | some f => some ⟨N, how, c, f, output, status, by
+            have := (Source.through_iff (stage := Source.build opts [] name N how temps)).mpr ⟨h, h''⟩
+            simp [Source.compileExecutable, this, h']⟩
+        | none => none
+      match attempt opts c file with
+      | some x => .ok x
+      | none => .error (missing opts temps name c)
+    | none => .error "no exit"
+  | none => .error (reason (Source.linked device.model temps) opts env name source candidate)
+
+/-- A file to which `Source.translateExecutable_correct` applies. -/
+structure Static [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
+  stack : Nat
+  how : Source.Enough
+  capture : Capture
+  file : ByteArray
+  equation : Source.translateExecutable opts [] stack how env name source candidate temps = some (capture, file)
+
+def translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
+    (name source candidate : String) : Except String (Static opts temps env name source candidate) :=
+  match h : Source.scan (Source.linked .none temps) opts env name source candidate with
+  | some c =>
+    let file (N : Nat) (how : Source.Enough) : Option (Static opts temps env name source candidate) :=
+      match h' : Source.build opts [] name N how temps c with
+      | some f => some ⟨N, how, c, f, by simp [Source.translateExecutable, h, h']⟩
+      | none => none
+    match attempt opts c file with
+    | some x => .ok x
+    | none => .error (missing opts temps name c)
+  | none => .error (reason (Source.linked .none temps) opts env name source candidate)
+
+/-- `Source.translate_correct` applies. -/
+structure Translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
+  stack : Int
+  capture : Capture
+  code : Asm.Program × Asm.Program
+  equation : Source.translate opts [] stack env name source candidate temps = some (capture, code)
+
+def translatedText [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
+    (name source candidate : String) : Except String (Translated opts temps env name source candidate) :=
+  match h : Source.scan (Source.linked .none temps) opts env name source candidate with
+  | some c =>
+    let N := stackSize opts (wideSource c.tr)
+    match h' : compileWide (Pipeline.expanded (pipeline opts []) · N) opts name c temps with
+    | some q => .ok ⟨N, c, q, by simp [Source.translate, h, h']⟩
+    | none => .error <|
+      if (compileWide (Pipeline.unbounded (pipeline opts [])) opts name c temps).isSome then "no static bound for the stack"
+      else if (compileWide (Pipeline.compile (pipeline opts [])) opts name c temps).isSome then "expansion"
+      else rejected opts temps name c
+  | none => .error (reason (Source.linked .none temps) opts env name source candidate)
+
+def printed (t : Trace) : ByteArray :=
+  (Cparser.CSemantics.Objects.Console.printed t).foldl (fun a n => a.push (.ofNat n)) .empty
+
+/-- A flag in the options of the compiler and in the initial macros. -/
+def flag (env : Preprocess.Env) (flags : Clflags) (f : String) :
+    IO (Preprocess.Env × Clflags) := do
+  match f with
+  | "-fstruct-passing" | "-std=c11" => return (env, flags)
+  | "-funstructured-switch" => return (env, { flags with option_funstructured_switch := true })
+  | "-fpacked-structs" => return (env, { flags with option_fpacked_structs := true })
+  | f =>
+    let [name, value] := (f.drop 2).toString.splitOn "=" | throw (.userError s!"unknown flag {f}")
+    unless f.startsWith "-D" do throw (.userError s!"unknown flag {f}")
+    let env := match value.toNat? with
+      | some n => { env with predefined := env.predefined ++ [(name, n)] }
+      | none => { env with aliases := env.aliases ++ [(name, value)] }
+    return (env, { flags with prepro_options := f :: flags.prepro_options })
+
+/-- The files of a directory, under the names with which they are included. -/
+def included (dir : String) : IO Preprocess.Headers := do
+  let mut headers := []
+  for entry in ← System.FilePath.readDir dir do
+    if entry.fileName.endsWith ".c" || entry.fileName.endsWith ".h" then
+      let text ← IO.FS.readFile entry.path
+      headers := (s!"\"{entry.fileName}\"", text) :: (s!"<{entry.fileName}>", text) :: headers
+  return headers
+
+/-- Options with an argument: directories, and the executable file. -/
+def options : List String → List String × Option String × List String
+  | "-I" :: dir :: rest => let (dirs, out, rest) := options rest; (dir :: dirs, out, rest)
+  | "--elf" :: out :: rest => let (dirs, _, rest) := options rest; (dirs, some out, rest)
+  | f :: rest => let (dirs, out, rest) := options rest; (dirs, out, f :: rest)
+  | [] => ([], none, [])
+
+def main (args : List String) : IO UInt32 := do
+  let target :: path :: rest := args
+    | throw (.userError "usage: aarch64-source (linux|apple) FILE.c [--elf OUT] [FLAG ...]")
+  let (dirs, out, rest) := options rest
+  let static := rest.contains "--static"
+  let rest := rest.filter (· != "--static")
+  let (abi, wchar) ← match target with
+    | "linux" => pure (Archi.AbiKind.AAPCS64, "unsigned")
+    | "apple" => pure (Archi.AbiKind.Apple, "int")
+    | _ => throw (.userError s!"unknown ABI {target}")
+  let runtime := (← IO.getEnv "CCOMP_INCLUDE").getD "../runtime/include"
+  let fixtures := "tests/preprocess/include"
+  let standard ← [("stdarg.h", runtime), ("stddef.h", runtime), ("stdio.h", fixtures),
+      ("stdlib.h", fixtures)].mapM fun (name, dir) => do
+    return ("<" ++ name ++ ">", ← IO.FS.readFile (dir ++ "/" ++ name))
+  let env : Preprocess.Env :=
+    { headers := (← dirs.mapM included).flatten ++ standard
+      predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1), ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1)]
+      aliases := [("__COMPCERT_WCHAR_TYPE__", wchar)] }
+  let flags : Clflags :=
+    { use_standard_headers := false, option_std := "c11", option_fstruct_passing := true
+      prepro_options := ("-nostdinc" :: (dirs ++ [fixtures, runtime]).map ("-I" ++ ·)).reverse }
+  let (env, flags) ← rest.foldlM (fun (env, flags) f => flag env flags f) (env, flags)
+  let command := (LCC.Frontend.preprocess_command LCC.Configuration.defaultConfig flags path).map fun a =>
+    if a.startsWith "-D__COMPCERT_WCHAR_TYPE__=" then "-D__COMPCERT_WCHAR_TYPE__=" ++ wchar else a
+  let cmd :: args := command | throw (.userError "empty preprocessing command")
+  let candidate := (← IO.Process.output { cmd, args := args.toArray }).stdout
+  let source ← IO.FS.readFile path
+  let _ : ABI := ⟨abi⟩
+  let accept (what : String) (r : Int32) (output : ByteArray) : IO UInt32 := do
+    (← IO.getStdout).write output
+    IO.eprintln what
+    return r.toNat.toUInt32 % 256
+  let refuse (why : String) : IO UInt32 := do
+    IO.eprintln s!"refused: {why}"
+    return 125
+  let premise (how : Source.Enough) := match how with
+    | .assumed => ", if the stack is enough"
+    | _ => ""
+  let opts : FrontendHook.Options := { flags }
+  if let some out := out then
+    if static then
+      let write {temps} (x : Static opts temps env path source candidate) : IO UInt32 := do
+        IO.FS.writeBinFile out x.file
+        accept s!"translated {x.stack}{premise x.how}" 0 .empty
+      match translated opts false env path source candidate with
+      | .ok x => write x
+      | .error _ =>
+      match translated opts true env path source candidate with
+      | .ok x => write x
+      | .error why => refuse why
+    else
+      let write {temps} (x : File opts temps env path source candidate) : IO UInt32 := do
+        IO.FS.writeBinFile out x.file
+        accept s!"executable {x.stack}{premise x.how}" x.status
+          (x.output.foldl (fun a n => a.push (.ofNat n.toNat)) .empty)
+      match executable opts false env path source candidate with
+      | .ok x => write x
+      | .error _ =>
+      match executable opts true env path source candidate with
+      | .ok x => write x
+      | .error why => refuse why
+  else if static then
+    let done {temps} (x : Translated opts temps env path source candidate) : IO UInt32 :=
+      accept s!"translated {x.stack}" 0 .empty
+    match translatedText opts false env path source candidate with
+    | .ok x => done x
+    | .error _ =>
+    match translatedText opts true env path source candidate with
+    | .ok x => done x
+    | .error why => refuse why
+  else
+    let show_ {temps} (v : Verdict opts temps env path source candidate) : IO UInt32 :=
+      let results := if temps then "results, " else ""
+      match v with
+      | .refused why => refuse why
+      | .expanded N _ _ r t _ => accept s!"{results}expanded {N}" r (printed t)
+      | .calls N _ _ r t _ => accept s!"{results}calls, expanded {N}" r (printed t)
+      | .run N _ _ r t _ => accept s!"{results}run, expanded {N}" r (printed t)
+      | .assembly _ _ r t _ => accept s!"{results}assembly" r (printed t)
+      | .callsAssembly _ _ r t _ => accept s!"{results}calls, assembly" r (printed t)
+    match verdict opts false env path source candidate with
+    | .refused _ => show_ (verdict opts true env path source candidate)
+    | v => show_ v
+
+end LCC.AArch64.SourceTest
+
+def main := LCC.AArch64.SourceTest.main

@@ -1,0 +1,461 @@
+/-
+  A linker and loader for expanded programs.
+
+  `load` gives every definition an address, lowers the code to machine words,
+  writes code, constants and data into memory and returns the state in which
+  `main` starts. The proof has two parts: data correspond to `Genv.init_mem`
+  by construction (`Data.lean`), and that the words of the code are where
+  they belong is read back from the finished memory.
+
+  The stack may also be elsewhere, for example where an operating system puts
+  it: `Launch` describes all states in which the loaded program may start.
+-/
+import LCC.AArch64.Machine.Data
+
+namespace LCC.AArch64.Machine
+open Asm
+
+/-! ## Addresses -/
+
+def plan (p : Asm.Program) (lo data : Nat) : Cursor := Cursor.addAll ⟨PTree.empty _, .xH, lo, data⟩ p.prog_defs
+
+/-- The stack block is allocated after all definitions. Its address is `q`. -/
+def placeAt (c : Cursor) (q : Address) : Place := fun b => if b = c.next then some q else PTree.get b c.places
+
+/-- By default the stack is behind the data. -/
+def placeOf (c : Cursor) : Place := placeAt c (BitVec.ofNat 64 c.data)
+
+/-- Constants with their addresses. -/
+abbrev Constants := List ((Bool × BitVec 64) × Address)
+
+def imageOf (ge : Genv) (A : Place) (lits : Constants) (stub : ExternalFunction → List Word) : Image where
+  address id := (LCC.Genv.find_symbol ge id).bind A
+  literal dbl bits := (lits.find? (·.1 == (dbl, bits))).map (·.2)
+  stub
+
+def functions (ge : Genv) : List (Block × Function) :=
+  (PTree.elements ge.genv_defs).filterMap fun
+    | (b, .Gfun (.Internal f)) => some (b, f)
+    | _ => none
+
+def externals (ge : Genv) : List (Block × ExternalFunction) :=
+  (PTree.elements ge.genv_defs).filterMap fun
+    | (b, .Gfun (.External ef)) => some (b, ef)
+    | _ => none
+
+structure Loading where
+  image : Image
+  /-- Addresses of the library functions. -/
+  entries : List (Address × ExternalFunction)
+  /-- Code and constants lie from `lo` to `mid`, variables from `data` to
+      `limit`. -/
+  lo : Nat
+  mid : Nat
+  data : Nat
+  limit : Nat
+  start : MState
+
+/-- Rights of a loaded program with `size` bytes of stack below `sp`. -/
+def Loading.zones (r : Loading) (size : Nat) (sp : Address) : Zones where
+  readable x := r.lo ≤ x.toNat ∧ x.toNat < r.mid ∨ r.data ≤ x.toNat ∧ x.toNat < r.limit ∨
+    sp.toNat ≤ x.toNat + size ∧ x.toNat < sp.toNat
+  writable x := r.data ≤ x.toNat ∧ x.toNat < r.limit ∨ sp.toNat ≤ x.toNat + size ∧ x.toNat < sp.toNat
+  executable x := r.lo ≤ x.toNat ∧ x.toNat < r.mid
+
+/-- Rights for the program text only. -/
+def textZones (lo mid : Nat) : Zones := ⟨Reserved lo mid, fun x => ¬ Reserved lo mid x, Reserved lo mid⟩
+
+theorem textZones_fixed {lo mid : Nat} {x : Address} : (textZones lo mid).fixed x ↔ Reserved lo mid x := Classical.not_not
+
+theorem Loading.text {r : Loading} {size : Nat} {sp x : Address} (h : Reserved r.lo r.mid x) : (r.zones size sp).readable x := .inl h
+
+def Loading.entry (r : Loading) (a : Address) : Option ExternalFunction := (r.entries.find? (·.1 == a)).map (·.2)
+
+/-! ## Checks on the finished memory -/
+
+def holdsCode (mem : Memory) : Address → List Inst → Bool
+  | _, [] => true
+  | pc, x :: l => BitVec.ofNat 32 (readBytes mem pc 4) == x.encode && holdsCode mem (pc + 4) l
+
+def checkFunction (r : Loading) (f : Function) (base : Address) : Bool :=
+  let size := Expand.bytes f.fn_code
+  base.toNat % 4 == 0 && checkCode f.fn_code && decide (r.lo ≤ base.toNat) && decide (base.toNat + size ≤ r.mid) &&
+    (match lowerCode (r.image.env f base) base f.fn_code with
+      | some out => holdsCode r.start.mem base out
+      | none => false) &&
+    r.entries.all fun (a, _) => !(decide (base.toNat ≤ a.toNat) && decide (a.toNat < base.toNat + size))
+
+def holdsWords (mem : Memory) : Address → List Word → Bool
+  | _, [] => true
+  | pc, x :: l => BitVec.ofNat 32 (readBytes mem pc 4) == x && holdsWords mem (pc + 4) l
+
+def checkStub (r : Loading) (a : Address) (l : List Word) : Bool :=
+  a.toNat % 4 == 0 && decide (r.lo ≤ a.toNat) && decide (a.toNat + 4 * l.length ≤ r.mid) && holdsWords r.start.mem a l
+
+def checkConstant (r : Loading) : (Bool × BitVec 64) × Address → Bool
+  | ((dbl, bits), a) =>
+    let size := if dbl then 8 else 4
+    BitVec.ofNat 64 (readBytes r.start.mem a size) == bits && decide (r.lo ≤ a.toNat) && decide (a.toNat + size ≤ r.mid)
+
+def checkWorld (r : Loading) (ge : Genv) (A : Place) (lits : Constants) : Bool :=
+  (functions ge).all (fun (b, f) => (A b).any (checkFunction r f)) &&
+  (externals ge).all (fun (b, ef) => (A b).any fun a => a != 0 && decide (r.entry a = some ef) &&
+    checkStub r a (r.image.stub ef)) &&
+  lits.all (checkConstant r)
+
+/-! ## Loading -/
+
+/-- The program with its code already in `t₀`. -/
+def build (p : Asm.Program) (lo mid data size : Nat) (lits : Constants) (stub : ExternalFunction → List Word)
+    (t₀ : Table) : Option Loading :=
+  let ge := LCC.Genv.globalenv p
+  let c := plan p lo data
+  let A := placeOf c
+  let img := imageOf ge A lits stub
+  (img.address p.prog_main).bind fun main =>
+  (storeData A ge t₀ ⟨PTree.empty _, .xH, lo, data⟩ p.prog_defs).bind fun t =>
+    let r : Loading :=
+      { image := img, entries := (externals ge).filterMap fun (b, ef) => (A b).map (·, ef), lo, mid, data, limit := c.data
+        start := { x := fun _ => 0, sp := BitVec.ofNat 64 (c.data + size), pc := main, d := fun _ => 0
+                   flags := ⟨false, false, false, false⟩, mem := look t } }
+    if 0 < lo ∧ lo ≤ mid ∧ mid ≤ data ∧ c.code ≤ mid ∧ c.data + size < 2 ^ 64 ∧ c.data % 16 = 0 ∧ size % 16 = 0 ∧
+        checkWorld r ge A lits = true then some r
+    else none
+
+def constantOf : Instruction → Option (Bool × BitVec 64)
+  | .Pfmovimmd _ f =>
+    let bits := Float.to_bits f
+    if Expand.fmovImmediate64 bits then none else some (true, bits)
+  | .Pfmovimms _ f =>
+    let bits := Float32'.to_bits f
+    if Expand.fmovImmediate32 bits then none else some (false, bits.setWidth 64)
+  | _ => none
+
+def storeWords (t : Table) (pc : Address) : List Word → Table
+  | [] => t
+  | x :: l => storeWords (put t pc 4 (x.setWidth 64)) (pc + 4) l
+
+def storeCode (t : Table) (pc : Address) : List Inst → Table
+  | [] => t
+  | x :: l => storeCode (put t pc 4 (x.encode.setWidth 64)) (pc + 4) l
+
+/-- Space between constants and variables: a page of 64 KiB, so that they can
+    have different permissions. -/
+def gap : Nat := 0x10000
+
+/-- Load `p` from address `lo` on, with `size` bytes of stack. Library functions
+    get the code `stub`, of at most sixteen words. -/
+def load (p : Asm.Program) (lo size : Nat) (stub : ExternalFunction → List Word := fun _ => []) : Option Loading :=
+  let ge := LCC.Genv.globalenv p
+  let fns := functions ge
+  let codeEnd := (plan p lo 0).code
+  let constants := (fns.flatMap fun (_, f) => f.fn_code.filterMap constantOf).eraseDups
+  let lits : Constants := constants.zipIdx.map fun (x, k) => (x, BitVec.ofNat 64 (codeEnd + 8 * k))
+  let mid := after codeEnd (8 * lits.length)
+  let A := placeOf (plan p lo (mid + gap))
+  let img := imageOf ge A lits stub
+  let t₀ := lits.foldl (fun t ((dbl, bits), a) => put t a (if dbl then 8 else 4) bits) (∅ : Table)
+  let t₀ := (externals ge).foldl (fun t (b, ef) => ((A b).map (storeWords t · (stub ef))).getD t) t₀
+  (fns.foldlM (fun t (b, f) => (A b).bind fun base =>
+      (lowerCode (img.env f base) base f.fn_code).map (storeCode t base)) t₀).bind
+    (build p lo mid (mid + gap) size lits stub)
+
+/-! ## Correctness -/
+
+variable {p : Asm.Program} {lo mid data size : Nat} {lits : Constants} {stub : ExternalFunction → List Word} {t₀ : Table} {r : Loading} {ge : Genv} {A : Place} {lib : Library}
+
+theorem holdsCode_ok {mem : Memory} {l : List Inst} {pc : Address} (h : holdsCode mem pc l = true) : Holds mem pc l := by
+  induction l generalizing pc with
+  | nil => intro k x hx; simp at hx
+  | cons y l ih =>
+    simp only [holdsCode, Bool.and_eq_true, beq_iff_eq] at h
+    intro k x hx
+    cases k with
+    | zero => cases hx; simpa using h.1
+    | succ k =>
+      have := ih h.2 k x (by simpa using hx)
+      rwa [show pc + 4 + BitVec.ofNat 64 (4 * k) = pc + BitVec.ofNat 64 (4 * (k + 1)) by
+        rw [BitVec.add_assoc, show 4 * (k + 1) = 4 + 4 * k by omega, BitVec.ofNat_add]; rfl] at this
+
+theorem add_toNat {a : Address} {k size mid : Nat} (h : a.toNat + size ≤ mid) (lt : k < size) (small : mid < 2 ^ 64) :
+    (a + BitVec.ofNat 64 k).toNat = a.toNat + k := by
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
+
+theorem checkFunction_ok {f : Function} {base : Address} (h : checkFunction r f base = true) (pos : 0 < r.lo)
+    (small : r.mid < 2 ^ 64) : Placed (textZones r.lo r.mid) r.image r.entry r.start.mem f base := by
+  simp only [checkFunction, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨al, check⟩, lower⟩, upper⟩, code⟩, own⟩ := h
+  have text : ∀ k, k < Expand.bytes f.fn_code → Reserved r.lo r.mid (base + BitVec.ofNat 64 k) := by
+    intro k hk
+    rw [Reserved, add_toNat upper hk small]
+    omega
+  refine ⟨al, check, ?_, fun k hk => textZones_fixed.mpr (text k hk), text, ?_⟩
+  · split at code
+    · exact ⟨_, by assumption, holdsCode_ok code⟩
+    · contradiction
+  · intro k hk
+    have e := add_toNat upper hk small
+    refine ⟨fun z => ?_, ?_⟩
+    · rw [z] at e
+      change 0 = _ at e
+      omega
+    · unfold Loading.entry
+      rw [Option.map_eq_none_iff, List.find?_eq_none]
+      intro x hx eq
+      have := List.all_eq_true.mp own x hx
+      rw [eq_of_beq eq, e] at this
+      simp at this
+      omega
+
+theorem holdsWords_ok {mem : Memory} {l : List Word} {pc : Address} (h : holdsWords mem pc l = true) (k : Nat) (x : Word)
+    (hx : l[k]? = some x) : BitVec.ofNat 32 (readBytes mem (pc + BitVec.ofNat 64 (4 * k)) 4) = x := by
+  induction l generalizing pc k with
+  | nil => simp at hx
+  | cons y l ih =>
+    simp only [holdsWords, Bool.and_eq_true, beq_iff_eq] at h
+    cases k with
+    | zero => cases hx; simpa using h.1
+    | succ k =>
+      have := ih h.2 k (by simpa using hx)
+      rwa [show pc + 4 + BitVec.ofNat 64 (4 * k) = pc + BitVec.ofNat 64 (4 * (k + 1)) by
+        rw [BitVec.add_assoc, show 4 * (k + 1) = 4 + 4 * k by omega, BitVec.ofNat_add]; rfl] at this
+
+theorem checkStub_ok {a : Address} {l : List Word} (h : checkStub r a l = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 64) :
+    Stub (textZones r.lo r.mid) r.start.mem a l := by
+  simp only [checkStub, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨al, lower⟩, upper⟩, words⟩ := h
+  have text : ∀ k, k < 4 * l.length → Reserved r.lo r.mid (a + BitVec.ofNat 64 k) := by
+    intro k hk
+    rw [Reserved, add_toNat upper hk small]
+    omega
+  refine ⟨holdsWords_ok words, fun k hk => ?_, fun k hk => textZones_fixed.mpr (text k hk), text⟩
+  · have e := add_toNat (k := 4 * k) upper (by omega) small
+    refine ⟨by omega, fun z => ?_⟩
+    rw [z] at e
+    change 0 = _ at e
+    omega
+
+theorem mem_functions {b : Block} {f : Function} (h : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) : (b, f) ∈ functions ge :=
+  List.mem_filterMap.mpr ⟨_, PTree.elements_correct _ _ _ (LCC.Genv.find_funct_ptr_iff.mp h), rfl⟩
+
+theorem mem_externals {b : Block} {ef : ExternalFunction} (h : LCC.Genv.find_funct_ptr ge b = some (.External ef)) :
+    (b, ef) ∈ externals ge :=
+  List.mem_filterMap.mpr ⟨_, PTree.elements_correct _ _ _ (LCC.Genv.find_funct_ptr_iff.mp h), rfl⟩
+
+theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 64) (hi : r.image = imageOf ge A lits stub) :
+    World A (textZones r.lo r.mid) r.image r.entry ge r.start.mem := by
+  simp only [checkWorld, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨fns, exts⟩, consts⟩ := h
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro id b a hb ha
+    rw [hi] at ha
+    simpa [imageOf, hb] using ha
+  · intro b f hf
+    obtain ⟨base, hb, hc⟩ := (Option.any_eq_true _ _).mp (fns _ (mem_functions hf))
+    exact ⟨base, hb, checkFunction_ok hc pos small⟩
+  · intro b ef hf
+    obtain ⟨a, ha, hc⟩ := (Option.any_eq_true _ _).mp (exts _ (mem_externals hf))
+    simp only [Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq] at hc
+    exact ⟨a, ha, hc.1.1, hc.1.2, checkStub_ok hc.2 pos small⟩
+  · intro dbl bits a ha
+    rw [hi] at ha
+    obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.mp ha
+    have key : x.1 = (dbl, bits) := by simpa using List.find?_some hx
+    have := consts _ (List.mem_of_find?_eq_some hx)
+    obtain ⟨⟨d, v⟩, a⟩ := x
+    cases key
+    simp only [checkConstant, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at this
+    obtain ⟨⟨h₁, h₂⟩, h₃⟩ := this
+    have text : ∀ k, k < (if dbl then 8 else 4) → Reserved r.lo r.mid (a + BitVec.ofNat 64 k) := by
+      intro k hk
+      rw [Reserved, add_toNat h₃ hk small]
+      omega
+    exact ⟨h₁, fun k hk => ⟨textZones_fixed.mpr (text k hk), text k hk⟩⟩
+
+/-! ## The address of the stack -/
+
+theorem World.move {A' : Place} {zones : Zones} {img : Image} {library : Address → Option ExternalFunction} {mem : Memory}
+    (h : World A zones img library ge mem) (same : ∀ b a, Pos.lt b ge.genv_next → A b = some a → A' b = some a) :
+    World A' zones img library ge mem := by
+  refine ⟨fun id b a hs ha => same _ _ (ge.genv_symb_range hs) (h.symbol id b a hs ha), fun b f hf => ?_, fun b ef hf => ?_,
+    h.literal⟩
+  · obtain ⟨base, hb, hp⟩ := h.internal b f hf
+    exact ⟨base, same _ _ (ge.genv_defs_range (LCC.Genv.find_funct_ptr_iff.mp hf)) hb, hp⟩
+  · obtain ⟨a, ha, ho⟩ := h.external b ef hf
+    exact ⟨a, same _ _ (ge.genv_defs_range (LCC.Genv.find_funct_ptr_iff.mp hf)) ha, ho⟩
+
+theorem storeItems_congr {A' : Place} (same : ∀ id b, LCC.Genv.find_symbol ge id = some b → A b = A' b) (l : List InitData)
+    (t : Table) (a : Address) : storeItems A ge t a l = storeItems A' ge t a l := by
+  induction l generalizing t a with
+  | nil => rfl
+  | cons d l ih =>
+    have e : storeItem A ge t a d = storeItem A' ge t a d := by
+      cases d <;> try rfl
+      rename_i id ofs
+      simp only [storeItem]
+      cases h : LCC.Genv.find_symbol ge id with
+      | none => rfl
+      | some b => simp only [Option.bind_some, same id b h]
+    simp only [storeItems, e, ih]
+
+theorem storeData_congr {A' : Place} (same : ∀ id b, LCC.Genv.find_symbol ge id = some b → A b = A' b) (l : List Def)
+    (t : Table) (c : Cursor) : storeData A ge t c l = storeData A' ge t c l := by
+  induction l generalizing t c with
+  | nil => rfl
+  | cons d l ih =>
+    obtain ⟨id, f | v⟩ := d
+    · simp only [storeData, ih]
+    · simp only [storeData, storeItems_congr same, ih]
+
+/-- States in which the loaded program may start: control at `main`, address
+    0 to return to, an aligned stack with room for `size` bytes above the
+    program, and code, constants and variables in memory. Everything else may
+    be different from `r.start`. -/
+structure Launch (r : Loading) (size : Nat) (s : MState) : Prop where
+  pc : s.pc = r.start.pc
+  link : s.x 30 = 0
+  aligned : s.sp.toNat % 16 = 0
+  room : r.limit + size ≤ s.sp.toNat
+  code : ∀ x : Address, r.lo ≤ x.toNat → x.toNat < r.mid → s.mem x = r.start.mem x
+  data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → s.mem x = r.start.mem x
+
+theorem build_launch (h : build p lo mid data size lits stub t₀ = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
+    Loaded (r.zones size s.sp) r.image lib size p s := by
+  obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h
+  split at h
+  · rename_i ok
+    obtain ⟨pos, le, le', code, room, al, al', world⟩ := ok
+    generalize hr : Loading.mk _ _ _ _ _ _ _ = r' at h world
+    cases h
+    subst hr
+    generalize hc : plan p lo data = c at *
+    have dle : data ≤ c.data := by rw [← hc]; exact (Cursor.addAll_le p.prog_defs ⟨PTree.empty _, .xH, lo, data⟩).2.1
+    obtain ⟨pc, link, aligned, above, codes, values⟩ := launch
+    dsimp only at pc above codes values
+    have high := s.sp.isLt
+    refine ⟨by rw [pc]; exact hmain, link, ⟨aligned, by omega⟩, ?_⟩
+    · intro m₀ m stk init alloc
+      have place : ∀ q b a, Pos.lt b c.next → PTree.get b c.places = some a → placeAt c q b = some a := by
+        intro q b a lt h
+        rw [placeAt, if_neg (by rintro rfl; exact Pos.lt_irrefl _ lt), h]
+      have done : ∀ q, storeData (placeAt c q) (LCC.Genv.globalenv p) t₀ ⟨PTree.empty _, .xH, lo, data⟩ p.prog_defs = some t →
+          Below (placeAt c q) lo data m₀ c.code c.data ∧ MemRel (placeAt c q) m₀ (look t) ∧ c.next = m₀.nextblock := by
+        intro q ht
+        have done := storeData_ok (lo := lo) (mid := data) (A := placeAt c q) (c := ⟨PTree.empty _, .xH, lo, data⟩) pos (by omega) (by omega) init ht rfl
+          ⟨fun _ _ h => absurd h (Mem.perm_empty _ _ _ _), fun _ _ _ _ _ _ _ h => absurd h (Mem.perm_empty _ _ _ _)⟩
+          (fun _ _ _ _ h => absurd h (Mem.perm_empty _ _ _ _))
+          (by rw [show Cursor.addAll _ p.prog_defs = c from hc]; exact place q) (Nat.le_refl _) (Nat.le_refl _)
+          (by rw [show Cursor.addAll _ p.prog_defs = c from hc]; omega)
+          (by rw [show Cursor.addAll _ p.prog_defs = c from hc]; omega)
+        rwa [show Cursor.addAll _ p.prog_defs = c from hc] at done
+      have next : c.next = (LCC.Genv.globalenv p).genv_next :=
+        (done _ ht).2.2.trans (LCC.Genv.init_mem_genv_next p init).symm
+      have qn : (s.sp - POfs.repr (size : Int)).toNat = s.sp.toNat - size := by
+        rw [show POfs.repr (size : Int) = BitVec.ofNat 64 size from ofInt_natCast size, BitVec.toNat_sub, BitVec.toNat_ofNat]
+        omega
+      obtain ⟨q, hq⟩ : ∃ q, q = s.sp - POfs.repr (size : Int) := ⟨_, rfl⟩
+      rw [← hq] at qn
+      have same : ∀ id b, LCC.Genv.find_symbol (LCC.Genv.globalenv p) id = some b → placeOf c b = placeAt c q b := by
+        intro id b hs
+        have lt : Pos.lt b c.next := next ▸ (LCC.Genv.globalenv p).genv_symb_range hs
+        have ne : b ≠ c.next := by rintro rfl; exact Pos.lt_irrefl _ lt
+        rw [placeOf, placeAt, placeAt, if_neg ne, if_neg ne]
+      rw [storeData_congr same] at ht
+      obtain ⟨below, rel, next'⟩ := done q ht
+      have hs : stk = c.next := (Mem.alloc_result _ _ _ _ _ alloc).trans next'.symm
+      have stack : placeAt c q stk = some q := by rw [placeAt, if_pos hs]
+      have rel : MemRel (placeAt c q) m₀ s.mem := by
+        intro b o a ha hp
+        have value := rel b o a ha hp
+        obtain ⟨a', ha', h⟩ := below.inside b o (Mem.perm_implies _ _ _ _ _ _ hp (by constructor))
+        cases ha.symm.trans ha'
+        have e : (a + BitVec.ofInt 64 o).toNat = a.toNat + o.toNat := by
+          rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
+        rcases h with ⟨rfl, h₁, h₂, -⟩ | ⟨h₁, h₂, h₃⟩
+        · rw [codes _ (by omega) (by omega)]; exact value
+        · rw [values _ (by omega) (by omega)]; exact value
+      refine ⟨placeAt c q, stack.trans (congrArg some hq), ?_, rel.alloc alloc, ?_⟩
+      · rw [hl]
+        refine (((checkWorld_ok world pos (show mid < 2 ^ 64 by omega) rfl).congr fun x hx => ?_).rights ?_ (fun _ => Loading.text)
+          fun _ h => h).move fun b a lt h => ?_
+        · obtain ⟨h₁, h₂⟩ := textZones_fixed.mp hx
+          exact codes x h₁ h₂
+        · intro x hx w
+          obtain ⟨h₁, h₂⟩ := textZones_fixed.mp hx
+          dsimp only [Loading.zones] at h₁ h₂ w
+          omega
+        have ne : b ≠ c.next := by rintro rfl; exact Pos.lt_irrefl _ (next ▸ lt)
+        rw [placeOf, placeAt, if_neg ne] at h
+        rw [placeAt, if_neg ne, h]
+      · refine (below.alloc (data' := q.toNat + size) (by omega) dle alloc stack (by omega) (by omega)).layout pos (by omega)
+          (by omega) (by omega) (by omega) fun b o a hp ha => ?_
+        refine (fun h => ⟨Or.inr h, h⟩ : _ → _ ∧ (data ≤ (a + BitVec.ofInt 64 o).toNat ∧ (a + BitVec.ofInt 64 o).toNat < c.data ∨
+          s.sp.toNat ≤ (a + BitVec.ofInt 64 o).toNat + size ∧ (a + BitVec.ofInt 64 o).toNat < s.sp.toNat)) ?_
+        have inv := Mem.perm_alloc_inv _ _ _ _ _ alloc b o _ _ hp
+        split at inv
+        · subst b
+          cases stack.symm.trans ha
+          have : (q + BitVec.ofInt 64 o).toNat = q.toNat + o.toNat := by
+            rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
+          omega
+        · exact .inl (below.address (by omega) inv ha)
+  · contradiction
+
+theorem load_launch (h : load p lo size stub = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
+    Loaded (r.zones size s.sp) r.image lib size p s := by
+  obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
+  exact build_launch h hl launch
+
+theorem load_start (h : load p lo size stub = some r) : Launch r size r.start := by
+  obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h
+  split at h
+  · rename_i ok
+    cases h
+    have e : ∀ n : Nat, n < 2 ^ 64 → (BitVec.ofNat 64 n).toNat = n := fun n h => by
+      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt h
+    refine ⟨rfl, rfl, ?_, Nat.le_of_eq (e _ ok.2.2.2.2.1).symm, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
+    dsimp only
+    rw [e _ ok.2.2.2.2.1]
+    omega
+  · contradiction
+
+theorem load_loaded (h : load p lo size stub = some r) (hl : lib.entry = r.entry) :
+    Loaded (r.zones size r.start.sp) r.image lib size p r.start := load_launch h hl (load_start h)
+
+theorem load_stub (h : load p lo size stub = some r) : r.image.stub = stub := by
+  obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h
+  split at h
+  · cases h; rfl
+  · contradiction
+
+/-- The program does not contain builtins that CompCert treats as unknown. -/
+def plainBuiltins (p : Asm.Program) : Bool :=
+  (functions (LCC.Genv.globalenv p)).all fun (_, f) => f.fn_code.all fun
+    | .Pbuiltin (.EF_builtin name sg) _ _ => (ExtraBuiltin.lookup name sg).isNone
+    | _ => true
+
+theorem plainBuiltins_ok [ExternalCalls] (h : plainBuiltins p = true) : KnowsExtra p := by
+  intro b f name sg args res x hf hi hx
+  have := List.all_eq_true.mp (List.all_eq_true.mp h _ (mem_functions hf)) _ hi
+  simp only [hx, Option.isNone_some, Bool.false_eq_true] at this
+
+/-- A library without functions, for programs that declare none. -/
+def closed (r : Loading) : Library := ⟨r.entry, fun _ _ _ _ => False⟩
+
+theorem closed_faithful [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : Image) (size : Int)
+    (h : externals (LCC.Genv.globalenv p) = []) (extra : KnowsExtra p) : Faithful abi zones img (closed r) size p := by
+  refine ⟨?_, fun h => h.elim, fun h => h.elim, extra⟩
+  intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hf
+  have := mem_externals hf
+  rw [h] at this
+  contradiction
+
+end LCC.AArch64.Machine

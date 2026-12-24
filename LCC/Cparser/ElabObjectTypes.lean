@@ -46,18 +46,20 @@ structure Quals where
 def Quals.or (c d : Quals) : Quals := ⟨c.const || d.const, c.volatile || d.volatile⟩
 
 /-- The name of a declaration outside the fragment is `unknown`. It cannot
-    be used. -/
+    be used. For a typedef of an enumerated type, `values` has the values of
+    its constants. -/
 inductive Meaning where
   | object (t : Ty) (r : Ref)
   | constant (n : Int)
-  | alias (t : Ty) (c : Quals)
+  | alias (t : Ty) (c : Quals) (values : Option (List Int) := none)
   | unknown
 
 /-- What a tag stands for. A structure or union may still be without a
-    definition. An enumerated type is compatible with int. -/
+    definition. An enumerated type is compatible with int. Its constants have
+    the values `vs`. -/
 inductive Tag where
   | composite (su : Ctypes.struct_or_union) (id : Ident)
-  | enumeration
+  | enumeration (vs : List Int)
 
 /-- The names in scope, latest first, and the layout of the structures that
     are complete. `part` is zero at file scope and the number of the function
@@ -136,7 +138,7 @@ def Scope.base (ρ : Scope) : List typeSpecifier → Option (Ty × Quals)
   | [.Tdouble] => some (.Tfloat .F64 Ctypes.noattr, {})
   | [.Tnamed x] =>
       match ρ.find x with
-      | some (.alias t c) => some (t, c)
+      | some (.alias t c _) => some (t, c)
       | _ => none
   | [.Tstruct_union su (some x) none []] =>
       match su, ρ.tags.lookup x with
@@ -145,9 +147,21 @@ def Scope.base (ρ : Scope) : List typeSpecifier → Option (Ty × Quals)
       | _, _ => none
   | [.Tenum (some x) none []] =>
       match ρ.tags.lookup x with
-      | some .enumeration => some (int, {})
+      | some (.enumeration _) => some (int, {})
       | _ => none
   | ts => do return (← arithmetic ts, {})
+
+/-- The values of the constants, if the words name an enumerated type. -/
+def Scope.values (ρ : Scope) : List typeSpecifier → Option (List Int)
+  | [.Tnamed x] =>
+      match ρ.find x with
+      | some (.alias _ _ vs) => vs
+      | _ => none
+  | [.Tenum (some x) none []] =>
+      match ρ.tags.lookup x with
+      | some (.enumeration vs) => some vs
+      | _ => none
+  | _ => none
 
 def Specifier.type (s : Specifier) (ρ : Scope) : Option (Ty × Quals) := do
   let (t, c) ← ρ.base s.types
@@ -202,10 +216,22 @@ def resultType (t : Ty) : Option Ty :=
   | none, .fun_case_f _ r _ => some r
   | none, _ => none
 
+/-- The value and type of a character constant (6.4.4.4). Several characters
+    without a prefix are the digits of a number in base 256. -/
+def charConstant : encoding → List char_code → Option (Int × Kind)
+  | .EncNone, [c] => do return (← character c, .IInt)
+  | .EncNone, cs => do
+      guard (2 ≤ cs.length && cs.length ≤ 4 && cs.all (· < 256))
+      return (Int.ofNat (cs.foldl (· * 256 + ·) 0), .IInt)
+  | .EncWide, [c] => do guard (c < 2 ^ 32); return (Int.ofNat c, Machine.config.wchar_ikind)
+  | .EncU16, [c] => do guard (c < 2 ^ 16); return (Int.ofNat c, .IUShort)
+  | .EncU32, [c] => do guard (c < 2 ^ 32); return (Int.ofNat c, .IUInt)
+  | _, _ => none
+
 /-- A constant zero, which next to a pointer stands for the null pointer. -/
 def isZero : expression → Bool
   | .CONSTANT (.CONST_INT s) => (literal s).any (·.1 == 0)
-  | .CONSTANT (.CONST_CHAR .EncNone [c]) => c == 0
+  | .CONSTANT (.CONST_CHAR enc cs) => (charConstant enc cs).any (·.1 == 0)
   | _ => false
 
 def pointerToVoid : Ty := .Tpointer .Tvoid Ctypes.noattr
@@ -215,8 +241,56 @@ def fields (ce : Ctypes.composite_env) : Ty → Option Ctypes.members
   | .Tstruct s _ | .Tunion s _ => Ctypes.composite.co_members <$> PTree.get s ce
   | _ => none
 
+/-- The type of a member. A bit-field has a signed type if this type has all
+    its values, so that the promotions make it an int (6.3.1.1). -/
 def memberType (ce : Ctypes.composite_env) (t : Ty) (f : String) : Option Ty := do
   ok (Ctypes.field_type (field f) (← fields ce t))
+
+/-- The name of the member number `i` among those that are structures or
+    unions without a name and a tag. It is no identifier. -/
+def anonymous (i : Nat) : String := s!"<anon>_{i}"
+
+/-- The members of an anonymous member count as members of the structure or
+    union around it (6.7.2.1). The names on the way from the type `t` to its
+    member `f`, the last one first. `n` bounds the nesting. -/
+def path (ce : Ctypes.composite_env) (f : String) : Nat → Ty → Option (List String)
+  | 0, _ => none
+  | n+1, t => do
+      let ms ← fields ce t
+      if ms.any (Ctypes.name_member · == field f) then return [f]
+      (List.range ms.length).findSome? fun i => do
+        return (← path ce f n (← memberType ce t (anonymous i))) ++ [anonymous i]
+
+def way (ce : Ctypes.composite_env) (t : Ty) (f : String) : Option (List String) :=
+  path ce f (Ctypes.rank_type ce t + 1) t
+
+/-- The offset of a member that is no bit-field. -/
+def memberOffset (ce : Ctypes.composite_env) (t : Ty) (f : String) : Option Int := do
+  let ms ← fields ce t
+  let r ← match t with
+    | .Tstruct .. => ok (Ctypes.field_offset ce (field f) ms)
+    | _ => ok (Ctypes.union_field_offset ce (field f) ms)
+  match r with
+  | (d, .Full) => some d
+  | _ => none
+
+/-- The type of `e.f` or `e->f` for an expression of type `t`. -/
+def accessType (ce : Ctypes.composite_env) (t : Ty) : C.unary_operator → Option Ty
+  | .Odot f => memberType ce t f
+  | .Oarrow f => do memberType ce (← ok (Ctyping.type_deref t)) f
+  | _ => none
+
+/-- The type after the accesses `ops`, of which the last one is the first. -/
+def accessedType (ce : Ctypes.composite_env) (t : Ty) : List C.unary_operator → Option Ty
+  | [] => some t
+  | op :: ops => do accessType ce (← accessedType ce t ops) op
+
+/-- The accesses that `e.f` stands for, or `e->f` with `arrow`. -/
+def accesses (ce : Ctypes.composite_env) (arrow : Bool) (t : Ty) (f : String) :
+    Option (List C.unary_operator) := do
+  let fs ← way ce (← if arrow then ok (Ctyping.type_deref t) else some t) f
+  let g ← fs.getLast?
+  return fs.dropLast.map .Odot ++ [if arrow then .Oarrow g else .Odot g]
 
 /-- The type of a string literal is an array with room for the final zero. -/
 def stringType (cs : List char_code) : Ty :=
@@ -249,9 +323,61 @@ def integer : Ty × Val → Option Int
 /-- A constant of type `size_t`. -/
 def size (n : Int) : Ty × Val := (Ctyping.size_t, Vptrofs (POfs.repr n))
 
+/-- The type of the characters of an array, and their number. -/
+def charArray : Ty → Option (Ty × Nat)
+  | .Tarray (.Tint .I8 s a) n _ => some (.Tint .I8 s a, n.toNat)
+  | _ => none
+
+/-- A string literal for an array of characters. -/
+def stringFor (t : Ty) : expression → Option (List char_code)
+  | .CONSTANT (.CONST_STRING .EncNone cs) => do let _ ← charArray t; return cs
+  | _ => none
+
 /-- The operand of sizeof and _Alignof must have a complete object type. -/
 def sized (ce : Ctypes.composite_env) (t : Option Ty) : Option Ty :=
   t.filter (Ctypes.complete_type ce)
+
+/-! ## Generic selections
+
+Different types of C can be the same type of CompCert C: char and signed
+char, long and long long, int and an enumerated type, or pointers to
+differently qualified types. A selection between them is not supported. -/
+
+def kinds : List Kind :=
+  [.IBool, .IChar, .ISChar, .IUChar, .IShort, .IUShort, .IInt, .IUInt, .ILong, .IULong,
+    .ILongLong, .IULongLong]
+
+/-- A type name with the words `ts` and the qualifiers `c`, whose type in
+    CompCert C is that of the value, `t`, is known to have this type in C. -/
+def sameType (ts : List typeSpecifier) (c : Quals) (t : Ty) : Bool :=
+  decide (c = {}) && match t with
+    | .Tint .. | .Tlong .. =>
+        (kinds.filter (machineType · = t)).length == 1 && (decide (t ≠ int) || (arithmetic ts).isSome)
+    | .Tfloat .. | .Tstruct .. | .Tunion .. => true
+    | _ => false
+
+/-- The association that a generic selection takes (6.5.1.1): the only one
+    whose type is that of the value, or else the default. `ms` says which types
+    are that of the value. -/
+def choice (ms : List (Option Bool)) : Option Nat :=
+  match ms.count (some true), ms.count none with
+  | 0, 1 => ms.idxOf? none
+  | 1, 0 | 1, 1 => ms.idxOf? (some true)
+  | _, _ => none
+
+/-- The expression of the association. -/
+def chosen {α} (ms : List (Option Bool)) (as : List (α × expression)) : Option expression := do
+  return (← as[← choice ms]?).2
+
+theorem chosen_size {α} [SizeOf α] {ms} {as : List (α × expression)} {e}
+    (h : chosen ms as = some e) : sizeOf e < sizeOf as := by
+  simp only [chosen, bind, Option.bind_eq_some_iff] at h
+  obtain ⟨i, _, ⟨x, e'⟩, hi, h⟩ := h
+  cases h
+  have := List.sizeOf_lt_of_mem (List.mem_of_getElem? hi)
+  change sizeOf e' < _
+  simp only [Prod.mk.sizeOf_spec] at this
+  omega
 
 /-! ## Declarators, constant expressions and types of expressions
 
@@ -274,7 +400,7 @@ def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Quals) :
       let ps ← parameters ρ ps
       declared ρ n (functionType ρ.temps (ps.map Prod.snd) t variadic) {} d
   | _ => none
-termination_by d => sizeOf d
+termination_by d => (sizeOf d, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The names and types of parameters. The names may be
@@ -285,7 +411,7 @@ def parameters (ρ : Scope) (ps : List parameter) : Option (List (Option String 
   | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => some []
   | [p] => do return [← param ρ p]
   | p :: ps => do return (← param ρ p) :: (← parameters ρ ps)
-termination_by sizeOf ps
+termination_by (sizeOf ps, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
@@ -295,7 +421,7 @@ def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
       let (t, _) ← declared ρ (some 0) t c d
       return (x, decay t)
   | _ => none
-termination_by sizeOf p
+termination_by (sizeOf p, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The type that a type name stands for. -/
@@ -304,7 +430,7 @@ def typeName (ρ : Scope) (n : List spec_elem × decl_type) : Option Ty :=
   | (ss, d) => do
       let (t, c) ← plainType ρ false ss
       return (← declared ρ none t c d).1
-termination_by sizeOf n
+termination_by (sizeOf n, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- A constant expression, with its type. -/
@@ -312,7 +438,9 @@ def constant (ρ : Scope) : expression → Option (Ty × Val)
   | .CONSTANT (.CONST_INT s) => do
       let (n, k) ← literal s
       return (machineType k, number k n)
-  | .CONSTANT (.CONST_CHAR .EncNone [c]) => do return (int, number .IInt (← character c))
+  | .CONSTANT (.CONST_CHAR enc cs) => do
+      let (n, k) ← charConstant enc cs
+      return (machineType k, number k n)
   | .CONSTANT (.CONST_FLOAT f) => floating f
   | .VARIABLE x =>
       match ρ.find x with
@@ -321,6 +449,7 @@ def constant (ρ : Scope) : expression → Option (Ty × Val)
   | .EXPR_SIZEOF a => do return size (Ctypes.sizeof ρ.env (← sized ρ.env (typeOf ρ.env ρ a)))
   | .TYPE_SIZEOF n => do return size (Ctypes.sizeof ρ.env (← sized ρ.env (typeName ρ n)))
   | .ALIGNOF n => do return size (Ctypes.alignof ρ.env (← sized ρ.env (typeName ρ n)))
+  | .BUILTIN_OFFSETOF n ws => do return size (← offsetIn ρ (← sized ρ.env (typeName ρ n)) ws)
   | .UNARY op a =>
       match Scalars.unary op with
       | .value u => do
@@ -354,14 +483,29 @@ def constant (ρ : Scope) : expression → Option (Ty × Val)
       let (s, v) ← constant ρ a
       return (t, ← Cop.sem_cast v s t Mem.empty)
   | _ => none
-termination_by e => sizeOf e
+termination_by e => (sizeOf e, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- The offset of the part that the designators of `offsetof` select. -/
+def offsetIn (ρ : Scope) (t : Ty) (ws : List initwhat) : Option Int :=
+  match ws with
+  | [] => some 0
+  | .INFIELD_INIT f :: ws => do
+      let (u, n) ← (← way ρ.env t f).foldrM (init := (t, 0)) fun g (u, n) => do
+        return (← memberType ρ.env u g, n + (← memberOffset ρ.env u g))
+      return n + (← offsetIn ρ u ws)
+  | .ATINDEX_INIT e :: ws => do
+      let .Tarray u _ _ := t | none
+      let i ← integer (← constant ρ e)
+      return i * Ctypes.sizeof ρ.env u + (← offsetIn ρ u ws)
+termination_by (sizeOf ws, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The type of an expression, before an array or function becomes a
     pointer. C fixes it without evaluation. -/
 def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
   | .CONSTANT (.CONST_INT s) => do return machineType (← literal s).2
-  | .CONSTANT (.CONST_CHAR .EncNone [_]) => some int
+  | .CONSTANT (.CONST_CHAR enc cs) => do return machineType (← charConstant enc cs).2
   | .CONSTANT (.CONST_FLOAT f) => do return (← floating f).1
   | .CONSTANT (.CONST_STRING .EncNone cs) => some (stringType cs)
   | .VARIABLE x =>
@@ -369,7 +513,7 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       | some (.object t _) => some t
       | some (.constant _) => some int
       | _ => none
-  | .EXPR_SIZEOF _ | .TYPE_SIZEOF _ | .ALIGNOF _ => some Ctyping.size_t
+  | .EXPR_SIZEOF _ | .TYPE_SIZEOF _ | .ALIGNOF _ | .BUILTIN_OFFSETOF .. => some Ctyping.size_t
   | .UNARY op a => do
       let t ← typeOf ce ρ a
       match op with
@@ -391,16 +535,91 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       | .assign | .update _ => some s
   | .INDEX a b => do
       ok (Ctyping.type_deref (← ok (Ctyping.type_binop .Oadd (← typeOf ce ρ a) (← typeOf ce ρ b))))
-  | .MEMBEROF a f => do memberType ce (← typeOf ce ρ a) f
+  | .MEMBEROF a f => do
+      let t ← typeOf ce ρ a
+      accessedType ce t (← accesses ce false t f)
   | .MEMBEROFPTR a f => do
-      memberType ce (← ok (Ctyping.type_deref (← typeOf ce ρ a))) f
+      let t ← typeOf ce ρ a
+      accessedType ce t (← accesses ce true t f)
   | .QUESTION _ a b => do branchType (← typeOf ce ρ a) (← typeOf ce ρ b) a b
   | .CAST n (.SINGLE_INIT _) => typeName ρ n
+  | .CAST (ss, d) (.COMPOUND_INIT is) => do
+      let (t, c) ← plainType ρ false ss
+      let (u, _) ← declared ρ (some 0) t c d
+      return (← declared ρ (elementCount ce ρ u is) t c d).1
   | .CALL f _ => do resultType (← typeOf ce ρ f)
+  | .GENERIC a as => do
+      match _h : chosen (← associations ρ (decay (← typeOf ce ρ a)) as) as with
+      | some e => typeOf ce ρ e
+      | none => none
   | _ => none
-termination_by e => sizeOf e
+termination_by e => (sizeOf e, 0)
+decreasing_by all_goals (try have := chosen_size _h); (simp_wf <;> omega)
+
+/-- For each association of a generic selection, is its type that of the
+    value, `t`? The default has none. -/
+def associations (ρ : Scope) (t : Ty)
+    (as : List (Option (List spec_elem × decl_type) × expression)) : Option (List (Option Bool)) :=
+  match as with
+  | [] => some []
+  | (none, _) :: as => do return none :: (← associations ρ t as)
+  | (some (ss, d), _) :: as => do
+      let (u, c) ← plainType ρ false ss
+      let (u, c) ← declared ρ none u c d
+      guard (decide (u ≠ t) || sameType (← specifier ss).types c t)
+      return some (decide (u = t)) :: (← associations ρ t as)
+termination_by (sizeOf as, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- The number of elements that a compound literal gives to an array `t`
+    without a size. -/
+def elementCount (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty)
+    (is : List (List initwhat × init_expression)) : Option Int :=
+  match is with
+  | [([], .SINGLE_INIT e)] =>
+      match stringFor t e with
+      | some cs => some (cs.length + 1)
+      | none => elementsOf ce ρ t [([], .SINGLE_INIT e)]
+  | [] => none
+  | is => elementsOf ce ρ t is
+termination_by (sizeOf is, 1)
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- Each element must have an initializer of its own, without a designator. -/
+def elementsOf (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty)
+    (is : List (List initwhat × init_expression)) : Option Int :=
+  match is with
+  | [] => some 0
+  | ([], .COMPOUND_INIT _) :: is => do return (← elementsOf ce ρ t is) + 1
+  | ([], .SINGLE_INIT e) :: is => do
+      let .Tarray u _ _ := t | none
+      guard ((stringFor u e).isSome || !(isArray u || isStructure u) || typeOf ce ρ e == some u)
+      return (← elementsOf ce ρ t is) + 1
+  | _ => none
+termination_by (sizeOf is, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 end
+
+/-- The expression that a generic selection stands for. The first operand is
+    not evaluated. -/
+def selection (ce : Ctypes.composite_env) (ρ : Scope) (a : expression)
+    (as : List (Option (List spec_elem × decl_type) × expression)) : Option expression := do
+  chosen (← associations ρ (decay (← typeOf ce ρ a)) as) as
+
+theorem selection_size {ce ρ a as e} (h : selection ce ρ a as = some e) : sizeOf e < sizeOf as := by
+  simp only [selection, bind, Option.bind_eq_some_iff] at h
+  obtain ⟨_, _, _, _, h⟩ := h
+  exact chosen_size h
+
+theorem typeOf_generic {ce ρ a as e} (h : selection ce ρ a as = some e) :
+    typeOf ce ρ (.GENERIC a as) = typeOf ce ρ e := by
+  simp only [selection, bind, Option.bind_eq_some_iff] at h
+  obtain ⟨t, ht, ms, hm, h⟩ := h
+  rw [typeOf, ht]
+  simp only [bind, Option.bind_some, hm]
+  split
+  · rename_i h'; cases h.symm.trans h'; rfl
+  · rename_i h'; cases h.symm.trans h'
 
 /-- The condition of a static assertion holds. -/
 def asserted (ρ : Scope) (e : expression) : Bool := ((constant ρ e).bind integer).any (· ≠ 0)
@@ -421,15 +640,16 @@ def Scope.declare (ρ : Scope) (x : String) (a : Meaning) : Option Scope :=
   | 0, some _, _ => none
   | _, _, _ => some (ρ.enter x a)
 
-/-- The constants of an enumeration, counted from `n`. -/
+/-- The constants of an enumeration, counted from `n`, and their values. -/
 def enumerators (ρ : Scope) (n : Int) :
-    List ((String × Option expression) × loc) → Option Scope
-  | [] => some ρ
+    List ((String × Option expression) × loc) → Option (Scope × List Int)
+  | [] => some (ρ, [])
   | ((x, e), _) :: is => do
       let n ← match e with
         | none => some n
         | some e => integer (← constant ρ e)
-      enumerators (← ρ.declare x (.constant n)) (n + 1) is
+      let (ρ, vs) ← enumerators (← ρ.declare x (.constant n)) (n + 1) is
+      return (ρ, n :: vs)
 
 def structKind : structOrUnion → Ctypes.struct_or_union
   | .STRUCT => .Struct
@@ -447,24 +667,59 @@ def Scope.tagFor (ρ : Scope) (su : Ctypes.struct_or_union) (x : String) : Optio
       if (PTree.get id' ρ.env).isNone then
         if ρ.part = 0 ∧ su = su' then some (ρ, id') else none
       else if ρ.part = 0 then none else some fresh
-  | some .enumeration => if ρ.part = 0 then none else some fresh
+  | some (.enumeration _) => if ρ.part = 0 then none else some fresh
 
-/-- The fields that a list of declarators declares. Bit-fields and unnamed
-    fields are not supported. -/
-def fieldNames (ρ : Scope) (t : Ty) (c : Quals) :
+/-- A specifier that defines a structure or union without a tag. -/
+def isUntagged (ss : List spec_elem) : Bool := ss.any fun
+  | .SpecType (.Tstruct_union _ none (some _) _) => true
+  | _ => false
+
+/-- The atom of an unnamed member until it gets its number. -/
+def unnamed : Ident := field ""
+
+/-- Number the anonymous members from `i` on. -/
+def numberMembers (i : Nat) : Ctypes.members → Ctypes.members
+  | [] => []
+  | .Member_plain x t :: ms =>
+      if x = unnamed then .Member_plain (field (anonymous i)) t :: numberMembers (i + 1) ms
+      else .Member_plain x t :: numberMembers i ms
+  | m :: ms => m :: numberMembers i ms
+
+/-- A bit-field with the width `e` and the declared type `t` (6.7.2.1). For
+    an enumerated type with the constants `vs` the sign is up to the
+    implementation: unsigned if this gives all of them. One without a name
+    only takes room. -/
+def bitField (ρ : Scope) (x : Option String) (t : Ty) (vs : Option (List Int)) (e : expression) :
+    Option Ctypes.member := do
+  let .Tint sz sg _ := t | none
+  let w ← integer (← constant ρ e)
+  guard (if x.isSome then 0 < w else 0 ≤ w)
+  guard (w ≤ Ctypes.bitsize_intsize sz)
+  let sg := match vs with
+    | some vs => if vs.all fun v => decide (0 ≤ v) && decide (v < 2 ^ w.toNat) then .Unsigned else .Signed
+    | none => sg
+  return .Member_bitfield (field (x.getD "")) sz sg Ctypes.noattr w x.isNone
+
+/-- The fields that a list of declarators declares. `vs` has the constants of
+    the type if it is an enumerated one. -/
+def fieldNames (ρ : Scope) (t : Ty) (c : Quals) (vs : Option (List Int)) :
     List (Option name × Option expression) → Option Ctypes.members
   | [] => some []
   | (some (.Name x d [] _), none) :: ns => do
       let (u, _) ← declared ρ none t c d
-      return .Member_plain (field x) u :: (← fieldNames ρ t c ns)
+      return .Member_plain (field x) u :: (← fieldNames ρ t c vs ns)
+  | (some (.Name x .JUSTBASE [] _), some e) :: ns => do
+      return (← bitField ρ x t vs e) :: (← fieldNames ρ t c vs ns)
+  | (none, some e) :: ns => do
+      return (← bitField ρ none t vs e) :: (← fieldNames ρ t c vs ns)
   | _ => none
 
 abbrev Defs := List Ctypes.composite_definition
 
 mutual
 /-- Enter the tags of a specifier into the scope. A specifier that defines a
-    tag is replaced by one that names it. An untagged structure gets a name
-    that no identifier has. -/
+    tag is replaced by one that names it. Without a tag it gets a name that no
+    identifier has. -/
 def define (ρ : Scope) (s : spec_elem) : Option (Scope × Defs × spec_elem) :=
   match s with
   | .SpecType (.Tstruct_union su x fs []) => do
@@ -477,15 +732,13 @@ def define (ρ : Scope) (s : spec_elem) : Option (Scope × Defs × spec_elem) :=
       | some gs => do
           let (σ, id) ← ρ.tagFor (structKind su) x
           let (σ, ds, ms) ← defineFields (σ.past 1) gs
-          let d := .Composite id (structKind su) ms Ctypes.noattr
+          let d := .Composite id (structKind su) (numberMembers 0 ms) Ctypes.noattr
           return ({ σ with env := ← ok (Ctypes.add_composite_definitions σ.env [d]) }, ds ++ [d], s)
   | .SpecType (.Tenum x (some is) []) => do
-      let σ ← enumerators ρ 0 is
-      match x with
-      | none => return (σ, [], .SpecType .Tint)
-      | some x =>
-          guard (ρ.part ≠ 0 ∨ (ρ.tags.lookup x).isNone)
-          return ({ σ with tags := (x, .enumeration) :: σ.tags }, [], .SpecType .Tint)
+      let (σ, vs) ← enumerators ρ 0 is
+      let x := x.getD s!"#enum{ρ.tags.length}"
+      guard (ρ.part ≠ 0 ∨ (ρ.tags.lookup x).isNone)
+      return ({ σ with tags := (x, .enumeration vs) :: σ.tags }, [], .SpecType (.Tenum (some x) none []))
   | s => some (ρ, [], s)
 termination_by sizeOf s
 decreasing_by all_goals (simp_wf <;> omega)
@@ -503,10 +756,12 @@ decreasing_by all_goals (simp_wf <;> omega)
 def defineFields (ρ : Scope) (gs : List field_group) : Option (Scope × Defs × Ctypes.members) :=
   match gs with
   | [] => some (ρ, [], [])
-  | .Field_group ss ns _ :: gs => do
-      let (ρ, ds, ss) ← defineAll ρ ss
+  | .Field_group ss' ns _ :: gs => do
+      let (ρ, ds, ss) ← defineAll ρ ss'
       let (t, c) ← plainType ρ false ss
-      let ms ← fieldNames ρ t c ns
+      let ms ← match ns with
+        | [(none, none)] => if isUntagged ss' then some [.Member_plain unnamed t] else none
+        | ns => fieldNames ρ t c (ρ.values (← specifier ss).types) ns
       let (ρ, es, ms') ← defineFields ρ gs
       return (ρ, ds ++ es, ms ++ ms')
   | _ => none

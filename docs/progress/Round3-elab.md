@@ -1,14 +1,62 @@
 # Cabs semantics and validation of the elaborator
 
 Three fragments are finished. Each has a semantics on the Cabs tree, a checker for the output of
-the real `Elab`, and proofs that accepted pairs have the same observations. The first section
-below describes the largest one.
+the real `Elab`, and proofs that accepted pairs have the same observations. The first two sections
+describe the largest one and its connection from raw text to machine code.
 
 | Fragment | Unchanged corpus programs | Typed side |
 | --- | --- | --- |
-| Units with objects (`ElabObject*`) | 62 of 84, see its tests | `CSemantics.Objects` |
+| Units with objects (`ElabObject*`) | 69 of 84, see its tests | `CSemantics.Objects` |
 | Integer units (`ElabScalar*`) | 01-08, 16, 17, 32, 34 | `CSemantics.Scalars` |
 | Int functions with calls (`ElabFun*`) | 01-05, 07, 08 | `CSemantics.Calls` |
+
+# From raw text to machine code, for every library
+
+`LCC/Driver/Integration/ObjectText.lean`, namespace `LCC.Integration.Source`. Nothing in these checks
+runs a program, and the behaviour of external functions is not an input.
+
+- `translateText opts env name source candidate temps = some (c, q', q)`: all checks of the front end on
+  the captured compiler run, then c2c's `compileStatic`. `candidate` is the output of the real
+  preprocessor, which is validated against `source`. `q` is the expanded Asm that the compiler prints, and
+  `q'` the same code with one import for each kind of call of a function with variable arguments.
+- **`translateText_correct`**: let `L` be any library that is `Honest` (no claim about names that CompCert
+  gives a meaning) and `Plain` (it does not look at declared parameter types). If the text returns `r` with
+  the events `t` (`Returns (linked L.model temps) env name source (r, t)`), then `.Terminates t r` is the
+  only behavior of `q'`.
+- **`translateImage_correct`**: with machine's `checkImage` on the bytes of a linked file, the machine code
+  makes the events `t` and returns `r` (`Answers`), for every caller with 8 MiB of stack, every load
+  address, and all functions of other units that behave like `L`.
+- `translateCode_correct`, `translateCodeImage_correct`: the same without a static bound on the stack, for
+  example with recursion. The conclusion has a second case, that the code runs out of stack after a part
+  of `t`.
+- Premises: the source text returns (nothing is said about texts without a value or that run forever),
+  the library is `Honest` and `Plain`, and for images the environment of machine's `Answers`. The definitions
+  that must be read to trust the statement are `Preprocess`'s translation relation, the parser
+  (`Parse.parse_string`), the source semantics below, and the machine model.
+- `ObjectPipeline.lean` (`compileText_correct`) and `ObjectImage.lean` (`compileImage_correct`) are the
+  earlier route, which runs source and target once for a given library. It also accepts images whose code
+  needs a run (`checkImageWith`).
+
+Results on the 84 files of `tests/c` with `tests/integration/TextCorpus.lean`, compiled with
+`tests/lean-native.sh` (15 seconds for all):
+
+- Asm accepted without a run: 01-07 09 10 12-18 20 23-27 30-36 38-40 42-46 48 52 55-57 59 69-71 73 79 83 84, and
+  08 28 60 without a bound on the stack. 53 of 84.
+- Images of `lcc` accepted without a run, PIE and no-PIE: 01-08 13-18 20 23-26 28 32-35 38 40 42 43 48 56 59 60 69 83 84.
+  35 of 84. The others of the 53 have lines that machine's certificate accepts only with a run.
+- `tests/integration/TextStages.lean` names the stage that refuses a file. Transformations: 21 58 78.
+  Conversion: 37 49 67 74 81. Asm with builtin instructions: 11 29 41 47 53 62 77. Typing: 19 22 50 51 54 61 63 64 65 68 72 75
+  76 80 82. 66: the candidate of the preprocessor.
+- The values of accepted texts were compared with gcc (`TextCorpus` with a directory, evaluation of the
+  source): 01-10 12-18 20 23-36 38 40 42 43 48 52 56 59 70 71 73 83 84 are equal. 39 41 44-47 are too slow for the evaluator.
+
+**A defect of the compiler, found by a refusal.** `FrontendHook.transformWithDebug` runs the pass for
+`-fstruct-passing` with a new counter for identifiers, so that its fresh variables get the stamps 1, 2, …
+again. OCaml's counter goes on. A fresh `_res` can then have the name and the stamp of a global variable
+`_res`, and the program returns a wrong value: `tests/ElabObjectResults.lean` (`clash`) has a unit that
+returns 1 with gcc and ccomp, and 11 with lcc. If only the stamps are equal, the code is right, but the
+check of the transformations refuses it (78 with the small headers of the tests). The compiler is not
+changed here. One line would repair it: start the counter of that pass where `Unblock` stopped.
 
 # Units with objects in memory
 
@@ -19,18 +67,21 @@ Namespace `LCC.Cparser.ElabProof.Objects`. Modules `LCC/Cparser/ElabObject*.lean
 A unit is a list of declarations and function definitions, as they come out of the preprocessor with
 the system headers. Types: integers, `float`, `double`, enumerations, pointers, arrays, structures and
 unions (nested, anonymous, declared before their definition), function pointers, `void`, `const`,
-`restrict`. Storage: global, static, `extern`, `register`, `auto`, `static inline`. Objects can have
-initializers with nested braces, designators, brace elision, strings, addresses and missing elements.
-Blocks can declare types, tags, functions and static objects. Constant expressions have casts,
-`sizeof`, `_Alignof`, `?:` and floating constants. Old-style definitions are read as prototypes that
-take the promoted arguments. Static assertions are checked. All operators on these types are covered,
-also calls through pointers. Statements are those of the integer fragment.
+`restrict`. Storage: global, static, `extern`, `register`, `auto`, `static inline`. Local objects can be
+`volatile`. Objects can have initializers with nested braces, designators, brace elision, strings,
+addresses and missing elements. Blocks can declare types, tags, functions and static objects. Constant
+expressions have casts, `sizeof`, `_Alignof`, `?:` and floating constants. Old-style definitions are read
+as prototypes that take the promoted arguments. Static assertions are checked. All operators on these
+types are covered, also calls through pointers. Statements are those of the integer fragment.
 
-Not covered: `volatile`, bit-fields, unnamed fields, compound literals, `long double`, `_Alignas`,
-functions with variable arguments (their prototypes are read), `__builtin_*` functions, calls without a
-prototype, wide strings. A declaration in a header with such a type is read, but its name cannot be
-used. Calls of external functions are typed but have no value yet, so all programs that print have none.
-11 passes structures by value and has no value.
+Calls of external functions, also with variable arguments, have the value and the events that a `Model`
+gives them (`behave X n src temps`). The builtin functions with a meaning in CompCert's tables are known.
+With the option `temps` functions can return structures, and there are compound literals.
+
+Not covered: volatile objects with static storage, bit-fields, unnamed fields, `long double`, `_Alignas`,
+definitions of functions with variable arguments (their prototypes are read), calls without a prototype,
+wide strings, block copies as builtin functions. A declaration in a header with such a type is read, but
+its name cannot be used.
 
 `Elab` drops static functions, static objects and structures that nothing uses, and so does
 `Table.prune`. It keeps a structure that only the expression of an enumeration constant mentions. Such
@@ -40,32 +91,38 @@ a unit is rejected.
 
 - `ElabObjectTypes`: meaning of specifiers and declarators, scopes, constant expressions and the type
   of every expression, written from the standard and not from `Elab`.
+- `ElabObjectPlan`: initializers as assignments to the parts of an object.
 - `ElabObjectSemantics`, `ElabObjectRun`: names are resolved to objects by the place of their
   declaration. The memory is CompCert's `Mem`. Rules for operators on evaluated operands and the log
   of accesses are typed's `CSemantics.Objects`, which use `Cop`. Null pointer constants, initializers,
   lifetimes and activations are defined on Cabs. An indeterminate byte, an access outside an object or
   after its lifetime, a write to a constant object and two unsequenced conflicting accesses have no value.
-- `ElabObjectUnit.evalProgram n src`: static objects and string literals are placed in the order of the
-  text, their initial bytes are computed, then `main` runs.
-- `ElabObjectMonotone`: `evalProgram_mono`, `Returns.unique`, `returns_iff`.
+- With `temps`, a call with a structure result and a compound literal make a new object (`Temp.mark`). It
+  lives until the end of the loop iteration, the controlling expression or the part of the function
+  between two jumps. For a literal in a controlling expression and one used after a jump, that is
+  earlier than in C, so such a use has no value.
+- `ElabObjectUnit.behave X n src temps`: static objects and string literals are placed in the order of
+  the text, their initial bytes are computed, then `main` runs. The result is the exit value with the events.
+- `ElabObjectMonotone`, `ElabObjectProof`: a value stays with a larger budget, and `Behaves.unique`.
 
 The value of an operator is thus shared by both sides, and a mistake there would not show in the
 comparison. The shared part is CompCert's definitions plus about 150 lines in `ObjectSemantics.lean`.
 
 ## Validation (a checked translation validation, with a proof about the checker)
 
-- `ElabObjectCheck.validate src p` compares the unit with the typed program of the real `Elab`: tags,
-  layout of all structures, names, types of all expressions and conversions, initializers, static
-  objects, literals and functions. `numbered src p` pairs the atoms of tags on both sides.
-- `ElabObjectProof.validate_sound`: if it accepts, then `TypedProgram src p (numbered src p)` holds and
-  `evalProgram n src = CSemantics.Objects.runProgram n p` for every `n`. The memories, logs and undefined
-  cases correspond too. The atoms do not matter by `numbered_distinct` and typed's `runProgram_atoms`.
-- `ElabObjectComplete.validate_iff`: acceptance is equivalent to the typing relation.
-  `validate_returns_iff` relates `Returns` of both sides.
+- `ElabObjectCheck.validate src p` and `validateTemps src p` compare the unit with the typed program of the
+  real `Elab`: tags, layout of all structures, names, types of all expressions and conversions,
+  initializers, static objects, literals and functions. `numbered src p` pairs the atoms of tags.
+- `ElabObjectProof.validate_behave`: if `validate` accepts, then `behave X n src = runLinked X n p` for
+  every model `X` and budget `n`. The memories, logs and undefined cases correspond too.
+  `validateTemps_behave`, `validateTemps_behaves_iff`: the same with `temps` and typed's `Temp.runLinked`.
+  `ObjectMode.lean` has the two typed semantics as one, so that there is one proof.
+- `ElabObjectComplete.validate_iff`, `validateTemps_iff`: acceptance is equivalent to the typing relation.
 
-`LCC/Driver/Integration/ObjectLanguage.lean` makes it the instance `objects` of `Language` (see the
-section on the driver below), so `Input.typed` and `Input.typed_iff` hold for raw text. With typed's
-`checkObjectTransforms` the unit given to C2C has the same result (example in the test).
+As for the other fragments, nothing is claimed when the checker rejects or `Elab` fails.
+
+`LCC/Driver/Integration/ObjectLanguage.lean` makes them instances of `Language` (see the section on the
+driver below): `linked X temps`, and `objects` for the exit value alone.
 
 ## Tests
 
@@ -74,12 +131,17 @@ section on the driver below), so `Input.typed` and `Input.typed_iff` hold for ra
   programs (values compared with gcc), 15 undefined programs without a value, 12 invalid units, 34 altered
   programs in both directions, 10 changes made in the typed tree. 28 was run once on both sides: 92, as
   with gcc, in about ten minutes each, so it is not part of the test.
+- `tests/ElabObjectResults.lean`: 34 units with structures as results or compound literals, with their
+  gcc values and texts at six budgets, 7 undefined ones, 9 altered ones, and the defect above.
 - `tests/elab-objects.sh`: every program of `tests/c`, preprocessed with the system headers and the flags of
-  the compiler. The validator accepts 62 and refuses 19, 21, 22, 41, 47, 51, 54, 61-68, 72, 74-76 and 80-82.
-  It then makes random units with `tests/elab-random.py` (types, initializers, assignments through members
-  and pointers) and compares the values of both semantics with gcc. The script runs 200. 4500 were run once.
-  They found one mistake in the source semantics, a designator that selects a character of a string.
+  the compiler. `validateTemps` accepts 69 and refuses 19 22 51 54 61 63-66 68 72 75 76 80 82. The script then makes
+  random units with `tests/elab-random.py` (types, initializers, assignments through members and pointers,
+  and with `temps` structures as values) and compares the values of both semantics with gcc. More than
+  4500 plain units and 3400 with `temps` were run. They found one mistake in the source semantics, a
+  designator that selects a character of a string.
+- The regression tests of CompCert (`test/c`, `test/regression`, not in this repository): 82 of 132 are accepted.
 - `tests/integration/ObjectInput.lean`: 12 files as marked transcripts through `read`, two rejections.
+- `tests/integration/ObjectWide.lean`, `ObjectImage.lean` with `check-image.sh`: the earlier route.
 
 # Integer units
 
