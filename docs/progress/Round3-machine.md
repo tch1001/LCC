@@ -192,6 +192,10 @@ In namespace `LCC.Binary.Calls`:
   `strcat`, `sprintf`, ...). With `shareable u.imports = true` or `composable u.imports = true` there are, for every
   caller with an aligned stack and every arena of free memory, functions which obey, and with them the bytes run, unless
   the arena was too small for a call of `malloc`.
+* `checkImageRaw_performs`, `checkImageRawWith_performs`, `checkImageWrites_performs` (Perform.lean): these steps in one.
+  From acceptance, the check of the imports and the behavior there is one list of addresses with `Answers` and with
+  `Performs`, which has no premise about the C library. `checkImageServed_arranged`: a caller together with an arena of any
+  size of 16 bytes or more exists for everything accepted.
 * `Waits.assisted` (Helper.lean): the code of the three conversion functions of libcompcert.a, as said in
   item 14, for every choice of undefined flags.
 
@@ -324,7 +328,7 @@ Not accepted: 22, 51, 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic d
 Surveys by hand of other programs, PIE and ET_EXEC:
 
 * c-testsuite: 207 of the 208 programs which `lcc` compiles are accepted, 192 of them statically. The other
-  one (00189) writes to `stdout`.
+  one (00189) writes to `stdout`, so its run stops there.
 * CompCert's `test/regression`: 67 files give a program here (the others need options or another target, or have no
   `main`), and 48 of them have a behavior here with exit code 0. These are accepted with the native output,
   except builtins-arm (`__builtin_bswap16`), builtins-x86 (`minsd`) and extern2 (stores the address of a library function).
@@ -337,6 +341,19 @@ Surveys by hand of other programs, PIE and ET_EXEC:
   aes, sha1, sha3 and siphash24 have a behavior. With a shorter benchmark loop they
   are accepted with a run (31042, 24505, 233087 and 50433 steps, output as native). With the
   original loops, and for chomp, fftw and vmach, 10^6 steps are not enough.
+
+## Next steps
+
+1. Addresses of locals in variables and in blocks of `malloc`, and function pointers read from local
+   structures (49). Both limits come from `Clean`: today nothing is known of a code pointer in a register, because it
+   may be a return address read from old stack contents. In Asm a function pointer has offset 0 and a return address another offset,
+   so the relation could fix the machine word of every pointer except those in return slots. Arithmetic on
+   code pointers then has to be excluded, statically or by a guard.
+2. The conditions of guarded lines and of `Service.Sound` without a run. They follow from the memory safety of the source
+   program, and the premise would have to come through the compiler passes (`Stackingproof` has it as an invariant).
+3. `argc` and `argv` in the initial state, callbacks from the library (`qsort`), variables of the library, `va_arg`.
+4. ROLW (`__builtin_bswap16`), MINSD, MAXSD and FMA in the decoder. BSR needs a meaning in `Asm.exec` first.
+5. A repair of the jump table above in the printer, and a report to the authors of CompCert. Both are not done.
 
 ## Log
 
@@ -376,3 +393,7 @@ Surveys by hand of other programs, PIE and ET_EXEC:
 * 2026-12-24 14:48 · `Answers.strings`, `strings.c`, `overflow.c`. An index of a jump table after a mask has a zero upper half.
 * 2026-12-24 15:10 · Variables which are only declared (`declared.c` with `stderr`), 68.
 * 2026-12-24 15:40 · Dense switches on 64-bit values with a run (`long_switch.c`), BSWAP (`swap.c`). Survey of `test/regression`.
+* 2026-12-24 16:05 · `Perform.lean`. At 915963a: `lake build LCC lcc` status 0, `tools/check-proof-boundary.sh` passes,
+  `tests/binary-check.sh`, `tests/binary-loop.sh`, `tests/loop-trace.sh` status 0. `tests/binary-calls.sh` in two halves: the first
+  (82 images of 41 sources) status 0; the second is running. With `Perform.lean`: `lake build LCC` status 0,
+  `tests/BinaryCalls.lean` passes (88 theorems).

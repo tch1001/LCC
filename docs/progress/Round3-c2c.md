@@ -410,3 +410,36 @@ without a typed result can be of three kinds:
   effect of its own (`Den.copy`, `C2CObjectDen.lean`): reading `a.x` reads the member and not the structure.
 
 Tests: `tests/integration/ObjectWide.lean`.
+
+## 2026-12-24 · Which programs the checks accept (tests, no part of the proofs)
+
+"Static" means that all checks from Elab to the expanded Asm accept the unit without a run
+(`compileStaticRaw`). It says nothing about a typed result, which is a premise of the theorems. After the
+last changes of this day only the files that were refused before were tried again.
+
+| Corpus | Files | Static | Other checks | Refused |
+|---|---|---|---|---|
+| c-testsuite | 220 | 199 | 4 (recursion: `compileCodeRaw`) | 12 by the front end, 2 by the typed passes, 3 by the conversion (144, 189, 200) |
+| Csmith, no options | 150 | 150 | | |
+| Csmith, `-fstruct-passing` | 49 of 110 tried | 49 | | |
+| GCC `c-torture/execute` | 1695 | 718 | 7 recursion, 6 `malloc` | 770 by the front end (builtins of GCC, `long double`, `asm`), 163 by the typed passes, 31 by the conversion |
+
+The 31 are: 26 programs with `main(argc, argv)`, which have no initial state in CompCert C; an argument for a
+function without a prototype (`pr34982`), which has no behaviour there; volatile members of unions
+(`20001228-1`, `930930-2`, `941014-2`); an index into a wide string literal (`20010325-1`). Only the last four
+are gaps of the conversion check. The typed passes refuse volatile globals, `va_arg` and definitions with
+variable arguments, and packed structures.
+
+`tests/integration/check-wide.sh` compares the results that the theorems give to `tests/c` with native runs of
+LCC and GCC. The script names the programs that are refused and the seven that it leaves out because their
+evaluation takes too long.
+
+Open, in the order in which they seem useful:
+
+1. Two calls in one expression that count in the same global (`tests/c` 37, 60, 69). The result is unique in CompCert C
+   because additions commute. The log of the typed semantics would need such updates as a third kind of
+   access.
+2. Volatile members of unions, indices into wide string literals, `__builtin_memcpy_aligned`,
+   `__builtin_sel`: cases of the conversion check.
+3. Volatile globals, whose reads and writes are events with values from outside, and definitions with
+   variable arguments: they need a typed semantics first.
