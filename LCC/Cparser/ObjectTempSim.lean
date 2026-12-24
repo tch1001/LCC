@@ -42,6 +42,7 @@ theorem Ext.rel {w u : World} (h : Ext w u) {v v' : Val} (hv : w.rel v v') : u.r
 theorem Ext.item {w u : World} (h : Ext w u) {i i' : Item} (hi : ItemRel w i i') : ItemRel u i i' := by
   cases hi with
   | place hb => exact .place (h.maps hb)
+  | bits hb => exact .bits (h.maps hb)
   | value hv => exact .value (h.rel hv)
 
 theorem Ext.list {w u : World} (h : Ext w u) {vs vs' : List Val} (hv : ListRel w vs vs') :
@@ -448,12 +449,12 @@ theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
     rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
     cases hi with
     | place hb => exact SimT.done hu hX (.value (u.rel_ptr hb _))
-    | value => exact .none
+    | bits | value => exact .none
   · refine h.bind ?_
     rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
     cases hi with
     | place hb => exact (member_fits hb _ _ _).bind fun _ _ hi => SimT.done hu hX hi
-    | value => exact .none
+    | bits | value => exact .none
   · refine (rvalue_simT h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     cases v with
@@ -475,21 +476,18 @@ theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
       exact SimT.done hu hX (.value hv)
     · refine h.bind ?_
       rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-      cases hi with
-      | value => exact .none
-      | place hb =>
-        refine (fetch_fits (.place hb)).bind ?_
-        rintro ⟨old, Y⟩ ⟨old', Y'⟩ ⟨ho, hY⟩
-        refine (stepped_fits ho _ _).bind fun new new' hn => ?_
-        refine (assign_sim hb _ hn).bind ?_
-        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₂, hu₂, rfl, rfl, hZ, _⟩
-        have hu₃ := Ext.of hu₂
-        refine guard_fits (fun h => (hX.ext hu₃).effects.apart (.of hZ) h) fun _ => ?_
-        refine SimT.done (hu.then (.of hu₂) id id (by marks) (by marks))
-          (((hX.append (.of hY)).ext hu₃).append (.of hZ)) (.value ?_)
-        split
-        · exact u.rel_mono hu₂ hn
-        · exact u.rel_mono hu₂ ho
+      refine (fetch_fits hi).bind ?_
+      rintro ⟨old, Y⟩ ⟨old', Y'⟩ ⟨ho, hY⟩
+      refine (stepped_fits ho _ _).bind fun new new' hn => ?_
+      refine (store_sim hi hn).bind ?_
+      rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₂, hu₂, rfl, rfl, hZ, hz⟩
+      have hu₃ := Ext.of hu₂
+      refine guard_fits (fun h => (hX.ext hu₃).effects.apart (.of hZ) h) fun _ => ?_
+      refine SimT.done (hu.then (.of hu₂) id id (by marks) (by marks))
+        (((hX.append (.of hY)).ext hu₃).append (.of hZ)) (.value ?_)
+      split
+      · exact hz
+      · exact u.rel_mono hu₂ ho
     · exact .none
 
 theorem evalSecond_simT {X' : Log} (hu : Into S X w u) (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b)
@@ -552,43 +550,39 @@ theorem evalBinary_simT (op : C.binary_operator) {s t : Ctypes.type} {q : Option
       · exact SimT.finish hu hS (by marks) hX.settle (.value (.inject_int _))
     · refine hl.bind ?_
       rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-      cases hi with
-      | value => exact .none
-      | place hb =>
-        refine (rvalue_simT (hr u _ hu)).bind ?_
-        rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
-        have hX := hX.ext hu₂.toExt
-        refine guard_fits (fun h => hX.apart hY h) fun _ => ?_
-        refine (cast_fits hx _ _).bind fun z z' hz => ?_
-        refine (assign_sim (hu₂.toExt.maps hb) _ hz).bind ?_
-        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, _⟩
-        have hXY := (hX.append hY).ext (.of hu₃)
-        refine guard_fits (fun h => hXY.effects.apart (.of hZ) h) fun _ => ?_
-        exact SimT.done ((hu.then hu₂ hS hT (by marks) (by marks)).then (.of hu₃) (fun _ h => h)
-          (T := U) (fun _ h => h) (Marks.refl _) (by marks)) (hXY.append (.of hZ))
-          (.value (u₂.rel_mono hu₃ hz))
+      refine (rvalue_simT (hr u _ hu)).bind ?_
+      rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+      have hX := hX.ext hu₂.toExt
+      refine guard_fits (fun h => hX.apart hY h) fun _ => ?_
+      dsimp only
+      rw [hi.type]
+      refine (cast_fits hx _ _).bind fun z z' hz => ?_
+      refine (store_sim (hu₂.toExt.item hi) hz).bind ?_
+      rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, hz⟩
+      have hXY := (hX.append hY).ext (.of hu₃)
+      refine guard_fits (fun h => hXY.effects.apart (.of hZ) h) fun _ => ?_
+      exact SimT.done ((hu.then hu₂ hS hT (by marks) (by marks)).then (.of hu₃) (fun _ h => h)
+        (T := U) (fun _ h => h) (Marks.refl _) (by marks)) (hXY.append (.of hZ))
+        (.value hz)
     · refine hl.bind ?_
       rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-      cases hi with
-      | value => exact .none
-      | place hb =>
-        refine (rvalue_simT (hr u _ hu)).bind ?_
-        rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
-        have hX := hX.ext hu₂.toExt
-        have hb := hu₂.toExt.maps hb
-        refine (fetch_fits (.place hb)).bind ?_
-        rintro ⟨old, R⟩ ⟨old', R'⟩ ⟨ho, hR⟩
-        refine guard_fits (fun h => (hX.append (.of hR)).apart hY h) fun _ => ?_
-        refine (binary_fits ho hx _ _ _ _).bind fun a a' ha => ?_
-        refine Fits.step fun q _ => ?_
-        refine (cast_fits ha _ _).bind fun z z' hz => ?_
-        refine (assign_sim hb _ hz).bind ?_
-        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, _⟩
-        refine guard_fits (fun h => ((hX.append hY).ext (.of hu₃)).effects.apart (.of hZ) h) fun _ => ?_
-        exact SimT.done ((hu.then hu₂ hS hT (Z := X ++ R ++ Y) (by marks) (by marks)).then (.of hu₃)
-          (fun _ h => h) (T := U) (fun _ h => h) (by marks) (by marks))
-          ((((hX.append (.of hR)).append hY).ext (.of hu₃)).append (.of hZ))
-          (.value (u₂.rel_mono hu₃ hz))
+      refine (rvalue_simT (hr u _ hu)).bind ?_
+      rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+      have hX := hX.ext hu₂.toExt
+      have hi := hu₂.toExt.item hi
+      refine (fetch_fits hi).bind ?_
+      rintro ⟨old, R⟩ ⟨old', R'⟩ ⟨ho, hR⟩
+      refine guard_fits (fun h => (hX.append (.of hR)).apart hY h) fun _ => ?_
+      refine (binary_fits ho hx _ _ _ _).bind fun a a' ha => ?_
+      refine Fits.step fun q _ => ?_
+      refine (cast_fits ha _ _).bind fun z z' hz => ?_
+      refine (store_sim hi hz).bind ?_
+      rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, hz⟩
+      refine guard_fits (fun h => ((hX.append hY).ext (.of hu₃)).effects.apart (.of hZ) h) fun _ => ?_
+      exact SimT.done ((hu.then hu₂ hS hT (Z := X ++ R ++ Y) (by marks) (by marks)).then (.of hu₃)
+        (fun _ h => h) (T := U) (fun _ h => h) (by marks) (by marks))
+        ((((hX.append (.of hR)).append hY).ext (.of hu₃)).append (.of hZ))
+        (.value hz)
     · exact .none
 
 theorem evalConditional_simT {V : Block → Prop} {q s t u : Ctypes.type} {c c' : Option (Out Item)}

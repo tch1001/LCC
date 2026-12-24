@@ -280,39 +280,32 @@ theorem assign_iff {K : Composites} {s t : Ctypes.type} {u : Option Ctypes.type}
     obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨v', h₂, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨⟨_, _, Z⟩, h₃, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨_, _, _⟩, h₃, hZ⟩ := Option.bind_eq_some_iff.mp h₃
+    cases hZ
     obtain ⟨_, h₄, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     exact ⟨v, m₁, Y, v', Z, h₁, h₂, h₃, guard_holds h₄, rfl, rfl⟩
   · rintro ⟨v, m₁, Y, v', Z, h₁, h₂, h₃, h₄, rfl, rfl⟩
     refine Option.bind_eq_some_iff.mpr ⟨_, rfl, Option.bind_eq_some_iff.mpr ⟨_, h₁, Option.bind_eq_some_iff.mpr ⟨(), to_guard rfl,
-      Option.bind_eq_some_iff.mpr ⟨_, h₂, Option.bind_eq_some_iff.mpr ⟨_, h₃, Option.bind_eq_some_iff.mpr ⟨(), to_guard h₄, rfl⟩⟩⟩⟩⟩⟩
+      Option.bind_eq_some_iff.mpr ⟨_, h₂, Option.bind_eq_some_iff.mpr ⟨(v', m₂, Z),
+        Option.bind_eq_some_iff.mpr ⟨_, h₃, rfl⟩, Option.bind_eq_some_iff.mpr ⟨(), to_guard h₄, rfl⟩⟩⟩⟩⟩⟩
 
-/-- A fixed expression is an object. -/
-theorem fixed_place : ∀ {e : C.exp}, fixed e → ∀ {i}, Objects.eval Γ m e = some (i, m₁, X) → ∃ c o, i = .place c o
+/-- A fixed expression is an object or a bit-field. -/
+theorem fixed_place : ∀ {e : C.exp}, fixed e → ∀ {i}, Objects.eval Γ m e = some (i, m₁, X) → i.block.isSome
   | .mk (.EVar id) _, _, i, h => by
       simp only [Objects.eval] at h
       obtain ⟨c, _, h⟩ := Option.bind_eq_some_iff.mp h
-      cases h; exact ⟨_, _, rfl⟩
+      cases h; rfl
   | .mk (.EUnop (.Odot f) e) _, _, i, h => by
       simp only [Objects.eval] at h
       obtain ⟨t, _, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨⟨j, _, Y⟩, _, h⟩ := Option.bind_eq_some_iff.mp h
       cases j with
-      | value => cases h
+      | value | bits => cases h
       | place c q =>
         obtain ⟨j, hj, h⟩ := Option.bind_eq_some_iff.mp h
         cases h
-        unfold member at hj
-        split at hj
-        · obtain ⟨_, _, hj⟩ := Option.bind_eq_some_iff.mp hj
-          dsimp only at hj; split at hj
-          · cases hj; exact ⟨_, _, rfl⟩
-          · cases hj
-        · obtain ⟨_, _, hj⟩ := Option.bind_eq_some_iff.mp hj
-          dsimp only at hj; split at hj
-          · cases hj; exact ⟨_, _, rfl⟩
-          · cases hj
-        · cases hj
+        rw [member_item hj]; rfl
 
 theorem isRecord_iff {N : Names} {t : C.typ} {s : Ctypes.type} (hs : N.type t = some s) :
     isRecord N t = true ↔ access_mode s = .By_copy := by
@@ -349,12 +342,21 @@ theorem leaf_copies (T : Named w Γ Γ' x a₀ a) (new : New w b n m) {r p e e' 
     obtain ⟨rfl, hac'⟩ := cast_struct hac hcast
     have hfix : fixed e := by simpa only [(isRecord_iff hs).mpr hac, Bool.not_true, Bool.false_or] using hcopy
     obtain ⟨⟨j, _, V⟩, hj, hv⟩ := Option.bind_eq_some_iff.mp hv
-    obtain ⟨c', o', rfl⟩ := fixed_place hfix hj
+    have hplace := fixed_place hfix hj
     have hne := (clear_avoids T.others T.strings hclear _ _ _ _ hj).2
-    simp only [fetch, hac', Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hv
-    obtain ⟨hv, -⟩ := hv
-    rw [hc] at hv; cases hv
-    exact fun e => hne oc (by rw [e])
+    cases j with
+    | value => cases hplace
+    | bits =>
+      obtain ⟨⟨_, _⟩, hf, hv⟩ := Option.bind_eq_some_iff.mp hv
+      cases hv
+      obtain ⟨_, _, hf⟩ := Option.bind_eq_some_iff.mp hf
+      obtain ⟨_, _, hf⟩ := Option.bind_eq_some_iff.mp hf
+      cases hf; cases hc
+    | place =>
+      simp only [fetch, hac', Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hv
+      obtain ⟨hv, -⟩ := hv
+      rw [hc] at hv; cases hv
+      exact fun e => hne (congrArg some e)
   obtain ⟨hkept, hquiet, hrun⟩ := assign_twin T new (d := d) (by omega) hal hrel' hstruct hassign
   refine ⟨hkept, by rw [events_append, reads_events hY, hquiet]; rfl, fun hp m' tw => ?_⟩
   obtain ⟨m₁', Z', hassign', htwin, hspill, hout⟩ := hrun hp m' tw

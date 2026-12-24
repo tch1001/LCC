@@ -168,6 +168,7 @@ theorem member_block {K : Composites} {f : String} {t : Ctypes.type} {b c d : Bl
     dsimp only [Option.bind_eq_bind, Option.bind_some] at h ⊢
     split at h
     · cases h; exact ⟨rfl, rfl⟩
+    · cases h
     · contradiction
   · obtain ⟨co, hco, h⟩ := Option.bind_eq_some_iff.mp h
     dsimp only
@@ -175,8 +176,28 @@ theorem member_block {K : Composites} {f : String} {t : Ctypes.type} {b c d : Bl
     dsimp only [Option.bind_eq_bind, Option.bind_some] at h ⊢
     split at h
     · cases h; exact ⟨rfl, rfl⟩
+    · cases h
     · contradiction
   · contradiction
+
+/-- The block of an object or bit-field. -/
+def _root_.LCC.Cparser.CSemantics.Objects.Item.block : Item → Option Block
+  | .place b _ | .bits b _ _ _ _ _ => some b
+  | .value _ => none
+
+theorem member_item {K : Composites} {f : String} {t : Ctypes.type} {b : Block} {o : Ptrofs} {i : Item}
+    (h : member K f t b o = some i) : i.block = some b := by
+  unfold member at h
+  split at h
+  all_goals
+    first
+    | contradiction
+    | (obtain ⟨co, hco, h⟩ := Option.bind_eq_some_iff.mp h
+       dsimp only at h
+       split at h
+       · cases h; rfl
+       · cases h; rfl
+       · contradiction)
 
 theorem literal_number (k : C.ikind) (n : Int) : ∀ b o, Scalars.literal k n ≠ .Vptr b o := by
   intro b o; unfold Scalars.literal; split <;> exact nofun
@@ -298,7 +319,7 @@ theorem clear_reading : ∀ {e : C.exp}, clear N x e → reading e
 
 /-- Nothing is read in the block `b`, and it is not the result. -/
 def Avoids (b : Block) (r : Option (Out Item)) : Prop := ∀ i m X, r = some (i, m, X) →
-  (∀ o, ¬ Reads X b o) ∧ ∀ o, i ≠ .place b o
+  (∀ o, ¬ Reads X b o) ∧ i.block ≠ some b
 
 /-- The same for a value. -/
 def Unread {α : Type} (b : Block) (r : Option (Out α)) : Prop := ∀ v m X, r = some (v, m, X) → ∀ o, ¬ Reads X b o
@@ -316,8 +337,12 @@ theorem Avoids.rvalue (h : Avoids b r) : Unread b (rvalue K t r) := by
   · unfold fetch at h₂
     split at h₂
     · cases h₂; exact Reads.nil hr
+    · obtain ⟨_, _, h₂⟩ := Option.bind_eq_some_iff.mp h₂
+      obtain ⟨_, _, h₂⟩ := Option.bind_eq_some_iff.mp h₂
+      cases h₂
+      exact hi (congrArg some (Reads.span.mp hr).1)
     · rename_i c q
-      have hc : c ≠ b := fun e => hi q (by rw [e])
+      have hc : c ≠ b := fun e => hi (congrArg some e)
       split at h₂
       · obtain ⟨_, _, h₂⟩ := Option.bind_eq_some_iff.mp h₂
         obtain ⟨_, _, h₂⟩ := Option.bind_eq_some_iff.mp h₂
@@ -335,7 +360,7 @@ theorem Avoids.value {r : Option (Out Val)} (h : Unread b r) :
   intro i m X e
   obtain ⟨⟨v, _, Y⟩, h₁, e⟩ := Option.bind_eq_some_iff.mp e
   cases e
-  exact ⟨h _ _ _ h₁, fun _ => nofun⟩
+  exact ⟨h _ _ _ h₁, nofun⟩
 
 /-- The rest of a computation only adds a value. -/
 theorem Avoids.after {α : Type} {r : Option (Out α)} (h : Unread b r) {k : Out α → Option (Out Item)}
@@ -344,7 +369,7 @@ theorem Avoids.after {α : Type} {r : Option (Out α)} (h : Unread b r) {k : Out
   intro i m X e
   obtain ⟨⟨a, m₁, Y⟩, h₁, e⟩ := Option.bind_eq_some_iff.mp e
   obtain ⟨hY, v, rfl⟩ := hk _ _ _ _ _ _ h₁ e
-  exact ⟨fun o ho => h _ _ _ h₁ o (hY o ho), fun _ => nofun⟩
+  exact ⟨fun o ho => h _ _ _ h₁ o (hY o ho), nofun⟩
 
 theorem Unread.bind {α β : Type} {r : Option (Out α)} (h : Unread b r) {k : Out α → Option (Out β)}
     (hk : ∀ a m X, r = some (a, m, X) → ∀ v m' Y, k (a, m, X) = some (v, m', Y) →
@@ -363,7 +388,7 @@ theorem Avoids.second {X : Log} (hX : ∀ o, ¬ Reads X b o) (h : Avoids b r) : 
   obtain ⟨⟨w, _, Y⟩, h₁, e⟩ := Option.bind_eq_some_iff.mp e
   obtain ⟨_, _, e⟩ := Option.bind_eq_some_iff.mp e
   cases e
-  refine ⟨fun o ho => ?_, fun _ => nofun⟩
+  refine ⟨fun o ho => ?_, nofun⟩
   rcases Reads.append.mp ho with ho | ho
   · exact hX o (Reads.settle.mp ho)
   · exact h.rvalue _ _ _ h₁ o ho
@@ -376,28 +401,28 @@ theorem clear_avoids (hv : ∀ i c, i ≠ x → Γ.find i = some c → c ≠ b)
   | .mk (.EConst c) t, _, m => by
       intro i m' X e
       cases c <;> simp only [Objects.eval] at e
-      · cases e; exact ⟨fun _ => Reads.nil, fun _ => nofun⟩
+      · cases e; exact ⟨fun _ => Reads.nil, nofun⟩
       · obtain ⟨_, _, e⟩ := Option.bind_eq_some_iff.mp e
-        cases e; exact ⟨fun _ => Reads.nil, fun _ => nofun⟩
+        cases e; exact ⟨fun _ => Reads.nil, nofun⟩
       · obtain ⟨c', hc, e⟩ := Option.bind_eq_some_iff.mp e
         cases e
-        exact ⟨fun _ => Reads.nil, fun o h => by cases h; exact hl _ _ hc rfl⟩
+        exact ⟨fun _ => Reads.nil, fun h => by cases h; exact hl _ _ hc rfl⟩
       · obtain ⟨c', hc, e⟩ := Option.bind_eq_some_iff.mp e
         cases e
-        exact ⟨fun _ => Reads.nil, fun o h => by cases h; exact hl _ _ hc rfl⟩
-      · cases e; exact ⟨fun _ => Reads.nil, fun _ => nofun⟩
+        exact ⟨fun _ => Reads.nil, fun h => by cases h; exact hl _ _ hc rfl⟩
+      · cases e; exact ⟨fun _ => Reads.nil, nofun⟩
   | .mk (.ESizeof _) _, _, m | .mk (.EAlignof _) _, _, m => by
       intro i m' X e
       simp only [Objects.eval] at e
       obtain ⟨_, _, e⟩ := Option.bind_eq_some_iff.mp e
-      cases e; exact ⟨fun _ => Reads.nil, fun _ => nofun⟩
+      cases e; exact ⟨fun _ => Reads.nil, nofun⟩
   | .mk (.EVar id) _, h, m => by
       intro i m' X e
       simp only [clear, bne_iff_ne] at h
       simp only [Objects.eval] at e
       obtain ⟨c, hc, e⟩ := Option.bind_eq_some_iff.mp e
       cases e
-      exact ⟨fun _ => Reads.nil, fun o h' => by cases h'; exact hv _ _ h hc rfl⟩
+      exact ⟨fun _ => Reads.nil, fun h' => by cases h'; exact hv _ _ h hc rfl⟩
   | .mk (.EUnop op e) _, h, m => by
       simp only [clear, Bool.and_eq_true] at h
       have ih := clear_avoids hv hl h.2 m
@@ -411,18 +436,16 @@ theorem clear_avoids (hv : ∀ i c, i ≠ x → Γ.find i = some c → c ≠ b)
         · intro i m' X e
           obtain ⟨⟨j, _, Y⟩, h₁, e⟩ := Option.bind_eq_some_iff.mp e
           cases j with
-          | value => cases e
-          | place => cases e; exact ⟨(ih _ _ _ h₁).1, fun _ => nofun⟩
+          | value | bits => cases e
+          | place => cases e; exact ⟨(ih _ _ _ h₁).1, nofun⟩
         · intro i m' X e
           obtain ⟨⟨j, _, Y⟩, h₁, e⟩ := Option.bind_eq_some_iff.mp e
           cases j with
-          | value => cases e
+          | value | bits => cases e
           | place c q =>
             obtain ⟨j, hj, e⟩ := Option.bind_eq_some_iff.mp e
             cases e
-            refine ⟨(ih _ _ _ h₁).1, fun o e => ?_⟩
-            subst e
-            exact (ih _ _ _ h₁).2 q (by rw [(member_block (c := c) hj).1])
+            exact ⟨(ih _ _ _ h₁).1, fun e => (ih _ _ _ h₁).2 ((member_item hj).symm.trans e)⟩
         · simp at h
         · split
           · refine Avoids.after ih.rvalue fun v m X i m' Y _ e => ?_
@@ -468,7 +491,7 @@ theorem clear_avoids (hv : ∀ i c, i ≠ x → Γ.find i = some c → c ≠ b)
               have hY := (iha m).rvalue _ _ _ h₁
               cases d
               · cases e
-                exact ⟨fun o ho => hY o (Reads.settle.mp ho), fun _ => nofun⟩
+                exact ⟨fun o ho => hY o (Reads.settle.mp ho), nofun⟩
               · exact (ihc m₁).second hY _ _ _ e
             · intro i m' X e
               obtain ⟨⟨v, m₁, Y⟩, h₁, e⟩ := Option.bind_eq_some_iff.mp e
@@ -477,7 +500,7 @@ theorem clear_avoids (hv : ∀ i c, i ≠ x → Γ.find i = some c → c ≠ b)
               cases d
               · exact (ihc m₁).second hY _ _ _ e
               · cases e
-                exact ⟨fun o ho => hY o (Reads.settle.mp ho), fun _ => nofun⟩
+                exact ⟨fun o ho => hY o (Reads.settle.mp ho), nofun⟩
             · rename_i hs; simp [hs] at h
             · rename_i hs; simp [hs] at h
             · exact .none
@@ -498,7 +521,7 @@ theorem clear_avoids (hv : ∀ i c, i ≠ x → Γ.find i = some c → c ≠ b)
       cases d <;>
       · obtain ⟨⟨w, _, Z⟩, h₂, e⟩ := Option.bind_eq_some_iff.mp e
         cases e
-        refine ⟨fun o ho => ?_, fun _ => nofun⟩
+        refine ⟨fun o ho => ?_, nofun⟩
         rcases Reads.append.mp ho with ho | ho
         · exact hY o (Reads.settle.mp ho)
         · first
