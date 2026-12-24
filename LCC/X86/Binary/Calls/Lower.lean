@@ -54,7 +54,7 @@ theorem FloatRel.set {w rs xmm} (h : FloatRel w rs xmm) {d v x} (hv : Rel w v x)
 /-! ## Machine effects outside the destination -/
 
 def Move.writes : Move → List Reg
-  | .load _ _ d | .lea d => [d]
+  | .load _ _ d | .merge _ d | .lea d => [d]
   | .store .. | .loadV .. | .storeV .. | .mask .. => []
 
 def Vector.writes : Vector → List Reg
@@ -80,7 +80,7 @@ theorem set_other {regs : Reg → Word} {d r x} (h : r ≠ d) : set regs d x r =
 theorem Move.exec_writes {m : Move} {p s} {r : Reg} (hr : r ∉ m.writes) :
     (m.exec p s).regs r = s.regs r := by
   cases m with
-  | load | lea => exact set_other fun e => hr (by simp [Move.writes, e])
+  | load | merge | lea => exact set_other fun e => hr (by simp [Move.writes, e])
   | store | loadV | storeV | mask => rfl
 
 theorem Vector.exec_writes {k : Vector} {s} {r : Reg} (hr : r ∉ k.writes) : (k.exec s).regs r = s.regs r := by

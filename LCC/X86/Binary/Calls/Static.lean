@@ -228,7 +228,7 @@ def Fn.fetch (f : Fn) (pc : Nat) : Option Instruction := decode.run ((f.body.dro
 def Fn.means (f : Fn) (next : Nat) (op want : Op) : Bool :=
   decide (op = want) || match op with
     | .constant _ _ disp => f.pool.any fun c => decide ((f.addr : Int) + next + disp = c.1 ∧ 8 ≤ c.2.length ∧
-        op.fill (BitVec.ofNat 64 (unsigned (c.2.take 8))) = want)
+        op.fill (BitVec.ofNat 64 (unsigned ((c.2.take 8).map (· % 256)))) = want)
     | _ => false
 
 /-- The given operations are found one after the other. -/
@@ -541,7 +541,7 @@ def Temporaries (r t1 t2 : Reg) : Prop := (t1 = 0 ∨ t1 = 2) ∧ (t2 = 0 ∨ t2
 instance (r t1 t2 : Reg) : Decidable (Temporaries r t1 t2) := by unfold Temporaries; infer_instance
 
 /-- Entry of a jump table: the signed distance from the table to the goal. -/
-def entryOf (bs : Bytes) (i : Nat) : Int := (BitVec.ofNat 32 (unsigned ((bs.drop (4*i)).take 4))).toInt
+def entryOf (bs : Bytes) (i : Nat) : Int := (BitVec.ofNat 32 (unsigned (((bs.drop (4*i)).take 4).map (· % 256)))).toInt
 
 /-- Evidence for one line: the bytes at its address decode to the machine
     form of the instruction, and every successor accepts the new facts. -/

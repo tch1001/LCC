@@ -14,18 +14,15 @@ open Asm
 theorem read_other {mm : Machine.Mem} {p q n : Nat} {xs : Bytes}
     (h : q + n ≤ p ∨ p + xs.length ≤ q) : read (write mm p xs) q n = read mm q n := by
   unfold read
-  congr 1
-  apply List.map_congr_left
-  intro i hi
+  refine congrArg (fun xs => unsigned (List.map (· % 256) xs)) (List.map_congr_left fun i hi => ?_)
   have := List.mem_range.mp hi
   exact write_other (by omega)
 
 theorem read_congr {mm mm' : Machine.Mem} {q n : Nat} (h : ∀ i < n, mm' (q+i) = mm (q+i)) :
     read mm' q n = read mm q n := by
   unfold read
-  congr 1
-  apply List.map_congr_left
-  exact fun i hi => h i (List.mem_range.mp hi)
+  exact congrArg (fun xs => unsigned (List.map (· % 256) xs))
+    (List.map_congr_left fun i hi => h i (List.mem_range.mp hi))
 
 theorem read_write {mm : Machine.Mem} {p : Nat} (x : Word) :
     BitVec.ofNat 64 (read (write mm p (digits 8 x.toNat)) p 8) = x := by
@@ -155,7 +152,7 @@ theorem Env.Good.means {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f
       rw [show ((E.bias : Int) + f.addr + ((next : Int) + disp)) = ((E.bias + a : Nat) : Int) by omega,
         BitVec.ofInt_natCast, BitVec.toNat_ofNat]
       exact Nat.mod_eq_of_lt (by omega)
-    have hx : read s.mem (E.at f next + BitVec.ofInt 64 disp).toNat 8 = unsigned (xs.take 8) := by
+    have hx : read s.mem (E.at f next + BitVec.ofInt 64 disp).toNat 8 = unsigned ((xs.take 8).map (· % 256)) := by
       unfold Machine.Holds at hold
       obtain ⟨n,hn⟩ : ∃ n, xs.length = 8 + n := ⟨xs.length - 8,by omega⟩
       rw [hn, Machine.fetch_add] at hold
