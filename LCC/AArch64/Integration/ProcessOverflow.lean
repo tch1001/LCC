@@ -11,7 +11,7 @@
   of external functions (`mach_services`).
 -/
 import LCC.AArch64.Integration.Process
-import LCC.AArch64.Overflow
+import LCC.AArch64.LinuxProcess
 
 /-! ## One world -/
 
@@ -329,6 +329,42 @@ theorem process_any (h : anyStack syms N p = .ok (f, G)) (al : N % 16 = 0)
   let ⟨_, lowered, h⟩ := bind_ok.mp h
   letI := device.calls
   linear_any ((Compiler.lower_sound syms).forward lowered) h al csem out started symbols hb possible
+
+attribute [local instance] Elf.caller undefinedOrigin Complements.strategyDecisions in
+/-- **As Linux runs it.** The process may have more rights than its file asks
+    for (whole pages, the arguments of the program), but none in the `G` bytes
+    below its stack. -/
+theorem linear_linux {zones : Zones}
+    (front : ForwardSimulation (@Cstrategy.semantics device.calls p) (@Linear.semantics ⟨abi.kind⟩ device.calls q))
+    (h : anyLinear syms N q = .ok (f, G)) (al : N % 16 = 0)
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
+    (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones) (symbols : Senv.T)
+    (hb : ProgramBehaves (running zones symbols s) b) (possible : possible_behavior writing b) :
+    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
+      (running zones symbols s).Star s (writes first) u ∧ Overflows f N (N + G) s.sp u ∧ Faults zones u := by
+  obtain ⟨b₁, h₁, keep, lift⟩ := Cut.more_rights (Bad := Overflows f N (N + G) s.sp) rights.le (fun _ => rights.overflows) hb
+  have cut : Follow.Cut (Elf.zones f N s.sp) symbols s (Overflows f N (N + G) s.sp) b₁ (.Terminates (writes bytes) status) := by
+    rcases linear_any front h al csem out started symbols h₁ (keep _ possible) with rfl | ⟨first, rest, u, rfl, rfl, run, over⟩
+    · exact .inl (.inl rfl)
+    · exact .inr ⟨_, u, rfl, ⟨.Terminates (writes rest) status, by simp [behavior_app, writes, Eapp]⟩, run, over⟩
+  rcases lift cut with (rfl | ⟨_, no, _⟩) | ⟨t', u, rfl, ⟨b₂, e⟩, run, over, fault⟩
+  · exact .inl rfl
+  · cases no
+  · obtain ⟨rest, e⟩ : ∃ rest, writes bytes = t' ++ rest := by
+      cases b₂ <;> simp only [behavior_app, ProgramBehavior.Terminates.injEq, reduceCtorEq] at e
+      exact ⟨_, e.1⟩
+    obtain ⟨first, rest, rfl, rfl, -⟩ := List.map_eq_append_iff.mp e
+    exact .inr ⟨first, rest, u, rfl, rfl, run, over, fault⟩
+
+theorem process_linux {zones : Zones} (h : anyStack syms N p = .ok (f, G)) (al : N % 16 = 0)
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
+    (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones) (symbols : Senv.T)
+    (hb : ProgramBehaves (running zones symbols s) b) (possible : possible_behavior writing b) :
+    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
+      (running zones symbols s).Star s (writes first) u ∧ Overflows f N (N + G) s.sp u ∧ Faults zones u :=
+  let ⟨_, lowered, h⟩ := bind_ok.mp h
+  letI := device.calls
+  linear_linux ((Compiler.lower_sound syms).forward lowered) h al csem out started rights symbols hb possible
 end
 
 end LCC.AArch64.Integration
