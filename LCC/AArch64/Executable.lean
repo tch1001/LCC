@@ -4,7 +4,8 @@
   `transf_c_executable` compiles, expands, encodes, links and writes a static
   ELF file. No assembler, linker or C library is involved. The theorem is
   about the process that Linux creates from this file, whose instructions are
-  words in memory. What remains trusted is the description of the processor
+  words in memory, and whose accesses are checked against the rights that the
+  file asks for. What remains trusted is the description of the processor
   (`Machine.exec`), of the kernel (`Machine.Kernel`, `Elf.Started`) and of the
   three functions `putchar`, `getchar` and `exit` (`SystemCalls`).
 
@@ -16,41 +17,7 @@ import LCC.AArch64.Machine.Elf
 namespace LCC.AArch64.Executable
 open Smallstep Target Machine
 
-variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
-  [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
-  [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
-
-/-- An executable file, for `N` bytes of stack. `check` asks for a static bound
-    of the stack. -/
-def transf_c_executable (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) (check : Bool := true) : Res ByteArray :=
-  (MachineCompiler.transf_c_program syms N Elf.codeStart p Machine.stub check).bind fun (xp, r) =>
-    if onlyStubs xp then
-      match Elf.write r with
-      | some f => .ok f
-      | none => .error (msg "AArch64: the program has no executable file")
-    else .error (msg "AArch64: undefined functions")
-
-attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions
-
-variable {syms : Asmgen.Symbols} {N : Nat} {p : Csyntax.program} {f : ByteArray} {check : Bool} {s s' : MState}
-
-/-- Behaviors of the process are behaviors of the C program, up to undefined
-    behavior of the program. If the stack of the program has no static bound,
-    the premise is that its executions fit. -/
-theorem executable_correct (h : transf_c_executable syms N p check = .ok f)
-    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
-    ∃ symbols, BackwardSimulation (Csem.semantics p) (process symbols s) := by
-  obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
-  dsimp only at h
-  split at h <;> try contradiction
-  split at h <;> cases h
-  exact ⟨_, MachineCompiler.process_correct compiled fits (by assumption) (Elf.started_launch (by assumption) started)⟩
-
-theorem executable_refines (h : transf_c_executable syms N p check = .ok f)
-    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
-    ∃ symbols, Complements.Refines (Csem.semantics p) (process symbols s) :=
-  let ⟨symbols, sim⟩ := executable_correct h fits started
-  ⟨symbols, .of_backward sim⟩
+/-! ## Beginnings of behaviors -/
 
 theorem app_cons {e e' : Event} {t t' : Trace} {b b' : ProgramBehavior}
     (h : behavior_app (e :: t) b = behavior_app (e' :: t') b') : e = e' ∧ behavior_app t b = behavior_app t' b' := by
@@ -76,24 +43,81 @@ theorem prefixes {t t' : Trace} {b b' : ProgramBehavior} (h : behavior_app t b =
       · exact .inl ⟨u, rfl⟩
       · exact .inr ⟨u, rfl⟩
 
+/-! ## The compiler -/
+
+variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
+  [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
+  [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
+
+/-- An executable file, for `N` bytes of stack. `check` asks for a static bound
+    of the stack. -/
+def transf_c_executable (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) (check : Bool := true) : Res ByteArray :=
+  (MachineCompiler.transf_c_program syms N Elf.codeStart p Machine.stub check).bind fun (xp, r) =>
+    if onlyStubs xp then
+      match Elf.write r with
+      | some f => .ok f
+      | none => .error (msg "AArch64: the program has no executable file")
+    else .error (msg "AArch64: undefined functions")
+
+attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions
+
+variable {syms : Asmgen.Symbols} {N : Nat} {p : Csyntax.program} {f : ByteArray} {check : Bool} {s s' : MState}
+
+/-- Behaviors of the process are behaviors of the C program, up to undefined
+    behavior of the program. If the stack of the program has no static bound,
+    the premise is that its executions fit. -/
+theorem executable_correct (h : transf_c_executable syms N p check = .ok f)
+    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
+    ∃ symbols, BackwardSimulation (Csem.semantics p) (process (Elf.zones f N s.sp) symbols s) := by
+  obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
+  dsimp only at h
+  split at h <;> try contradiction
+  split at h <;> cases h
+  rename_i written
+  exact ⟨_, MachineCompiler.process_correct compiled fits (by assumption) (Elf.started_launch written started)
+    (Elf.written_zones written _)⟩
+
+theorem executable_refines (h : transf_c_executable syms N p check = .ok f)
+    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
+    ∃ symbols, Complements.Refines (Csem.semantics p) (process (Elf.zones f N s.sp) symbols s) :=
+  let ⟨symbols, sim⟩ := executable_correct h fits started
+  ⟨symbols, .of_backward sim⟩
+
 /-- What a process has done so far is the beginning of an execution of the C
     program, or that execution has gone wrong before. This is the statement
     for a process that calls `exit`: its events up to the exit, with the
     status, are events of the program. -/
 theorem executable_run (h : transf_c_executable syms N p check = .ok f)
     (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) {t : Trace}
-    (run : Star (fun _ : Unit => ProcessStep) () s t s') :
+    (run : Star (fun _ : Unit => ProcessStep (Elf.zones f N s.sp)) () s t s') :
     ∃ beh, ProgramBehaves (Csem.semantics p) beh ∧
       (behavior_prefix t beh ∨ ∃ t' u, beh = .GoesWrong t' ∧ t = t' ++ u) := by
   obtain ⟨symbols, refines⟩ := executable_refines h fits started
-  have run : (process symbols s).Star s t s' := run
-  obtain ⟨b, hb⟩ := state_behaves_exists (L := process symbols s) s'
-  obtain ⟨beh, source, improves⟩ := refines.preservation _ (.program_runs (L := process symbols s) s _ rfl (state_behaves_app (process symbols s) run hb))
+  have run : (process (Elf.zones f N s.sp) symbols s).Star s t s' := run
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := process (Elf.zones f N s.sp) symbols s) s'
+  obtain ⟨beh, source, improves⟩ := refines.preservation _ (.program_runs (L := process (Elf.zones f N s.sp) symbols s) s _ rfl (state_behaves_app (process (Elf.zones f N s.sp) symbols s) run hb))
   refine ⟨beh, source, ?_⟩
   rcases improves with rfl | ⟨t', wrong, b', same⟩
   · exact .inl ⟨b, rfl⟩
   · rcases prefixes same with ⟨u, e⟩ | ⟨u, e⟩
     · exact .inr ⟨t', u, wrong, e⟩
     · exact .inl ⟨.GoesWrong u, by rw [wrong, e]; rfl⟩
+
+/-- The process of a program without undefined behavior never faults: until
+    `main` returns to address 0, there is always a next step, so every
+    instruction and every access is within the rights of the process. -/
+theorem executable_safe (h : transf_c_executable syms N p check = .ok f)
+    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s)
+    (safe : Complements.Satisfies (Csem.semantics p) not_wrong) {t : Trace}
+    (run : Star (fun _ : Unit => ProcessStep (Elf.zones f N s.sp)) () s t s') :
+    s'.pc = 0 ∨ ∃ t' s'', ProcessStep (Elf.zones f N s.sp) s' t' s'' := by
+  obtain ⟨symbols, refines⟩ := executable_refines h fits started
+  by_cases stuck : s'.pc = 0 ∨ ∃ t' s'', ProcessStep (Elf.zones f N s.sp) s' t' s''
+  · exact stuck
+  · simp only [not_or, not_exists] at stuck
+    have wrong : ProgramBehaves (process (Elf.zones f N s.sp) symbols s) (.GoesWrong t) :=
+      .program_runs (L := process (Elf.zones f N s.sp) symbols s) s _ rfl (.state_goes_wrong t s' run stuck.2 fun r final => by
+        cases final with | intro pc => exact stuck.1 pc)
+    exact (safe _ (refines.is_refinement safe _ wrong)).elim
 
 end LCC.AArch64.Executable

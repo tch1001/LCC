@@ -9,7 +9,7 @@ import LCC.AArch64.ExpandCode
 namespace LCC.AArch64.Machine
 open Asm Asmgen Smallstep Expand
 
-variable {A : Place} {fixed : Address → Prop} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
+variable {A : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
   {rs rs' t : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {c : Code}
 
 theorem find_get {n : Nat} {i : Instruction} (h : c[n]? = some i) : find_instr (n : Int) c = some i := by
@@ -23,8 +23,8 @@ theorem find_get {n : Nat} {i : Instruction} (h : c[n]? = some i) : find_instr (
 
 /-- Straight-line code runs on the machine as in `Expanded`. -/
 theorem Exec.runs (run : Exec img.relocation ge c rs m t m') : ∀ {s : MState} {o : Ptrofs},
-    Matches fixed img lib ge (.State rs m) s → rs .PC = .Vptr b o → LCC.Genv.find_funct_ptr ge b = some (.Internal f) →
-      Segment f o.toNat c → ∃ s' o', Star Step lib s E0 s' ∧ Matches fixed img lib ge (.State t m') s' ∧
+    Matches zones img lib ge (.State rs m) s → rs .PC = .Vptr b o → LCC.Genv.find_funct_ptr ge b = some (.Internal f) →
+      Segment f o.toNat c → ∃ s' o', Star (Step zones) lib s E0 s' ∧ Matches zones img lib ge (.State t m') s' ∧
         t .PC = .Vptr b o' ∧ o'.toNat = o.toNat + c.length := by
   induction run with
   | nil => intro s o h pc _ _; exact ⟨s, o, .refl _, h, pc, rfl⟩
@@ -37,13 +37,13 @@ theorem Exec.runs (run : Exec img.relocation ge c rs m t m') : ∀ {s : MState} 
     obtain ⟨A, base, -, here, -⟩ := internal_step h pc hf hi
     have succ := succ_toNat (checkCode_some here.placed.check).1 here.lt
     rw [pc] at next
-    have go : ∀ {s₁}, Star Step lib s E0 s₁ → Matches fixed img lib ge (.State rs₁ m₁) s₁ → ∃ s' o', Star Step lib s E0 s' ∧
-        Matches fixed img lib ge (.State rs₂ m₂) s' ∧ rs₂ .PC = .Vptr b o' ∧ o'.toNat = o.toNat + (i :: c).length := by
+    have go : ∀ {s₁}, Star (Step zones) lib s E0 s₁ → Matches zones img lib ge (.State rs₁ m₁) s₁ → ∃ s' o', Star (Step zones) lib s E0 s' ∧
+        Matches zones img lib ge (.State rs₂ m₂) s' ∧ rs₂ .PC = .Vptr b o' ∧ o'.toNat = o.toNat + (i :: c).length := by
       intro s₁ run h₁
       obtain ⟨s', o', run', h', pc', e⟩ := ih h₁ next hf (by rw [succ]; exact seg.tail)
-      exact ⟨s', o', star_trans Step run run' rfl, h', pc', by rw [e, succ, List.length_cons]; omega⟩
+      exact ⟨s', o', star_trans (Step zones) run run' rfl, h', pc', by rw [e, succ, List.length_cons]; omega⟩
     rcases internal_simulation h pc hf hi al (hx f) with ⟨s₁, run, h₁⟩ | ⟨-, h₁⟩
-    · exact go (plus_star Step run) h₁
+    · exact go (plus_star (Step zones) run) h₁
     · exact go (.refl _) h₁
 
 /-! ## Arguments -/

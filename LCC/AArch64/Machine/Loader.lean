@@ -55,6 +55,20 @@ structure Loading where
   limit : Nat
   start : MState
 
+/-- Rights of a loaded program with `size` bytes of stack below `sp`. -/
+def Loading.zones (r : Loading) (size : Nat) (sp : Address) : Zones where
+  readable x := r.lo ≤ x.toNat ∧ x.toNat < r.mid ∨ r.data ≤ x.toNat ∧ x.toNat < r.limit ∨
+    sp.toNat ≤ x.toNat + size ∧ x.toNat < sp.toNat
+  writable x := r.data ≤ x.toNat ∧ x.toNat < r.limit ∨ sp.toNat ≤ x.toNat + size ∧ x.toNat < sp.toNat
+  executable x := r.lo ≤ x.toNat ∧ x.toNat < r.mid
+
+/-- Rights for the program text only. -/
+def textZones (lo mid : Nat) : Zones := ⟨Reserved lo mid, fun x => ¬ Reserved lo mid x, Reserved lo mid⟩
+
+theorem textZones_fixed {lo mid : Nat} {x : Address} : (textZones lo mid).fixed x ↔ Reserved lo mid x := Classical.not_not
+
+theorem Loading.text {r : Loading} {size : Nat} {sp x : Address} (h : Reserved r.lo r.mid x) : (r.zones size sp).readable x := .inl h
+
 def Loading.entry (r : Loading) (a : Address) : Option ExternalFunction := (r.entries.find? (·.1 == a)).map (·.2)
 
 /-! ## Checks on the finished memory -/
@@ -168,16 +182,17 @@ theorem add_toNat {a : Address} {k size mid : Nat} (h : a.toNat + size ≤ mid) 
   rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
 
 theorem checkFunction_ok {f : Function} {base : Address} (h : checkFunction r f base = true) (pos : 0 < r.lo)
-    (small : r.mid < 2 ^ 64) : Placed (Reserved r.lo r.mid) r.image r.entry r.start.mem f base := by
+    (small : r.mid < 2 ^ 64) : Placed (textZones r.lo r.mid) r.image r.entry r.start.mem f base := by
   simp only [checkFunction, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨al, check⟩, lower⟩, upper⟩, code⟩, own⟩ := h
-  refine ⟨al, check, ?_, ?_, ?_⟩
+  have text : ∀ k, k < Expand.bytes f.fn_code → Reserved r.lo r.mid (base + BitVec.ofNat 64 k) := by
+    intro k hk
+    rw [Reserved, add_toNat upper hk small]
+    omega
+  refine ⟨al, check, ?_, fun k hk => textZones_fixed.mpr (text k hk), text, ?_⟩
   · split at code
     · exact ⟨_, by assumption, holdsCode_ok code⟩
     · contradiction
-  · intro k hk
-    rw [Reserved, add_toNat upper hk small]
-    omega
   · intro k hk
     have e := add_toNat upper hk small
     refine ⟨fun z => ?_, ?_⟩
@@ -206,16 +221,18 @@ theorem holdsWords_ok {mem : Memory} {l : List Word} {pc : Address} (h : holdsWo
         rw [BitVec.add_assoc, show 4 * (k + 1) = 4 + 4 * k by omega, BitVec.ofNat_add]; rfl] at this
 
 theorem checkStub_ok {a : Address} {l : List Word} (h : checkStub r a l = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 64) :
-    Stub (Reserved r.lo r.mid) r.start.mem a l := by
+    Stub (textZones r.lo r.mid) r.start.mem a l := by
   simp only [checkStub, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨al, lower⟩, upper⟩, words⟩ := h
-  refine ⟨holdsWords_ok words, fun k hk => ?_, fun k hk => ?_⟩
+  have text : ∀ k, k < 4 * l.length → Reserved r.lo r.mid (a + BitVec.ofNat 64 k) := by
+    intro k hk
+    rw [Reserved, add_toNat upper hk small]
+    omega
+  refine ⟨holdsWords_ok words, fun k hk => ?_, fun k hk => textZones_fixed.mpr (text k hk), text⟩
   · have e := add_toNat (k := 4 * k) upper (by omega) small
     refine ⟨by omega, fun z => ?_⟩
     rw [z] at e
     change 0 = _ at e
-    omega
-  · rw [Reserved, add_toNat upper hk small]
     omega
 
 theorem mem_functions {b : Block} {f : Function} (h : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) : (b, f) ∈ functions ge :=
@@ -226,7 +243,7 @@ theorem mem_externals {b : Block} {ef : ExternalFunction} (h : LCC.Genv.find_fun
   List.mem_filterMap.mpr ⟨_, PTree.elements_correct _ _ _ (LCC.Genv.find_funct_ptr_iff.mp h), rfl⟩
 
 theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 64) (hi : r.image = imageOf ge A lits stub) :
-    World A (Reserved r.lo r.mid) r.image r.entry ge r.start.mem := by
+    World A (textZones r.lo r.mid) r.image r.entry ge r.start.mem := by
   simp only [checkWorld, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨fns, exts⟩, consts⟩ := h
   refine ⟨?_, ?_, ?_, ?_⟩
@@ -249,15 +266,17 @@ theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (smal
     cases key
     simp only [checkConstant, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at this
     obtain ⟨⟨h₁, h₂⟩, h₃⟩ := this
-    refine ⟨h₁, fun k hk => ?_⟩
-    rw [Reserved, add_toNat h₃ hk small]
-    omega
+    have text : ∀ k, k < (if dbl then 8 else 4) → Reserved r.lo r.mid (a + BitVec.ofNat 64 k) := by
+      intro k hk
+      rw [Reserved, add_toNat h₃ hk small]
+      omega
+    exact ⟨h₁, fun k hk => ⟨textZones_fixed.mpr (text k hk), text k hk⟩⟩
 
 /-! ## The address of the stack -/
 
-theorem World.move {A' : Place} {fixed : Address → Prop} {img : Image} {library : Address → Option ExternalFunction} {mem : Memory}
-    (h : World A fixed img library ge mem) (same : ∀ b a, Pos.lt b ge.genv_next → A b = some a → A' b = some a) :
-    World A' fixed img library ge mem := by
+theorem World.move {A' : Place} {zones : Zones} {img : Image} {library : Address → Option ExternalFunction} {mem : Memory}
+    (h : World A zones img library ge mem) (same : ∀ b a, Pos.lt b ge.genv_next → A b = some a → A' b = some a) :
+    World A' zones img library ge mem := by
   refine ⟨fun id b a hs ha => same _ _ (ge.genv_symb_range hs) (h.symbol id b a hs ha), fun b f hf => ?_, fun b ef hf => ?_,
     h.literal⟩
   · obtain ⟨base, hb, hp⟩ := h.internal b f hf
@@ -301,7 +320,7 @@ structure Launch (r : Loading) (size : Nat) (s : MState) : Prop where
   data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → s.mem x = r.start.mem x
 
 theorem build_launch (h : build p lo mid data size lits stub t₀ = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
-    Loaded (Reserved r.lo r.mid) r.image lib size p s := by
+    Loaded (r.zones size s.sp) r.image lib size p s := by
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
   dsimp only at h
@@ -359,17 +378,33 @@ theorem build_launch (h : build p lo mid data size lits stub t₀ = some r) (hl 
         · rw [values _ (by omega) (by omega)]; exact value
       refine ⟨placeAt c q, stack.trans (congrArg some hq), ?_, rel.alloc alloc, ?_⟩
       · rw [hl]
-        refine ((checkWorld_ok world pos (show mid < 2 ^ 64 by omega) rfl).congr fun x hx => codes x hx.1 hx.2).move fun b a lt h => ?_
+        refine (((checkWorld_ok world pos (show mid < 2 ^ 64 by omega) rfl).congr fun x hx => ?_).rights ?_ (fun _ => Loading.text)
+          fun _ h => h).move fun b a lt h => ?_
+        · obtain ⟨h₁, h₂⟩ := textZones_fixed.mp hx
+          exact codes x h₁ h₂
+        · intro x hx w
+          obtain ⟨h₁, h₂⟩ := textZones_fixed.mp hx
+          dsimp only [Loading.zones] at h₁ h₂ w
+          omega
         have ne : b ≠ c.next := by rintro rfl; exact Pos.lt_irrefl _ (next ▸ lt)
         rw [placeOf, placeAt, if_neg ne] at h
         rw [placeAt, if_neg ne, h]
-      · have lay := (below.alloc (data' := q.toNat + size) (by omega) dle alloc stack (by omega) (by omega)).layout pos (by omega)
-          (by omega) (by omega) (by omega)
-        exact ⟨lay.placed, lay.apart, fun b o a hp ha hx => lay.fixed b o a hp ha ⟨hx.1, Nat.lt_of_lt_of_le hx.2 le'⟩⟩
+      · refine (below.alloc (data' := q.toNat + size) (by omega) dle alloc stack (by omega) (by omega)).layout pos (by omega)
+          (by omega) (by omega) (by omega) fun b o a hp ha => ?_
+        refine (fun h => ⟨Or.inr h, h⟩ : _ → _ ∧ (data ≤ (a + BitVec.ofInt 64 o).toNat ∧ (a + BitVec.ofInt 64 o).toNat < c.data ∨
+          s.sp.toNat ≤ (a + BitVec.ofInt 64 o).toNat + size ∧ (a + BitVec.ofInt 64 o).toNat < s.sp.toNat)) ?_
+        have inv := Mem.perm_alloc_inv _ _ _ _ _ alloc b o _ _ hp
+        split at inv
+        · subst b
+          cases stack.symm.trans ha
+          have : (q + BitVec.ofInt 64 o).toNat = q.toNat + o.toNat := by
+            rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
+          omega
+        · exact .inl (below.address (by omega) inv ha)
   · contradiction
 
 theorem load_launch (h : load p lo size stub = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
-    Loaded (Reserved r.lo r.mid) r.image lib size p s := by
+    Loaded (r.zones size s.sp) r.image lib size p s := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   exact build_launch h hl launch
 
@@ -390,7 +425,7 @@ theorem load_start (h : load p lo size stub = some r) : Launch r size r.start :=
   · contradiction
 
 theorem load_loaded (h : load p lo size stub = some r) (hl : lib.entry = r.entry) :
-    Loaded (Reserved r.lo r.mid) r.image lib size p r.start := load_launch h hl (load_start h)
+    Loaded (r.zones size r.start.sp) r.image lib size p r.start := load_launch h hl (load_start h)
 
 theorem load_stub (h : load p lo size stub = some r) : r.image.stub = stub := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
@@ -404,8 +439,8 @@ theorem load_stub (h : load p lo size stub = some r) : r.image.stub = stub := by
 /-- A library without functions, for programs that declare none. -/
 def closed (r : Loading) : Library := ⟨r.entry, fun _ _ _ _ => False⟩
 
-theorem closed_faithful [ExternalCalls] (abi : Archi.AbiKind) (fixed : Address → Prop) (img : Image) (size : Int)
-    (h : externals (LCC.Genv.globalenv p) = []) : Faithful abi fixed img (closed r) size p := by
+theorem closed_faithful [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : Image) (size : Int)
+    (h : externals (LCC.Genv.globalenv p) = []) : Faithful abi zones img (closed r) size p := by
   refine ⟨?_, fun h => h.elim, fun h => h.elim⟩
   intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hf
   have := mem_externals hf

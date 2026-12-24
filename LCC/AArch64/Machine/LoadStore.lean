@@ -4,7 +4,7 @@ import LCC.AArch64.Machine.Transfer
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs rs₁ : Regset} {m m₁ : Mem} {s s₁ : MState} {e : Env}
+variable {A : Place} {zones : Zones} {rs rs₁ : Regset} {m m₁ : Mem} {s s₁ : MState} {e : Env}
   {l : List Inst} {rel : Relocation} {ge : Genv} {f : Function} {i : Instruction} {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 64}
 
 /-! ## Results of loads -/
@@ -32,51 +32,51 @@ theorem signed_word {n : Nat} (hv : Rep A v (BitVec.ofNat 64 n)) :
   have := hv.longofint
   rwa [setWidth_ofNat' (by decide)] at this
 
-theorem sim_ldrw {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrw {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrw rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrw rd am) = some l) :
-    Sim A fixed (.Pldrw rd am) l rs s (Expanded.exec rel ge f (.Pldrw rd am) rs m) := by
+    Sim A zones (.Pldrw rd am) l rs s (Expanded.exec rel ge f (.Pldrw rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.loadX (chunk := .Mint32) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
     (fun v n hn hv => hv) (loads_expanded .Mint32 am _)
 
-theorem sim_ldrw_a {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrw_a {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrw_a rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrw_a rd am) = some l) :
-    Sim A fixed (.Pldrw_a rd am) l rs s (Expanded.exec rel ge f (.Pldrw_a rd am) rs m) := by
+    Sim A zones (.Pldrw_a rd am) l rs s (Expanded.exec rel ge f (.Pldrw_a rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.loadX (chunk := .Many32) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
     (fun v n hn hv => hv) (loads_exec .Many32 _ am _)
 
-theorem sim_ldrx {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrx {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrx rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrx rd am) = some l) :
-    Sim A fixed (.Pldrx rd am) l rs s (Expanded.exec rel ge f (.Pldrx rd am) rs m) := by
+    Sim A zones (.Pldrx rd am) l rs s (Expanded.exec rel ge f (.Pldrx rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.loadX (chunk := .Mint64) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
     (fun v n hn hv => hv) (loads_expanded .Mint64 am _)
 
-theorem sim_ldrx_a {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrx_a {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrx_a rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrx_a rd am) = some l) :
-    Sim A fixed (.Pldrx_a rd am) l rs s (Expanded.exec rel ge f (.Pldrx_a rd am) rs m) := by
+    Sim A zones (.Pldrx_a rd am) l rs s (Expanded.exec rel ge f (.Pldrx_a rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.loadX (chunk := .Many64) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
     (fun v n hn hv => hv) (loads_exec .Many64 _ am _)
 
-theorem sim_ldrzw {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrzw {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrzw rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrzw rd am) = some l) :
-    Sim A fixed (.Pldrzw rd am) l rs s (Expanded.exec rel ge f (.Pldrzw rd am) rs m) := by
+    Sim A zones (.Pldrzw rd am) l rs s (Expanded.exec rel ge f (.Pldrzw rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.loadX (chunk := .Mint32) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
     (fun v n hn hv => unsigned_load hn hv) (loads_exec .Mint32 _ am _)
 
-theorem sim_ldrsw {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrsw {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrsw rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrsw rd am) = some l) :
-    Sim A fixed (.Pldrsw rd am) l rs s (Expanded.exec rel ge f (.Pldrsw rd am) rs m) := by
+    Sim A zones (.Pldrsw rd am) l rs s (Expanded.exec rel ge f (.Pldrsw rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.loadX (chunk := .Mint32) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
     (fun v n hn hv => signed_word hv) (loads_exec .Mint32 _ am _)
 
-theorem sim_ldrb {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrb {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrb sz rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrb sz rd am) = some l) :
-    Sim A fixed (.Pldrb sz rd am) l rs s (Expanded.exec rel ge f (.Pldrb sz rd am) rs m) := by
+    Sim A zones (.Pldrb sz rd am) l rs s (Expanded.exec rel ge f (.Pldrb sz rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   cases sz
   · exact Sim.loadX st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
@@ -84,9 +84,9 @@ theorem sim_ldrb {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A fi
   · exact Sim.loadX st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
       (fun v n hn hv => unsigned_load (Nat.lt_trans hn (by decide)) hv) (loads_exec .Mint8unsigned _ am _)
 
-theorem sim_ldrh {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrh {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrh sz rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrh sz rd am) = some l) :
-    Sim A fixed (.Pldrh sz rd am) l rs s (Expanded.exec rel ge f (.Pldrh sz rd am) rs m) := by
+    Sim A zones (.Pldrh sz rd am) l rs s (Expanded.exec rel ge f (.Pldrh sz rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   cases sz
   · exact Sim.loadX st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
@@ -94,9 +94,9 @@ theorem sim_ldrh {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A fi
   · exact Sim.loadX st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
       (fun v n hn hv => unsigned_load (Nat.lt_trans hn (by decide)) hv) (loads_exec .Mint16unsigned _ am _)
 
-theorem sim_ldrsb {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrsb {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrsb sz rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrsb sz rd am) = some l) :
-    Sim A fixed (.Pldrsb sz rd am) l rs s (Expanded.exec rel ge f (.Pldrsb sz rd am) rs m) := by
+    Sim A zones (.Pldrsb sz rd am) l rs s (Expanded.exec rel ge f (.Pldrsb sz rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   cases sz
   · exact Sim.loadX st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
@@ -104,9 +104,9 @@ theorem sim_ldrsb {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A f
   · exact Sim.loadX st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
       (fun v n hn hv => signed_load (k := 8) (by decide) hv) (loads_exec .Mint8signed _ am _)
 
-theorem sim_ldrsh {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrsh {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrsh sz rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrsh sz rd am) = some l) :
-    Sim A fixed (.Pldrsh sz rd am) l rs s (Expanded.exec rel ge f (.Pldrsh sz rd am) rs m) := by
+    Sim A zones (.Pldrsh sz rd am) l rs s (Expanded.exec rel ge f (.Pldrsh sz rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   cases sz
   · exact Sim.loadX st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
@@ -114,23 +114,23 @@ theorem sim_ldrsh {sz : Isize} {rd : Ireg} {am : Asm.Addressing} (st : Start A f
   · exact Sim.loadX st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
       (fun v n hn hv => signed_load (k := 16) (by decide) hv) (loads_exec .Mint16signed _ am _)
 
-theorem sim_ldrs {rd : Freg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrs {rd : Freg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrs rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrs rd am) = some l) :
-    Sim A fixed (.Pldrs rd am) l rs s (Expanded.exec rel ge f (.Pldrs rd am) rs m) := by
+    Sim A zones (.Pldrs rd am) l rs s (Expanded.exec rel ge f (.Pldrs rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.loadD (chunk := .Mfloat32) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
     (fun v n hn hv => hv) (loads_exec .Mfloat32 _ am _)
 
-theorem sim_ldrd {rd : Freg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrd {rd : Freg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrd rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrd rd am) = some l) :
-    Sim A fixed (.Pldrd rd am) l rs s (Expanded.exec rel ge f (.Pldrd rd am) rs m) := by
+    Sim A zones (.Pldrd rd am) l rs s (Expanded.exec rel ge f (.Pldrd rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.loadD (chunk := .Mfloat64) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
     (fun v n hn hv => hv) (loads_exec .Mfloat64 _ am _)
 
-theorem sim_ldrd_a {rd : Freg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldrd_a {rd : Freg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldrd_a rd am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldrd_a rd am) = some l) :
-    Sim A fixed (.Pldrd_a rd am) l rs s (Expanded.exec rel ge f (.Pldrd_a rd am) rs m) := by
+    Sim A zones (.Pldrd_a rd am) l rs s (Expanded.exec rel ge f (.Pldrd_a rd am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.loadD (chunk := .Many64) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl rfl
     (fun v n hn hv => hv) (loads_exec .Many64 _ am _)
@@ -142,70 +142,81 @@ theorem base_other {p : Prop} (r : Ireg) : ∀ b, Preg.IR r ≠ preg_of_iregsp b
   | XSP => exact .inl rfl
   | RR1 r' => exact .inr fun h => hb (by rw [← xr_inj h]; rfl)
 
-theorem sim_strw {r : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_strw {r : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstrw r am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstrw r am) = some l) :
-    Sim A fixed (.Pstrw r am) l rs s (Expanded.exec rel ge f (.Pstrw r am) rs m) := by
+    Sim A zones (.Pstrw r am) l rs s (Expanded.exec rel ge f (.Pstrw r am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.store (r := .IR r) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl
     (base_other r) (st.regs.ir r) (stores_expanded .Mint32 am _)
 
-theorem sim_strw_a {r : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_strw_a {r : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstrw_a r am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstrw_a r am) = some l) :
-    Sim A fixed (.Pstrw_a r am) l rs s (Expanded.exec rel ge f (.Pstrw_a r am) rs m) := by
+    Sim A zones (.Pstrw_a r am) l rs s (Expanded.exec rel ge f (.Pstrw_a r am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.store (r := .IR r) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl
     (base_other r) (st.regs.ir r) (stores_exec .Many32 am _)
 
-theorem sim_strx {r : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_strx {r : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstrx r am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstrx r am) = some l) :
-    Sim A fixed (.Pstrx r am) l rs s (Expanded.exec rel ge f (.Pstrx r am) rs m) := by
+    Sim A zones (.Pstrx r am) l rs s (Expanded.exec rel ge f (.Pstrx r am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.store (r := .IR r) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl
     (base_other r) (st.regs.ir r) (stores_expanded .Mint64 am _)
 
-theorem sim_strx_a {r : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_strx_a {r : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstrx_a r am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstrx_a r am) = some l) :
-    Sim A fixed (.Pstrx_a r am) l rs s (Expanded.exec rel ge f (.Pstrx_a r am) rs m) := by
+    Sim A zones (.Pstrx_a r am) l rs s (Expanded.exec rel ge f (.Pstrx_a r am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.store (r := .IR r) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl
     (base_other r) (st.regs.ir r) (stores_exec .Many64 am _)
 
-theorem sim_strb {r : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_strb {r : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstrb r am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstrb r am) = some l) :
-    Sim A fixed (.Pstrb r am) l rs s (Expanded.exec rel ge f (.Pstrb r am) rs m) := by
+    Sim A zones (.Pstrb r am) l rs s (Expanded.exec rel ge f (.Pstrb r am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.store (r := .IR r) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl
     (base_other r) (st.regs.ir r) (stores_expanded .Mint8unsigned am _)
 
-theorem sim_strh {r : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_strh {r : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstrh r am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstrh r am) = some l) :
-    Sim A fixed (.Pstrh r am) l rs s (Expanded.exec rel ge f (.Pstrh r am) rs m) := by
+    Sim A zones (.Pstrh r am) l rs s (Expanded.exec rel ge f (.Pstrh r am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.store (r := .IR r) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl
     (base_other r) (st.regs.ir r) (stores_expanded .Mint16unsigned am _)
 
-theorem sim_strs {r : Freg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_strs {r : Freg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstrs r am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstrs r am) = some l) :
-    Sim A fixed (.Pstrs r am) l rs s (Expanded.exec rel ge f (.Pstrs r am) rs m) := by
+    Sim A zones (.Pstrs r am) l rs s (Expanded.exec rel ge f (.Pstrs r am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.store (r := .FR r) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl
     (fun _ _ => .inl rfl) (st.regs.d r) (stores_exec .Mfloat32 am _)
 
-theorem sim_strd {r : Freg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_strd {r : Freg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstrd r am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstrd r am) = some l) :
-    Sim A fixed (.Pstrd r am) l rs s (Expanded.exec rel ge f (.Pstrd r am) rs m) := by
+    Sim A zones (.Pstrd r am) l rs s (Expanded.exec rel ge f (.Pstrd r am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.store (r := .FR r) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl
     (fun _ _ => .inl rfl) (st.regs.d r) (stores_exec .Mfloat64 am _)
 
-theorem sim_strd_a {r : Freg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_strd_a {r : Freg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstrd_a r am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstrd_a r am) = some l) :
-    Sim A fixed (.Pstrd_a r am) l rs s (Expanded.exec rel ge f (.Pstrd_a r am) rs m) := by
+    Sim A zones (.Pstrd_a r am) l rs s (Expanded.exec rel ge f (.Pstrd_a r am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   exact Sim.store (r := .FR r) st ok (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) hx rfl rfl rfl rfl
     (fun _ _ => .inl rfl) (st.regs.d r) (stores_exec .Many64 am _)
 
 /-! ## Pairs -/
+
+/-- The two accesses of a pair. -/
+theorem Safe.pair {load : Bool} {x : Inst} {addr : Address} (ht : touches x s = [⟨!load, addr, 8⟩, ⟨!load, addr + 8, 8⟩])
+    (h₁ : ∀ k < 8, (if load then zones.readable else zones.writable) (addr + BitVec.ofNat 64 k))
+    (h₂ : ∀ k < 8, (if load then zones.readable else zones.writable) (addr + 8 + BitVec.ofNat 64 k)) : Safe zones x s := by
+  intro t ht'
+  rw [ht] at ht'
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at ht'
+  rcases ht' with rfl | rfl <;> intro k hk
+  · cases load <;> exact h₁ k hk
+  · cases load <;> exact h₂ k hk
 
 theorem pair_exec {load : Bool} {r₁ r₂ : Ireg} {am : Asm.Addressing} {x : Inst}
     (h : lowerPair load (xr r₁) (xr r₂) am = some x) (st : Regs A rs s)
@@ -216,7 +227,8 @@ theorem pair_exec {load : Bool} {r₁ r₂ : Ireg} {am : Asm.Addressing} {x : In
       exec x s = some (finish am w' (if load then
           (s.setR (xr r₁) (BitVec.ofNat 64 (readBytes s.mem addr 8))).setR (xr r₂)
             (BitVec.ofNat 64 (readBytes s.mem (addr + 8) 8))
-        else { s with mem := writeBytes (writeBytes s.mem addr 8 (s.r (xr r₁))) (addr + 8) 8 (s.r (xr r₂)) })).next := by
+        else { s with mem := writeBytes (writeBytes s.mem addr 8 (s.r (xr r₁))) (addr + 8) 8 (s.r (xr r₂)) })).next ∧
+      touches x s = [⟨!load, addr, 8⟩, ⟨!load, addr + 8, 8⟩] := by
   have pair : ∀ {idx k b}, pairAccess load idx k (xr r₁) (xr r₂) (sr b) = some x →
       ∃ imm : BitVec 7, x = .pair idx load imm (xr r₂) (sr b) (xr r₁) ∧ imm.signExtend 64 <<< 3 = k := by
     intro idx k b h
@@ -244,14 +256,15 @@ theorem pair_exec {load : Bool} {r₁ r₂ : Ireg} {am : Asm.Addressing} {x : In
   cases am with
   | ADimm b k =>
     obtain ⟨imm, rfl, hk⟩ := pair h
-    refine ⟨s.rsp (sr b) + k, .Vundef, 0, (st.irsp b).addl (.long k), rfl, trivial, fun b o h => ⟨o, h⟩, ?_⟩
+    refine ⟨s.rsp (sr b) + k, .Vundef, 0, (st.irsp b).addl (.long k), rfl, trivial, fun b o h => ⟨o, h⟩, ?_,
+      by simp only [touches, indexed, hk]⟩
     simp only [exec, baseOk_of b al, other .off b _ (.inr rfl) wb₁, other .off b _ (.inr rfl) wb₂, distinct, Bool.and_self,
       if_true, indexed, hk]
     rfl
   | ADpreincr b k =>
     obtain ⟨imm, rfl, hk⟩ := pair h
     have hv : Rep A (Val.addl (rs (preg_of_iregsp b)) (.Vlong k)) (s.rsp (sr b) + k) := (st.irsp b).addl (.long k)
-    refine ⟨_, _, _, hv, rfl, hv, ?_, ?_⟩
+    refine ⟨_, _, _, hv, rfl, hv, ?_, ?_, by simp only [touches, indexed, hk]⟩
     · intro b' o h
       cases b with
       | RR1 r => exact ⟨o, by simpa [back, Asm.set, preg_of_iregsp] using h⟩
@@ -262,7 +275,7 @@ theorem pair_exec {load : Bool} {r₁ r₂ : Ireg} {am : Asm.Addressing} {x : In
   | ADpostincr b k =>
     obtain ⟨imm, rfl, hk⟩ := pair h
     have hv : Rep A (Val.addl (rs (preg_of_iregsp b)) (.Vlong k)) (s.rsp (sr b) + k) := (st.irsp b).addl (.long k)
-    refine ⟨_, _, _, st.irsp b, rfl, hv, ?_, ?_⟩
+    refine ⟨_, _, _, st.irsp b, rfl, hv, ?_, ?_, rfl⟩
     · intro b' o h
       cases b with
       | RR1 r => exact ⟨o, by simpa [back, Asm.set, preg_of_iregsp] using h⟩
@@ -272,9 +285,9 @@ theorem pair_exec {load : Bool} {r₁ r₂ : Ireg} {am : Asm.Addressing} {x : In
       rfl
   | _ => contradiction
 
-theorem sim_ldp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_ldp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pldp r₁ r₂ am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pldp r₁ r₂ am) = some l) :
-    Sim A fixed (.Pldp r₁ r₂ am) l rs s (Expanded.exec rel ge f (.Pldp r₁ r₂ am) rs m) := by
+    Sim A zones (.Pldp r₁ r₂ am) l rs s (Expanded.exec rel ge f (.Pldp r₁ r₂ am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   intro rs' m' eq
   change Expanded.loadPair rel ge am (.IR r₁) (.IR r₂) rs m = .Next rs' m' at eq
@@ -283,7 +296,7 @@ theorem sim_ldp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A fixed rs 
   · contradiction
   rename_i ne
   simp only [not_or, Preg.IR.injEq] at ne
-  obtain ⟨addr, v', w', ha, hb, hw, sp, ex⟩ := pair_exec (rel := rel) (ge := ge) hx st.regs
+  obtain ⟨addr, v', w', ha, hb, hw, sp, ex, ht⟩ := pair_exec (rel := rel) (ge := ge) hx st.regs
     (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) (fun _ => ne.1) ne.2.1 ne.2.2
   dsimp only at eq
   split at eq
@@ -300,7 +313,7 @@ theorem sim_ldp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A fixed rs 
     · rw [f₁]; simp only [setR_xr]; exact st.mem
     · rw [back_other (by intro b; cases b <;> simp [preg_of_iregsp])]; simp [Asm.set]
     · rw [f₂]; simp only [setR_xr]
-    · intro x _; rw [f₁]; simp only [setR_xr]
+    · exact .pair ht (st.layout.loadable hv₁ ha) (st.layout.loadable hv₂ (ha.addl (.long 8)))
     · rw [back_other (by intro b; cases b <;> simp [preg_of_iregsp])]; simp [Asm.set]
     · rw [f₃]; simp only [setR_xr]
     · intro b o h
@@ -308,9 +321,9 @@ theorem sim_ldp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A fixed rs 
       exact sp b o (by simpa [Asm.set] using h)
   · contradiction
 
-theorem sim_stp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+theorem sim_stp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.usesSP (.Pstp r₁ r₂ am) = true → s.sp.toNat % 16 = 0) (h : lower e s.pc (.Pstp r₁ r₂ am) = some l) :
-    Sim A fixed (.Pstp r₁ r₂ am) l rs s (Expanded.exec rel ge f (.Pstp r₁ r₂ am) rs m) := by
+    Sim A zones (.Pstp r₁ r₂ am) l rs s (Expanded.exec rel ge f (.Pstp r₁ r₂ am) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   intro rs' m' eq
   change Expanded.storePair rel ge am (.IR r₁) (.IR r₂) rs m = .Next rs' m' at eq
@@ -319,7 +332,7 @@ theorem sim_stp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A fixed rs 
   · contradiction
   rename_i ne
   simp only [not_or] at ne
-  obtain ⟨addr, v', w', ha, hb, hw, sp, ex⟩ := pair_exec (rel := rel) (ge := ge) hx st.regs
+  obtain ⟨addr, v', w', ha, hb, hw, sp, ex, ht⟩ := pair_exec (rel := rel) (ge := ge) hx st.regs
     (fun h => al (by simp only [Expanded.usesSP, Expanded.accessOf, h]; rfl)) (fun h => by contradiction) ne.1 ne.2
   dsimp only at eq
   split at eq
@@ -329,8 +342,8 @@ theorem sim_stp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A fixed rs 
   · contradiction
   rename_i m₂ hv₂
   cases eq
-  obtain ⟨mem₁, lay₁, code₁⟩ := st.mem.store st.layout hv₁ ha (st.regs.ir r₁)
-  obtain ⟨mem₂, lay₂, code₂⟩ := mem₁.store lay₁ hv₂ (ha.addl (.long 8)) (st.regs.ir r₂)
+  obtain ⟨mem₁, lay₁⟩ := st.mem.store st.layout hv₁ ha (st.regs.ir r₁)
+  obtain ⟨mem₂, lay₂⟩ := mem₁.store lay₁ hv₂ (ha.addl (.long 8)) (st.regs.ir r₂)
   simp only [Bool.false_eq_true, if_false] at ex
   have regs : Regs A rs { s with mem := writeBytes (writeBytes s.mem addr 8 (s.r (xr r₁))) (addr + 8) 8 (s.r (xr r₂)) } :=
     st.regs.congr (fun _ _ _ => rfl) rfl rfl rfl rfl
@@ -341,7 +354,7 @@ theorem sim_stp {r₁ r₂ : Ireg} {am : Asm.Addressing} (st : Start A fixed rs 
   · rw [f₁]; exact mem₂
   · exact back_other (by intro b; cases b <;> simp [preg_of_iregsp])
   · rw [f₂]
-  · intro x hx; rw [f₁]; exact (code₂ x hx).trans (code₁ x hx)
+  · exact .pair ht (st.layout.storable hv₁ ha) (lay₁.storable hv₂ (ha.addl (.long 8)))
   · exact back_other (by intro b; cases b <;> simp [preg_of_iregsp])
   · rw [f₃]
   · exact sp

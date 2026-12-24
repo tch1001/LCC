@@ -106,29 +106,30 @@ structure Copying (T : List Reg) (s₀ s : MState) (src dst : Address) (k : Nat)
 /-- What an access of one of the copying sequences does at address `a`. -/
 theorem offset_exec {e : Env} {c : Access} {b : Iregsp} {o : BitVec 64} {t : Reg} {x : Inst}
     (h : lowerAccess e c t (.ADimm b o) = some x) (al : b = .XSP → s.sp.toNat % 16 = 0) :
-    exec x s = some (access c (s.rsp (sr b) + o) t s).next := by
+    exec x s = some (access c (s.rsp (sr b) + o) t s).next ∧ touches x s = [c.touch (s.rsp (sr b) + o)] := by
   have ok := baseOk_of b al
   simp only [lowerAccess, offsetAccess] at h
   split at h
   · rename_i eq
     cases h
-    simp only [exec, ok, if_true, eq]
+    simp only [exec, touches, ok, if_true, eq, and_self]
   · split at h
     · rename_i eq
       cases h
-      simp only [exec, ok, writebackOk, beq_self_eq_true, Bool.true_or, Bool.and_self, if_true, indexed, eq]
+      simp only [exec, touches, ok, writebackOk, beq_self_eq_true, Bool.true_or, Bool.and_self, if_true, indexed, eq, and_self]
     · contradiction
 
 theorem post_exec {e : Env} {c : Access} {b r : Ireg} {o : BitVec 64} {x : Inst} (ne : b ≠ r)
     (h : lowerAccess e c (xr r) (.ADpostincr (.RR1 b) o) = some x) :
-    exec x s = some ((access c (s.x (xr b)) (xr r) s).setR (xr b) (s.x (xr b) + o)).next := by
+    exec x s = some ((access c (s.x (xr b)) (xr r) s).setR (xr b) (s.x (xr b) + o)).next ∧
+      touches x s = [c.touch (s.x (xr b))] := by
   simp only [lowerAccess, writebackAccess] at h
   split at h
   · rename_i eq
     cases h
     have : xr b ≠ xr r := fun h => ne (xr_inj h)
     have nz : xr b ≠ 31#5 := xr_ne b
-    simp [exec, baseOk, sr, nz, writebackOk, this, indexed, eq]
+    simp [exec, touches, baseOk, sr, nz, writebackOk, this, indexed, eq]
   · contradiction
 
 theorem pair_offset {load : Bool} {b : Iregsp} {o : BitVec 64} {t₁ t₂ : Reg} {x : Inst} (ne : t₁ ≠ t₂)
@@ -136,13 +137,14 @@ theorem pair_offset {load : Bool} {b : Iregsp} {o : BitVec 64} {t₁ t₂ : Reg}
     exec x s = some (if load then
         (s.setR t₁ (BitVec.ofNat 64 (readBytes s.mem (s.rsp (sr b) + o) 8))).setR t₂
           (BitVec.ofNat 64 (readBytes s.mem (s.rsp (sr b) + o + 8) 8))
-      else { s with mem := writeBytes (writeBytes s.mem (s.rsp (sr b) + o) 8 (s.r t₁)) (s.rsp (sr b) + o + 8) 8 (s.r t₂) }).next := by
+      else { s with mem := writeBytes (writeBytes s.mem (s.rsp (sr b) + o) 8 (s.r t₁)) (s.rsp (sr b) + o + 8) 8 (s.r t₂) }).next ∧
+      touches x s = [⟨!load, s.rsp (sr b) + o, 8⟩, ⟨!load, s.rsp (sr b) + o + 8, 8⟩] := by
   have ok := baseOk_of b al
   simp only [lowerPair, pairAccess] at h
   split at h
   · rename_i eq
     cases h
-    simp [exec, ok, writebackOk, ne, indexed, eq]
+    simp [exec, touches, ok, writebackOk, ne, indexed, eq]
   · contradiction
 
 theorem pair_post {load : Bool} {b r₁ r₂ : Ireg} {o : BitVec 64} {x : Inst} (ne : r₁ ≠ r₂) (ne₁ : b ≠ r₁) (ne₂ : b ≠ r₂)
@@ -151,7 +153,8 @@ theorem pair_post {load : Bool} {b r₁ r₂ : Ireg} {o : BitVec 64} {x : Inst} 
         (s.setR (xr r₁) (BitVec.ofNat 64 (readBytes s.mem (s.x (xr b)) 8))).setR (xr r₂)
           (BitVec.ofNat 64 (readBytes s.mem (s.x (xr b) + 8) 8))
       else { s with mem := writeBytes (writeBytes s.mem (s.x (xr b)) 8 (s.r (xr r₁))) (s.x (xr b) + 8) 8 (s.r (xr r₂)) }).setR
-        (xr b) (s.x (xr b) + o)).next := by
+        (xr b) (s.x (xr b) + o)).next ∧
+      touches x s = [⟨!load, s.x (xr b), 8⟩, ⟨!load, s.x (xr b) + 8, 8⟩] := by
   simp only [lowerPair, pairAccess] at h
   split at h
   · rename_i eq
@@ -160,7 +163,7 @@ theorem pair_post {load : Bool} {b r₁ r₂ : Ireg} {o : BitVec 64} {x : Inst} 
     have h₂ : xr b ≠ xr r₂ := fun h => ne₂ (xr_inj h)
     have h₃ : xr r₁ ≠ xr r₂ := fun h => ne (xr_inj h)
     have nz : xr b ≠ 31#5 := xr_ne b
-    simp [exec, baseOk, sr, nz, writebackOk, h₁, h₂, h₃, indexed, eq]
+    simp [exec, touches, baseOk, sr, nz, writebackOk, h₁, h₂, h₃, indexed, eq]
   · contradiction
 
 end LCC.AArch64.Machine

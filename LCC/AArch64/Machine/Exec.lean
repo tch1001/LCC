@@ -6,9 +6,10 @@
   registers, the stack pointer, the low halves of the vector registers, the
   condition flags and one memory of 2^64 bytes that also holds the code.
 
-  Simplifications: accesses never fault (there is no address translation and
-  no permission), memory is sequential, the upper halves of the vector
-  registers are left out, and stores into code act on the next fetch.
+  Simplifications: there is no address translation, memory is sequential, the
+  upper halves of the vector registers are left out, and stores into code act
+  on the next fetch. Whether accesses are permitted is not looked at here but
+  in `Rights`.
   `none` stands for UNDEFINED and CONSTRAINED UNPREDICTABLE encodings and for
   an access through a stack pointer that is not 16-aligned.
 -/

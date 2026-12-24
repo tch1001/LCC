@@ -31,6 +31,9 @@ namespace LCC.AArch64
 #print axioms Machine.stubs_faithful
 #print axioms Executable.executable_correct
 #print axioms Executable.executable_run
+#print axioms Executable.executable_safe
+#print axioms Machine.exec_writes
+#print axioms Machine.exec_reads
 
 namespace Machine
 open Asm

@@ -4,7 +4,7 @@ import LCC.AArch64.Machine.Layout
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {m m' : Mem} {mem : Memory} {v addr : Val} {w wa : BitVec 64}
+variable {A : Place} {zones : Zones} {m m' : Mem} {mem : Memory} {v addr : Val} {w wa : BitVec 64}
     {chunk : MemoryChunk}
 
 theorem ofInt_natCast (n : Nat) : BitVec.ofInt 64 (n : Int) = BitVec.ofNat 64 n := BitVec.ofInt_natCast 64 n
@@ -153,22 +153,6 @@ theorem MemRel.load (rel : MemRel A m mem) (h : Mem.loadv chunk m addr = some v)
 
 /-! ## Stores -/
 
-theorem add_succ (a : Address) (k : Nat) : a + BitVec.ofNat 64 (k + 1) = a + 1 + BitVec.ofNat 64 k := by
-  rw [show k + 1 = 1 + k by omega, BitVec.ofNat_add, BitVec.add_assoc]; rfl
-
-theorem writeBytes_other (mem : Memory) (a : Address) (n : Nat) (w : BitVec 64) (x : Address)
-    (h : ∀ k < n, x ≠ a + BitVec.ofNat 64 k) : writeBytes mem a n w x = mem x := by
-  induction n generalizing mem a w with
-  | zero => rfl
-  | succ n ih =>
-    rw [writeBytes, ih]
-    · have := h 0 (by omega)
-      simp only [BitVec.add_zero] at this
-      exact if_neg this
-    · intro k hk
-      have := h (k + 1) (by omega)
-      rwa [add_succ] at this
-
 theorem byte_zero (w : BitVec 64) : byte 0 w = w.setWidth 8 := by simp [byte]
 
 theorem byte_succ (k : Nat) (w : BitVec 64) : byte (k + 1) w = byte k (w >>> 8) := by
@@ -259,7 +243,7 @@ theorem Rep.encode (h : Rep A v w) (k : Nat) (hk : k < (encode_val chunk v).leng
     | exact fragment _ hk
 
 /-- Locations with the same address are the same. -/
-theorem Layout.same (lay : Layout A fixed m) {b b' : Block} {o o' : Int} {a a' : Address}
+theorem Layout.same (lay : Layout A zones m) {b b' : Block} {o o' : Int} {a a' : Address}
     (ha : A b = some a) (ha' : A b' = some a')
     (h : Mem.perm m b o .Cur .Nonempty) (h' : Mem.perm m b' o' .Cur .Nonempty)
     (e : a + BitVec.ofInt 64 o = a' + BitVec.ofInt 64 o') : b = b' ∧ o = o' := by
@@ -308,10 +292,39 @@ theorem cell_store {b : Block} {o : Int} (h : Mem.store chunk m b o v = some m')
     rw [PMap.gso _ _ _ _ hb]
     exact ⟨.inl hb, rfl⟩
 
-theorem MemRel.store (rel : MemRel A m mem) (lay : Layout A fixed m) (h : Mem.storev chunk m addr v = some m')
+/-- The bytes of a load are readable. -/
+theorem Layout.loadable (lay : Layout A zones m) (h : Mem.loadv chunk m addr = some v) (ha : Rep A addr wa) (k : Nat)
+    (hk : k < size_chunk_nat chunk) : zones.readable (wa + BitVec.ofNat 64 k) := by
+  cases addr <;> try contradiction
+  rename_i b o
+  obtain ⟨a, ha, rfl⟩ := ha
+  have h : Mem.load chunk m b (POfs.unsigned o) = some v := by
+    simp only [Mem.loadv] at h; split at h
+    · exact h
+    · contradiction
+  have valid := (Mem.load_valid_access _ _ _ _ _ h).1
+  rw [size_chunk_conv] at valid
+  rw [BitVec.add_assoc, ← ofInt_unsigned o, ← ofInt_add_ofNat]
+  exact lay.readable _ _ _ (valid _ (by omega)) ha
+
+/-- The bytes of a store are writable. -/
+theorem Layout.storable (lay : Layout A zones m) (h : Mem.storev chunk m addr v = some m') (ha : Rep A addr wa) (k : Nat)
+    (hk : k < size_chunk_nat chunk) : zones.writable (wa + BitVec.ofNat 64 k) := by
+  cases addr <;> try contradiction
+  rename_i b o
+  obtain ⟨a, ha, rfl⟩ := ha
+  have h : Mem.store chunk m b (POfs.unsigned o) v = some m' := by
+    simp only [Mem.storev] at h; split at h
+    · exact h
+    · contradiction
+  have valid := (Mem.store_valid_access_3 _ _ _ _ _ _ h).1
+  rw [size_chunk_conv] at valid
+  rw [BitVec.add_assoc, ← ofInt_unsigned o, ← ofInt_add_ofNat]
+  exact lay.writable _ _ _ (valid _ (by omega)) ha
+
+theorem MemRel.store (rel : MemRel A m mem) (lay : Layout A zones m) (h : Mem.storev chunk m addr v = some m')
     (ha : Rep A addr wa) (hv : Rep A v w) :
-    MemRel A m' (writeBytes mem wa (size_chunk_nat chunk) w) ∧ Layout A fixed m' ∧
-      ∀ x, fixed x → writeBytes mem wa (size_chunk_nat chunk) w x = mem x := by
+    MemRel A m' (writeBytes mem wa (size_chunk_nat chunk) w) ∧ Layout A zones m' := by
   cases addr <;> try contradiction
   rename_i b o
   obtain ⟨a, ha, rfl⟩ := ha
@@ -327,7 +340,7 @@ theorem MemRel.store (rel : MemRel A m mem) (lay : Layout A fixed m) (h : Mem.st
   have small : size_chunk_nat chunk ≤ 8 := by cases chunk <;> decide
   have at' : ∀ k : Nat, a + o + BitVec.ofNat 64 k = a + BitVec.ofInt 64 (POfs.unsigned o + k) := by
     intro k; rw [ofInt_add_ofNat, ofInt_unsigned, BitVec.add_assoc]
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_⟩
   · intro b' o' a' ha' hp
     rw [perm] at hp
     rcases cell_store h b' o' with ⟨k, hk, rfl, rfl, e⟩ | ⟨out, e⟩
@@ -346,11 +359,7 @@ theorem MemRel.store (rel : MemRel A m mem) (lay : Layout A fixed m) (h : Mem.st
   · constructor
     · intro b o hp; exact lay.placed b o (by rwa [perm] at hp)
     · intro b b' o o' a a' ne hp hp'; exact lay.apart b b' o o' a a' ne (by rwa [perm] at hp) (by rwa [perm] at hp')
-    · intro b o a hp; exact lay.fixed b o a (by rwa [perm] at hp)
-  · intro x hx
-    refine writeBytes_other _ _ _ _ _ fun k hk e => ?_
-    subst e
-    rw [at'] at hx
-    exact lay.fixed _ _ _ (valid (POfs.unsigned o + k) (by omega)) ha hx
+    · intro b o a hp; exact lay.readable b o a (by rwa [perm] at hp)
+    · intro b o a hp; exact lay.writable b o a (by rwa [perm] at hp)
 
 end LCC.AArch64.Machine

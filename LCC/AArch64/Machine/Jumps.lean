@@ -4,33 +4,33 @@ import LCC.AArch64.Machine.World
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs rs₀ rs' : Regset} {m m' : Mem} {s s' : MState}
+variable {A : Place} {zones : Zones} {rs rs₀ rs' : Regset} {m m' : Mem} {s s' : MState}
   {l : List Inst} {rel : Relocation} {ge : Genv} {f : Function} {i : Instruction} {v : Val} {w : BitVec 64}
   {b : Block} {o : Ptrofs} {base : Address} {img : Image} {library : Address → Option ExternalFunction} {lbl : Label}
 
 /-- At least one instruction runs. -/
-def Ran (fixed : Address → Prop) (l : List Inst) (s s' : MState) : Prop :=
-  ∃ x s₁, l[0]? = some x ∧ exec x s = some s₁ ∧ (∀ a, fixed a → s₁.mem a = s.mem a) ∧ Run fixed l s.pc s₁ s'
+def Ran (zones : Zones) (l : List Inst) (s s' : MState) : Prop :=
+  ∃ x s₁, l[0]? = some x ∧ exec x s = some s₁ ∧ Safe zones x s ∧ Run zones l s.pc s₁ s'
 
-theorem Ran.one {x : Inst} (h : exec x s = some s') (hm : ∀ a, fixed a → s'.mem a = s.mem a) : Ran fixed [x] s s' :=
-  ⟨x, s', rfl, h, hm, .done _⟩
+theorem Ran.one {x : Inst} (h : exec x s = some s') (safe : Safe zones x s) : Ran zones [x] s s' :=
+  ⟨x, s', rfl, h, safe, .done _⟩
 
 /-- The machine instructions `l` do what `i` does, wherever control goes. -/
-def Moves (A : Place) (fixed : Address → Prop) (ge : Genv) (i : Instruction) (l : List Inst) (rs : Regset) (s : MState)
+def Moves (A : Place) (zones : Zones) (ge : Genv) (i : Instruction) (l : List Inst) (rs : Regset) (s : MState)
     (out : Outcome) : Prop :=
   ∀ rs' m', out = .Next rs' m' → ∃ s',
-    (Ran fixed l s s' ∨ l = [] ∧ s' = s ∧ rs' .PC = Val.offset_ptr (rs .PC) POfs.one) ∧ Start A fixed rs' m' s' ∧
-    (∀ x, fixed x → s'.mem x = s.mem x) ∧ PcRel A ge rs' s' ∧
+    (Ran zones l s s' ∨ l = [] ∧ s' = s ∧ rs' .PC = Val.offset_ptr (rs .PC) POfs.one) ∧ Start A zones rs' m' s' ∧
+    (∀ x, zones.fixed x → s'.mem x = s.mem x) ∧ PcRel A ge rs' s' ∧
     (keepsStack i = true → ∀ b o, rs' .SP = .Vptr b o → ∃ o', rs .SP = .Vptr b o')
 
-theorem Here.size (h : Here A fixed img library ge f b o base i rs s) : Expand.byteSize i < 2 ^ 64 := by
+theorem Here.size (h : Here A zones img library ge f b o base i rs s) : Expand.byteSize i < 2 ^ 64 := by
   obtain ⟨pre, suf, e, -⟩ := find_split h.instr
   have := checkCode_bytes h.placed.check
   rw [e, Expanded.bytes_append, Expand.bytes] at this
   omega
 
-theorem Sim.moves {out : Outcome} (h : Sim A fixed i l rs s out) (here : Here A fixed img library ge f b o base i rs s)
-    (size : 4 * l.length = Expand.byteSize i) : Moves A fixed ge i l rs s out := by
+theorem Sim.moves {out : Outcome} (h : Sim A zones i l rs s out) (here : Here A zones img library ge f b o base i rs s)
+    (size : 4 * l.length = Expand.byteSize i) : Moves A zones ge i l rs s out := by
   intro rs' m' eq
   obtain ⟨s', run, post⟩ := h rs' m' eq
   refine ⟨s', ?_, post.start, post.code, here.step post.pc post.next post.carry, post.stack⟩
@@ -48,9 +48,9 @@ theorem Sim.moves {out : Outcome} (h : Sim A fixed i l rs s out) (here : Here A 
         rw [show BitVec.ofNat 64 (Expand.byteSize i) = 0 by simpa using next]; rfl
       rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt here.size] at this
       omega
-  | step k hpc hi he hm tail =>
+  | step k hpc hi he safe tail =>
     subst hb
-    refine .inl ⟨_, _, ?_, he, hm, tail⟩
+    refine .inl ⟨_, _, ?_, he, safe, tail⟩
     have lt := (List.getElem?_eq_some_iff.mp hi).1
     have small := here.size
     have : (BitVec.ofNat 64 (4 * k)).toNat = 0 := by
@@ -74,7 +74,7 @@ theorem branchTo_some {e : Env} {pc : Address} {n : Nat} {g : BitVec n → Inst}
   exact ⟨imm, a, rfl, ha, reach_some hi⟩
 
 /-- A jump to a label arrives where the label is. -/
-theorem Here.goto (here : Here A fixed img library ge f b o base i rs s) {a : Address}
+theorem Here.goto (here : Here A zones img library ge f b o base i rs s) {a : Address}
     (hl : (img.env f base).label lbl = some a) (hpc : rs₀ .PC = .Vptr b o) (hs : s'.pc = a)
     (h : goto_label f lbl rs₀ m = .Next rs' m') : m' = m ∧ (∃ v, rs' = Asm.set rs₀ .PC v) ∧ PcRel A ge rs' s' := by
   unfold goto_label at h
@@ -110,12 +110,12 @@ theorem Here.goto (here : Here A fixed img library ge f b o base i rs s) {a : Ad
       cases Eq.trans (show Val.Vptr b _ = _ from rfl) hpc'
   · contradiction
 
-theorem branch_moves (st : Start A fixed rs m s) (here : Here A fixed img library ge f b o base i rs s) (hl : l = [x])
+theorem branch_moves (st : Start A zones rs m s) (here : Here A zones img library ge f b o base i rs s) (hl : l = [x])
     (size : Expand.byteSize i = 4) (hs : testsBits i = false → setsFlags i = false) {a : Address}
     (label : (img.env f base).label lbl = some a) {yes taken : Bool} {test : Option Bool}
     (he : exec x s = some (if taken then { s with pc := a } else s.next))
-    (ht : ∀ b, test = some b → taken = (b == yes)) (hi : testsBits i = false) :
-    Moves A fixed ge i l rs s (branch f lbl rs m yes test) := by
+    (ht : ∀ b, test = some b → taken = (b == yes)) (hi : testsBits i = false) (quiet : touches x s = [] := by rfl) :
+    Moves A zones ge i l rs s (branch f lbl rs m yes test) := by
   intro rs' m' eq
   subst hl
   unfold branch at eq
@@ -128,13 +128,13 @@ theorem branch_moves (st : Start A fixed rs m s) (here : Here A fixed img librar
     subst ty
     simp only [tk, beq_self_eq_true, if_true] at he
     obtain ⟨rfl, ⟨v, rfl⟩, pc⟩ := here.goto (s' := { s with pc := a }) label here.pc rfl eq
-    refine ⟨_, .inl (.one he fun _ _ => rfl), ⟨(st.regs.setPC v).congr (fun _ _ _ => rfl) rfl rfl rfl rfl, st.mem, st.layout⟩,
+    refine ⟨_, .inl (.one he (.quiet quiet)), ⟨(st.regs.setPC v).congr (fun _ _ _ => rfl) rfl rfl rfl rfl, st.mem, st.layout⟩,
       fun _ _ => rfl, pc, fun _ b o h => ⟨o, by simpa [Asm.set] using h⟩⟩
   · rename_i ty
     have : (t == yes) = false := by simpa using ty
     rw [tk, this] at he
     cases eq
-    refine ⟨_, .inl (.one he fun _ _ => rfl), ⟨st.regs.next, st.mem, st.layout⟩, fun _ _ => rfl, here.step ?_ ?_ ?_, ?_⟩
+    refine ⟨_, .inl (.one he (.quiet quiet)), ⟨st.regs.next, st.mem, st.layout⟩, fun _ _ => rfl, here.step ?_ ?_ ?_, ?_⟩
     · simp [nextinstr, Asm.set]
     · rw [size]; rfl
     · intro _ h
@@ -142,9 +142,9 @@ theorem branch_moves (st : Start A fixed rs m s) (here : Here A fixed img librar
       simpa [nextinstr, Asm.set, MState.next] using h
     · exact fun _ b o h => ⟨o, by simpa [nextinstr, Asm.set] using h⟩
 
-theorem sim_b (st : Start A fixed rs m s) (here : Here A fixed img library ge f b o base (.Pb lbl) rs s)
+theorem sim_b (st : Start A zones rs m s) (here : Here A zones img library ge f b o base (.Pb lbl) rs s)
     (h : lower (img.env f base) s.pc (.Pb lbl) = some l) :
-    Moves A fixed ge (.Pb lbl) l rs s (Expanded.exec rel ge f (.Pb lbl) rs m) := by
+    Moves A zones ge (.Pb lbl) l rs s (Expanded.exec rel ge f (.Pb lbl) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨imm, a, rfl, ha, ht⟩ := branchTo_some hx
   have he : exec (.branch false imm) s = some (if true then { s with pc := a } else s.next) := by
@@ -152,9 +152,9 @@ theorem sim_b (st : Start A fixed rs m s) (here : Here A fixed img library ge f 
   exact branch_moves (yes := true) (test := some true) (taken := true) st here rfl rfl (fun _ => rfl) ha
     he (fun _ h => by cases h; rfl) rfl
 
-theorem sim_bc {c : Testcond} (st : Start A fixed rs m s) (here : Here A fixed img library ge f b o base (.Pbc c lbl) rs s)
+theorem sim_bc {c : Testcond} (st : Start A zones rs m s) (here : Here A zones img library ge f b o base (.Pbc c lbl) rs s)
     (h : lower (img.env f base) s.pc (.Pbc c lbl) = some l) :
-    Moves A fixed ge (.Pbc c lbl) l rs s (Expanded.exec rel ge f (.Pbc c lbl) rs m) := by
+    Moves A zones ge (.Pbc c lbl) l rs s (Expanded.exec rel ge f (.Pbc c lbl) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨imm, a, rfl, ha, ht⟩ := branchTo_some hx
   exact branch_moves (yes := true) (taken := holds (condition c) s.flags) st here rfl rfl (fun _ => rfl) ha
@@ -162,7 +162,7 @@ theorem sim_bc {c : Testcond} (st : Start A fixed rs m s) (here : Here A fixed i
 
 /-! ## Tests of registers -/
 
-theorem testzero {sz : Isize} (st : Start A fixed rs m s) (hv : Rep A v w) {t : Bool} (h : eval_testzero sz v m = some t) :
+theorem testzero {sz : Isize} (st : Start A zones rs m s) (hv : Rep A v w) {t : Bool} (h : eval_testzero sz v m = some t) :
     (if wide sz then w == 0 else w.setWidth 32 == 0#32) = t := by
   cases sz
   · cases v <;> try contradiction
@@ -171,10 +171,10 @@ theorem testzero {sz : Isize} (st : Start A fixed rs m s) (hv : Rep A v w) {t : 
     rfl
   · exact (st.layout.unsigned .Ceq hv (.long 0) h).symm
 
-theorem sim_cbnz {sz : Isize} {r : Ireg} (st : Start A fixed rs m s)
-    (here : Here A fixed img library ge f b o base (.Pcbnz sz r lbl) rs s)
+theorem sim_cbnz {sz : Isize} {r : Ireg} (st : Start A zones rs m s)
+    (here : Here A zones img library ge f b o base (.Pcbnz sz r lbl) rs s)
     (h : lower (img.env f base) s.pc (.Pcbnz sz r lbl) = some l) :
-    Moves A fixed ge (.Pcbnz sz r lbl) l rs s (Expanded.exec rel ge f (.Pcbnz sz r lbl) rs m) := by
+    Moves A zones ge (.Pcbnz sz r lbl) l rs s (Expanded.exec rel ge f (.Pcbnz sz r lbl) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨imm, a, rfl, ha, ht⟩ := branchTo_some hx
   refine branch_moves (yes := false) (test := eval_testzero sz (rs (.IR r)) m)
@@ -183,10 +183,10 @@ theorem sim_cbnz {sz : Isize} {r : Ireg} (st : Start A fixed rs m s)
   rw [testzero st (st.regs.ir r) hb]
   cases b <;> rfl
 
-theorem sim_cbz {sz : Isize} {r : Ireg} (st : Start A fixed rs m s)
-    (here : Here A fixed img library ge f b o base (.Pcbz sz r lbl) rs s)
+theorem sim_cbz {sz : Isize} {r : Ireg} (st : Start A zones rs m s)
+    (here : Here A zones img library ge f b o base (.Pcbz sz r lbl) rs s)
     (h : lower (img.env f base) s.pc (.Pcbz sz r lbl) = some l) :
-    Moves A fixed ge (.Pcbz sz r lbl) l rs s (Expanded.exec rel ge f (.Pcbz sz r lbl) rs m) := by
+    Moves A zones ge (.Pcbz sz r lbl) l rs s (Expanded.exec rel ge f (.Pcbz sz r lbl) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨imm, a, rfl, ha, ht⟩ := branchTo_some hx
   refine branch_moves (yes := true) (test := eval_testzero sz (rs (.IR r)) m)
@@ -246,20 +246,20 @@ theorem tested_some {e : Env} {pc : Address} {sf nonzero : Bool} {n : Int32} {t 
   obtain ⟨imm, a, rfl, ha, ht⟩ := branchTo_some h
   exact ⟨k, imm, a, hk, rfl, ha, ht⟩
 
-theorem sim_tbnz {sz : Isize} {r : Ireg} {n : Int32} (st : Start A fixed rs m s)
-    (here : Here A fixed img library ge f b o base (.Ptbnz sz r n lbl) rs s)
+theorem sim_tbnz {sz : Isize} {r : Ireg} {n : Int32} (st : Start A zones rs m s)
+    (here : Here A zones img library ge f b o base (.Ptbnz sz r n lbl) rs s)
     (h : lower (img.env f base) s.pc (.Ptbnz sz r n lbl) = some l) :
-    Moves A fixed ge (.Ptbnz sz r n lbl) l rs s (Expanded.exec rel ge f (.Ptbnz sz r n lbl) rs m) := by
+    Moves A zones ge (.Ptbnz sz r n lbl) l rs s (Expanded.exec rel ge f (.Ptbnz sz r n lbl) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨k, imm, a, hk, rfl, ha, ht⟩ := tested_some hx
   exact branch_moves (yes := true) (test := eval_testbit sz (rs (.IR r)) n)
     (taken := (s.r (xr r)).getLsbD k.toNat == true) st here rfl rfl
     (fun _ => rfl) ha (by simp only [exec, ht]) (fun b hb => by rw [testbit (st.regs.ir r) hk hb]) rfl
 
-theorem sim_tbz {sz : Isize} {r : Ireg} {n : Int32} (st : Start A fixed rs m s)
-    (here : Here A fixed img library ge f b o base (.Ptbz sz r n lbl) rs s)
+theorem sim_tbz {sz : Isize} {r : Ireg} {n : Int32} (st : Start A zones rs m s)
+    (here : Here A zones img library ge f b o base (.Ptbz sz r n lbl) rs s)
     (h : lower (img.env f base) s.pc (.Ptbz sz r n lbl) = some l) :
-    Moves A fixed ge (.Ptbz sz r n lbl) l rs s (Expanded.exec rel ge f (.Ptbz sz r n lbl) rs m) := by
+    Moves A zones ge (.Ptbz sz r n lbl) l rs s (Expanded.exec rel ge f (.Ptbz sz r n lbl) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨k, imm, a, hk, rfl, ha, ht⟩ := tested_some hx
   exact branch_moves (yes := false) (test := eval_testbit sz (rs (.IR r)) n)
@@ -268,7 +268,7 @@ theorem sim_tbz {sz : Isize} {r : Ireg} {n : Int32} (st : Start A fixed rs m s)
 
 /-! ## Calls and returns -/
 
-theorem return_value (here : Here A fixed img library ge f b o base i rs s) (size : Expand.byteSize i = 4) :
+theorem return_value (here : Here A zones img library ge f b o base i rs s) (size : Expand.byteSize i = 4) :
     Rep A (Expanded.returnAddress f (rs .PC)) (s.pc + 4) := by
   obtain ⟨pre, suf, e, hn, h₁, -, h₃, -⟩ := find_split here.instr
   rw [unsigned_toNat] at h₁ h₃
@@ -279,13 +279,13 @@ theorem return_value (here : Here A fixed img library ge f b o base i rs s) (siz
   rw [bytes_take_succ h₁ h₃, size, BitVec.add_assoc]
   rfl
 
-theorem Moves.jump {x : Inst} (hl : l = [x]) (he : exec x s = some s') (st : Start A fixed rs' m s')
-    (mem : s'.mem = s.mem) (pc : PcRel A ge rs' s') (sp : rs' .SP = rs .SP) :
-    Moves A fixed ge i l rs s (.Next rs' m) := by
+theorem Moves.jump {x : Inst} (hl : l = [x]) (he : exec x s = some s') (st : Start A zones rs' m s')
+    (mem : s'.mem = s.mem) (pc : PcRel A ge rs' s') (sp : rs' .SP = rs .SP) (quiet : touches x s = [] := by rfl) :
+    Moves A zones ge i l rs s (.Next rs' m) := by
   intro rs'' m' eq
   cases eq
   subst hl
-  exact ⟨s', .inl (.one he fun _ _ => by rw [mem]), st, fun _ _ => by rw [mem], pc, fun _ b o h => ⟨o, by rw [← sp, h]⟩⟩
+  exact ⟨s', .inl (.one he (.quiet quiet)), st, fun _ _ => by rw [mem], pc, fun _ b o h => ⟨o, by rw [← sp, h]⟩⟩
 
 theorem callTo_some {e : Env} {pc : Address} {id : Ident} {link : Bool} {x : Inst} (h : callTo e pc id link = some x) :
     ∃ imm a, x = .branch link imm ∧ e.symbolAt id 0 = some a ∧ target pc imm = a := by
@@ -293,54 +293,54 @@ theorem callTo_some {e : Env} {pc : Address} {id : Ident} {link : Bool} {x : Ins
   obtain ⟨imm, hi, rfl⟩ := Option.map_eq_some_iff.mp h
   exact ⟨imm, a, rfl, ha, reach_some hi⟩
 
-theorem linked_state (st : Start A fixed rs m s) (hv : Rep A v w) (u : Val) (a : Address) :
-    Start A fixed (Asm.set (Asm.set rs (.IR .X30) v) .PC u) m { s.setR 30 w with pc := a } := by
+theorem linked_state (st : Start A zones rs m s) (hv : Rep A v w) (u : Val) (a : Address) :
+    Start A zones (Asm.set (Asm.set rs (.IR .X30) v) .PC u) m { s.setR 30 w with pc := a } := by
   refine ⟨((st.regs.setR .X30 hv).setPC u).congr (fun _ _ _ => rfl) rfl rfl rfl rfl, ?_, st.layout⟩
   exact st.mem
 
-theorem jumped_state (st : Start A fixed rs m s) (u : Val) (a : Address) :
-    Start A fixed (Asm.set rs .PC u) m { s with pc := a } :=
+theorem jumped_state (st : Start A zones rs m s) (u : Val) (a : Address) :
+    Start A zones (Asm.set rs .PC u) m { s with pc := a } :=
   ⟨(st.regs.setPC u).congr (fun _ _ _ => rfl) rfl rfl rfl rfl, st.mem, st.layout⟩
 
-theorem sim_bl {id : Ident} {sg : Signature} (st : Start A fixed rs m s)
-    (here : Here A fixed img library ge f b o base (.Pbl id sg) rs s)
+theorem sim_bl {id : Ident} {sg : Signature} (st : Start A zones rs m s)
+    (here : Here A zones img library ge f b o base (.Pbl id sg) rs s)
     (h : lower (img.env f base) s.pc (.Pbl id sg) = some l) :
-    Moves A fixed ge (.Pbl id sg) l rs s (Expanded.exec rel ge f (.Pbl id sg) rs m) := by
+    Moves A zones ge (.Pbl id sg) l rs s (Expanded.exec rel ge f (.Pbl id sg) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨imm, a, rfl, ha, ht⟩ := callTo_some hx
   refine .jump (s' := { s.setR 30 (s.pc + 4) with pc := a }) rfl (by simp only [exec, if_true, ht])
     (linked_state st (return_value here rfl) _ a) rfl ?_ (by simp [Asm.set])
   exact here.world.enter ((here.world.linked f base).symbol _ _ _ ha) (by simp [Asm.set]) rfl
 
-theorem sim_bs {id : Ident} {sg : Signature} (st : Start A fixed rs m s)
-    (here : Here A fixed img library ge f b o base (.Pbs id sg) rs s)
+theorem sim_bs {id : Ident} {sg : Signature} (st : Start A zones rs m s)
+    (here : Here A zones img library ge f b o base (.Pbs id sg) rs s)
     (h : lower (img.env f base) s.pc (.Pbs id sg) = some l) :
-    Moves A fixed ge (.Pbs id sg) l rs s (Expanded.exec rel ge f (.Pbs id sg) rs m) := by
+    Moves A zones ge (.Pbs id sg) l rs s (Expanded.exec rel ge f (.Pbs id sg) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨imm, a, rfl, ha, ht⟩ := callTo_some hx
   refine .jump (s' := { s with pc := a }) rfl (by simp only [exec, Bool.false_eq_true, if_false, ht])
     (jumped_state st _ a) rfl ?_ (by simp [Asm.set])
   exact here.world.enter ((here.world.linked f base).symbol _ _ _ ha) (by simp [Asm.set]) rfl
 
-theorem sim_blr {r : Ireg} {sg : Signature} (st : Start A fixed rs m s)
-    (here : Here A fixed img library ge f b o base (.Pblr r sg) rs s)
+theorem sim_blr {r : Ireg} {sg : Signature} (st : Start A zones rs m s)
+    (here : Here A zones img library ge f b o base (.Pblr r sg) rs s)
     (h : lower (img.env f base) s.pc (.Pblr r sg) = some l) :
-    Moves A fixed ge (.Pblr r sg) l rs s (Expanded.exec rel ge f (.Pblr r sg) rs m) := by
+    Moves A zones ge (.Pblr r sg) l rs s (Expanded.exec rel ge f (.Pblr r sg) rs m) := by
   refine .jump (s' := { s.setR 30 (s.pc + 4) with pc := s.r (xr r) }) (Option.some.inj h).symm rfl
     (linked_state st (return_value here rfl) _ _) rfl ?_ (by simp [Asm.set])
   exact here.world.enter (st.regs.ir r) (by simp [Asm.set]) rfl
 
-theorem sim_br {r : Ireg} {sg : Signature} (st : Start A fixed rs m s)
-    (here : Here A fixed img library ge f b o base (.Pbr r sg) rs s)
+theorem sim_br {r : Ireg} {sg : Signature} (st : Start A zones rs m s)
+    (here : Here A zones img library ge f b o base (.Pbr r sg) rs s)
     (h : lower (img.env f base) s.pc (.Pbr r sg) = some l) :
-    Moves A fixed ge (.Pbr r sg) l rs s (Expanded.exec rel ge f (.Pbr r sg) rs m) := by
+    Moves A zones ge (.Pbr r sg) l rs s (Expanded.exec rel ge f (.Pbr r sg) rs m) := by
   refine .jump (s' := { s with pc := s.r (xr r) }) (Option.some.inj h).symm rfl
     (jumped_state st _ _) rfl ?_ (by simp [Asm.set])
   exact here.world.enter (st.regs.ir r) (by simp [Asm.set]) rfl
 
-theorem sim_ret {r : Ireg} (st : Start A fixed rs m s) (here : Here A fixed img library ge f b o base (.Pret r) rs s)
+theorem sim_ret {r : Ireg} (st : Start A zones rs m s) (here : Here A zones img library ge f b o base (.Pret r) rs s)
     (h : lower (img.env f base) s.pc (.Pret r) = some l) :
-    Moves A fixed ge (.Pret r) l rs s (Expanded.exec rel ge f (.Pret r) rs m) := by
+    Moves A zones ge (.Pret r) l rs s (Expanded.exec rel ge f (.Pret r) rs m) := by
   refine .jump (s' := { s with pc := s.r (xr r) }) (Option.some.inj h).symm rfl
     (jumped_state st _ _) rfl ?_ (by simp [Asm.set])
   exact here.world.enter (st.regs.ir r) (by simp [Asm.set]) rfl

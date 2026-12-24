@@ -4,7 +4,7 @@ import LCC.AArch64.Machine.Compare
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs rs₁ : Regset} {m m₁ : Mem} {s s₁ : MState} {e : Env}
+variable {A : Place} {zones : Zones} {rs rs₁ : Regset} {m m₁ : Mem} {s s₁ : MState} {e : Env}
   {l : List Inst} {rel : Relocation} {ge : Genv} {f : Function} {i : Instruction} {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 64}
 
 /-! ## Addressing modes -/
@@ -30,37 +30,54 @@ def back (am : Asm.Addressing) (v : Val) (rs : Regset) : Regset :=
 
 theorem index_exec {a : Access} {o : BitVec 3} {k : Int32} {r : Ireg} {b : Iregsp} {t : Reg} {x : Inst}
     (h : indexAccess a o k (xr r) (sr b) t = some x) (ho : o.getLsbD 1 = true) (al : b = .XSP → s.sp.toNat % 16 = 0) :
-    k.toNat ≤ 4 ∧ exec x s = some (access a (s.rsp (sr b) + extendReg o k.toNat (s.r (xr r))) t s).next := by
+    k.toNat ≤ 4 ∧ exec x s = some (access a (s.rsp (sr b) + extendReg o k.toNat (s.r (xr r))) t s).next ∧
+      touches x s = [a.touch (s.rsp (sr b) + extendReg o k.toNat (s.r (xr r)))] := by
   unfold indexAccess at h
   have scale : a.scale ≤ 3 := by cases a <;> decide
   split at h
   · rename_i hk
     cases h
-    refine ⟨by omega, ?_⟩
+    refine ⟨by omega, ?_, by simp only [touches, if_true, ← hk]⟩
     simp only [exec, baseOk_of b al, ho, Bool.and_self, if_true, ← hk]
   · split at h
     · rename_i hk
       subst hk
       cases h
-      refine ⟨by decide, ?_⟩
+      refine ⟨by decide, ?_, rfl⟩
       simp only [exec, baseOk_of b al, ho, Bool.and_self, if_true, Bool.false_eq_true, if_false]
       rfl
     · contradiction
+
+theorem Safe.load {a : Access} {x : Inst} {addr : Address} (ht : touches x s = [a.touch addr]) (load : a.isLoad = true)
+    (h : ∀ k < a.bytes, zones.readable (addr + BitVec.ofNat 64 k)) : Safe zones x s := by
+  intro t ht'
+  rw [ht, List.mem_singleton] at ht'
+  subst ht'
+  intro k hk
+  simpa [Access.touch, load] using h k hk
+
+theorem Safe.store {a : Access} {x : Inst} {addr : Address} (ht : touches x s = [a.touch addr]) (load : a.isLoad = false)
+    (h : ∀ k < a.bytes, zones.writable (addr + BitVec.ofNat 64 k)) : Safe zones x s := by
+  intro t ht'
+  rw [ht, List.mem_singleton] at ht'
+  subst ht'
+  intro k hk
+  simpa [Access.touch, load] using h k hk
 
 theorem access_exec {a : Access} {t : Reg} {am : Asm.Addressing} {x : Inst} (h : lowerAccess e a t am = some x)
     (st : Regs A rs s) (ok : Linked A rel ge e) (al : Expanded.baseOf am = .XSP → s.sp.toNat % 16 = 0)
     (wb : ∀ b, Expanded.writesBack am = some (preg_of_iregsp b) → a.vector = true ∨ sr b = 31 ∨ sr b ≠ t) :
     ∃ addr v' w', Rep A (Expanded.address rel ge am rs).1 addr ∧ (Expanded.address rel ge am rs).2 = back am v' rs ∧
       Rep A v' w' ∧ (∀ b o, back am v' rs .SP = .Vptr b o → ∃ o', rs .SP = .Vptr b o') ∧
-      exec x s = some (finish am w' (access a addr t s)).next := by
+      exec x s = some (finish am w' (access a addr t s)).next ∧ touches x s = [a.touch addr] := by
   have plain : ∀ {addr : Address}, Rep A (Asm.eval_addressing rel ge am rs) addr →
       (∀ rs v, back am v rs = rs) → (Expanded.address rel ge am rs = (Asm.eval_addressing rel ge am rs, rs)) →
-      exec x s = some (access a addr t s).next → (∀ w s, finish am w s = s) → ∃ addr v' w',
+      exec x s = some (access a addr t s).next → touches x s = [a.touch addr] → (∀ w s, finish am w s = s) → ∃ addr v' w',
         Rep A (Expanded.address rel ge am rs).1 addr ∧ (Expanded.address rel ge am rs).2 = back am v' rs ∧ Rep A v' w' ∧
         (∀ b o, back am v' rs .SP = .Vptr b o → ∃ o', rs .SP = .Vptr b o') ∧
-        exec x s = some (finish am w' (access a addr t s)).next := by
-    intro addr ha hb he hx hf
-    refine ⟨addr, .Vundef, 0, by rw [he]; exact ha, by rw [he, hb], trivial, ?_, by rw [hf]; exact hx⟩
+        exec x s = some (finish am w' (access a addr t s)).next ∧ touches x s = [a.touch addr] := by
+    intro addr ha hb he hx ht hf
+    refine ⟨addr, .Vundef, 0, by rw [he]; exact ha, by rw [he, hb], trivial, ?_, by rw [hf]; exact hx, ht⟩
     intro b o h
     rw [hb] at h
     exact ⟨o, h⟩
@@ -70,40 +87,43 @@ theorem access_exec {a : Access} {t : Reg} {am : Asm.Addressing} {x : Inst} (h :
   cases am with
   | ADimm b k =>
     have h : offsetAccess a k (sr b) t = some x := h
-    refine plain (addr := s.rsp (sr b) + k) ((st.irsp b).addl (.long k)) (fun _ _ => rfl) rfl ?_ fun _ _ => rfl
-    unfold offsetAccess at h
-    dsimp only at h
-    split at h
-    · rename_i hk
-      cases h
-      simp only [exec, baseOk_of b al, if_true, hk]
-    · split at h
+    have both : exec x s = some (access a (s.rsp (sr b) + k) t s).next ∧ touches x s = [a.touch (s.rsp (sr b) + k)] := by
+      unfold offsetAccess at h
+      dsimp only at h
+      split at h
       · rename_i hk
         cases h
-        simp only [exec, baseOk_of b al, writebackOk, hk, indexed, if_true, BEq.rfl, Bool.true_or, Bool.and_self]
-      · contradiction
+        simp only [exec, touches, baseOk_of b al, if_true, hk, and_self]
+      · split at h
+        · rename_i hk
+          cases h
+          simp only [exec, touches, baseOk_of b al, writebackOk, hk, indexed, if_true, BEq.rfl, Bool.true_or, Bool.and_self, and_self]
+        · contradiction
+    exact plain (addr := s.rsp (sr b) + k) ((st.irsp b).addl (.long k)) (fun _ _ => rfl) rfl both.1 both.2 fun _ _ => rfl
   | ADreg b r =>
     cases Option.some.inj h
-    refine plain (addr := s.rsp (sr b) + s.r (xr r)) ((st.irsp b).addl (st.ir r)) (fun _ _ => rfl) rfl ?_ fun _ _ => rfl
+    refine plain (addr := s.rsp (sr b) + s.r (xr r)) ((st.irsp b).addl (st.ir r)) (fun _ _ => rfl) rfl ?_ ?_ fun _ _ => rfl
+    rotate_left
+    · simp [touches, extendReg]
     simp only [exec, baseOk_of b al, show (3 : BitVec 3).getLsbD 1 = true from rfl, Bool.and_self, if_true, Bool.false_eq_true,
       if_false, extendReg]
     simp
   | ADlsl b r k =>
-    obtain ⟨hk, hx⟩ := index_exec (s := s) (b := b) h rfl al
-    exact plain ((st.irsp b).addl ((st.ir r).shll_const hk)) (fun _ _ => rfl) rfl hx fun _ _ => rfl
+    obtain ⟨hk, hx, ht⟩ := index_exec (s := s) (b := b) h rfl al
+    exact plain ((st.irsp b).addl ((st.ir r).shll_const hk)) (fun _ _ => rfl) rfl hx ht fun _ _ => rfl
   | ADsxt b r k =>
-    obtain ⟨hk, hx⟩ := index_exec (s := s) (b := b) h rfl al
-    exact plain ((st.irsp b).addl ((st.ir r).longofint.shll_const hk)) (fun _ _ => rfl) rfl hx fun _ _ => rfl
+    obtain ⟨hk, hx, ht⟩ := index_exec (s := s) (b := b) h rfl al
+    exact plain ((st.irsp b).addl ((st.ir r).longofint.shll_const hk)) (fun _ _ => rfl) rfl hx ht fun _ _ => rfl
   | ADuxt b r k =>
-    obtain ⟨hk, hx⟩ := index_exec (s := s) (b := b) h rfl al
-    exact plain ((st.irsp b).addl ((st.ir r).longofintu.shll_const hk)) (fun _ _ => rfl) rfl hx fun _ _ => rfl
+    obtain ⟨hk, hx, ht⟩ := index_exec (s := s) (b := b) h rfl al
+    exact plain ((st.irsp b).addl ((st.ir r).longofintu.shll_const hk)) (fun _ _ => rfl) rfl hx ht fun _ _ => rfl
   | ADadr b id ofs =>
     obtain ⟨dst, hd, h⟩ := Option.bind_eq_some_iff.mp h
     dsimp only at h
     split at h
     · rename_i hk
       cases h
-      refine plain ((st.irsp b).addl (ok.low _ _ _ hd)) (fun _ _ => rfl) rfl ?_ fun _ _ => rfl
+      refine plain ((st.irsp b).addl (ok.low _ _ _ hd)) (fun _ _ => rfl) rfl ?_ (by simp only [touches, hk]) fun _ _ => rfl
       simp only [exec, baseOk_of b al, if_true, hk]
     · contradiction
   | ADpreincr b k =>
@@ -113,7 +133,7 @@ theorem access_exec {a : Access} {t : Reg} {am : Asm.Addressing} {x : Inst} (h :
     · rename_i hk
       cases h
       have hv : Rep A (Val.addl (rs (preg_of_iregsp b)) (.Vlong k)) (s.rsp (sr b) + k) := (st.irsp b).addl (.long k)
-      refine ⟨_, _, _, hv, rfl, hv, ?_, ?_⟩
+      refine ⟨_, _, _, hv, rfl, hv, ?_, ?_, by simp only [touches, indexed, hk]⟩
       · intro b' o h
         cases b with
         | RR1 r => exact ⟨o, by simpa [back, Asm.set, preg_of_iregsp] using h⟩
@@ -128,7 +148,7 @@ theorem access_exec {a : Access} {t : Reg} {am : Asm.Addressing} {x : Inst} (h :
     · rename_i hk
       cases h
       have hv : Rep A (Val.addl (rs (preg_of_iregsp b)) (.Vlong k)) (s.rsp (sr b) + k) := (st.irsp b).addl (.long k)
-      refine ⟨_, _, _, st.irsp b, rfl, hv, ?_, ?_⟩
+      refine ⟨_, _, _, st.irsp b, rfl, hv, ?_, ?_, rfl⟩
       · intro b' o h
         cases b with
         | RR1 r => exact ⟨o, by simpa [back, Asm.set, preg_of_iregsp] using h⟩
@@ -225,13 +245,13 @@ theorem finish_fields (am : Asm.Addressing) (w : BitVec 64) (s : MState) :
   cases am <;> simp only [finish, MState.setRsp, and_self] <;> split <;> exact ⟨rfl, rfl, rfl⟩
 
 theorem Sim.of {x : Inst} (size : Expand.byteSize i = 4) (hs : setsFlags i = false)
-    (he : exec x s = some s₁.next) (start : Start A fixed rs₁ m₁ s₁) (pc : rs₁ .PC = rs .PC) (pc' : s₁.pc = s.pc)
-    (code : ∀ x, fixed x → s₁.mem x = s.mem x) (cc : rs₁ (.CR .CC) = rs (.CR .CC)) (flags : s₁.flags = s.flags)
+    (he : exec x s = some s₁.next) (start : Start A zones rs₁ m₁ s₁) (pc : rs₁ .PC = rs .PC) (pc' : s₁.pc = s.pc)
+    (safe : Safe zones x s) (cc : rs₁ (.CR .CC) = rs (.CR .CC)) (flags : s₁.flags = s.flags)
     (sp : ∀ b o, rs₁ .SP = .Vptr b o → ∃ o', rs .SP = .Vptr b o') :
-    Sim A fixed i [x] rs s (.Next (nextinstr rs₁) m₁) := by
+    Sim A zones i [x] rs s (.Next (nextinstr rs₁) m₁) := by
   intro rs' m' eq
   cases eq
-  refine ⟨_, .one he code, ⟨start.regs.next, start.mem, start.layout⟩, ?_, ?_, code, ?_, ?_⟩
+  refine ⟨_, .one he safe, ⟨start.regs.next, start.mem, start.layout⟩, ?_, ?_, safe.fixed he, ?_, ?_⟩
   · simp only [nextinstr, Asm.set, if_true, pc]
   · rw [size]
     change s₁.pc + 4 = _
@@ -246,15 +266,15 @@ theorem readBytes_bound (a : Access) (mem : Memory) (addr : Address) (n : Nat) (
     readBytes mem addr a.bytes < 2 ^ (8 * n) := h ▸ readBytes_lt _ _ _
 
 theorem Sim.loadX {a : Access} {chunk : MemoryChunk} {rd : Ireg} {am : Asm.Addressing} {transf : Val → Val} {x : Inst}
-    {out : Outcome} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+    {out : Outcome} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.baseOf am = .XSP → s.sp.toNat % 16 = 0) (h : lowerAccess e a (xr rd) am = some x)
     (size : Expand.byteSize i = 4) (hs : setsFlags i = false)
     (hload : a.isLoad = true) (hvec : a.vector = false) (bytes : a.bytes = size_chunk_nat chunk)
     (conv : ∀ v n, n < 2 ^ (8 * a.bytes) → Rep A v (loaded chunk n) → Rep A (transf v) (a.extend n))
-    (hout : Loads rel ge chunk transf am (.IR rd) rs m out) : Sim A fixed i [x] rs s out := by
+    (hout : Loads rel ge chunk transf am (.IR rd) rs m out) : Sim A zones i [x] rs s out := by
   intro rs' m' eq
   obtain ⟨ne, v, hv, rfl, rfl⟩ := hout _ _ eq
-  obtain ⟨addr, v', w', ha, hb, hw, sp, ex⟩ := access_exec h st.regs ok al (by
+  obtain ⟨addr, v', w', ha, hb, hw, sp, ex, ht⟩ := access_exec h st.regs ok al (by
     intro b hb
     right
     cases b with
@@ -272,7 +292,7 @@ theorem Sim.loadX {a : Access} {chunk : MemoryChunk} {rd : Ireg} {am : Asm.Addre
   · rw [f₁, setR_xr]; exact st.mem
   · rw [back_other (by intro b; cases b <;> simp [preg_of_iregsp])]; simp [Asm.set]
   · rw [f₂, setR_xr]
-  · intro x _; rw [f₁, setR_xr]
+  · exact .load ht hload fun k hk => st.layout.loadable hv ha k (bytes ▸ hk)
   · rw [back_other (by intro b; cases b <;> simp [preg_of_iregsp])]; simp [Asm.set]
   · rw [f₃, setR_xr]
   · intro b o h
@@ -280,15 +300,15 @@ theorem Sim.loadX {a : Access} {chunk : MemoryChunk} {rd : Ireg} {am : Asm.Addre
     exact sp b o (by simpa [Asm.set] using h)
 
 theorem Sim.loadD {a : Access} {chunk : MemoryChunk} {rd : Freg} {am : Asm.Addressing} {x : Inst}
-    {out : Outcome} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+    {out : Outcome} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.baseOf am = .XSP → s.sp.toNat % 16 = 0) (h : lowerAccess e a (dr rd) am = some x)
     (size : Expand.byteSize i = 4) (hs : setsFlags i = false)
     (hload : a.isLoad = true) (hvec : a.vector = true) (bytes : a.bytes = size_chunk_nat chunk)
     (conv : ∀ v n, n < 2 ^ (8 * a.bytes) → Rep A v (loaded chunk n) → Rep A v (a.extend n))
-    (hout : Loads rel ge chunk (fun v => v) am (.FR rd) rs m out) : Sim A fixed i [x] rs s out := by
+    (hout : Loads rel ge chunk (fun v => v) am (.FR rd) rs m out) : Sim A zones i [x] rs s out := by
   intro rs' m' eq
   obtain ⟨ne, v, hv, rfl, rfl⟩ := hout _ _ eq
-  obtain ⟨addr, v', w', ha, hb, hw, sp, ex⟩ := access_exec h st.regs ok al fun _ _ => .inl hvec
+  obtain ⟨addr, v', w', ha, hb, hw, sp, ex, ht⟩ := access_exec h st.regs ok al fun _ _ => .inl hvec
   have val : Rep A v (a.extend (readBytes s.mem addr a.bytes)) :=
     conv _ _ (readBytes_lt _ _ _) (by rw [bytes]; exact st.mem.load hv ha)
   have acc : access a addr (dr rd) s = s.setD (dr rd) (a.extend (readBytes s.mem addr a.bytes)) := by
@@ -301,7 +321,7 @@ theorem Sim.loadD {a : Access} {chunk : MemoryChunk} {rd : Freg} {am : Asm.Addre
   · rw [f₁]; exact st.mem
   · rw [back_other (by intro b; cases b <;> simp [preg_of_iregsp])]; simp [Asm.set]
   · rw [f₂]; rfl
-  · intro x _; rw [f₁]; rfl
+  · exact .load ht hload fun k hk => st.layout.loadable hv ha k (bytes ▸ hk)
   · rw [back_other (by intro b; cases b <;> simp [preg_of_iregsp])]; simp [Asm.set]
   · rw [f₃]; rfl
   · intro b o h
@@ -309,17 +329,17 @@ theorem Sim.loadD {a : Access} {chunk : MemoryChunk} {rd : Freg} {am : Asm.Addre
     exact sp b o (by simpa [Asm.set] using h)
 
 theorem Sim.store {a : Access} {chunk : MemoryChunk} {r : Preg} {t : Reg} {am : Asm.Addressing} {x : Inst}
-    {out : Outcome} (st : Start A fixed rs m s) (ok : Linked A rel ge e)
+    {out : Outcome} (st : Start A zones rs m s) (ok : Linked A rel ge e)
     (al : Expanded.baseOf am = .XSP → s.sp.toNat % 16 = 0) (h : lowerAccess e a t am = some x)
     (size : Expand.byteSize i = 4) (hs : setsFlags i = false)
     (hload : a.isLoad = false) (bytes : a.bytes = size_chunk_nat chunk)
     (other : ∀ b, r ≠ preg_of_iregsp b → a.vector = true ∨ sr b = 31 ∨ sr b ≠ t)
     (hr : Rep A (rs r) (if a.vector then s.d t else s.r t))
-    (hout : Stores rel ge chunk am r rs m out) : Sim A fixed i [x] rs s out := by
+    (hout : Stores rel ge chunk am r rs m out) : Sim A zones i [x] rs s out := by
   intro rs' m' eq
   obtain ⟨ne, hv, rfl⟩ := hout _ _ eq
-  obtain ⟨addr, v', w', ha, hb, hw, sp, ex⟩ := access_exec h st.regs ok al fun b hb => other b fun h => ne (by rw [hb, h])
-  obtain ⟨mem, lay, code⟩ := st.mem.store st.layout hv ha hr
+  obtain ⟨addr, v', w', ha, hb, hw, sp, ex, ht⟩ := access_exec h st.regs ok al fun b hb => other b fun h => ne (by rw [hb, h])
+  obtain ⟨mem, lay⟩ := st.mem.store st.layout hv ha hr
   have acc : access a addr t s = { s with mem := writeBytes s.mem addr (size_chunk_nat chunk) (if a.vector then s.d t else s.r t) } := by
     simp only [access, hload, Bool.false_eq_true, if_false, bytes]
   rw [acc] at ex
@@ -332,7 +352,7 @@ theorem Sim.store {a : Access} {chunk : MemoryChunk} {r : Preg} {t : Reg} {am : 
   · rw [f₁]; exact mem
   · exact back_other (by intro b; cases b <;> simp [preg_of_iregsp])
   · rw [f₂]
-  · intro x hx; rw [f₁]; exact code x hx
+  · exact .store ht hload fun k hk => st.layout.storable hv ha k (bytes ▸ hk)
   · exact back_other (by intro b; cases b <;> simp [preg_of_iregsp])
   · rw [f₃]
   · exact sp

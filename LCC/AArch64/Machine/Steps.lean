@@ -4,18 +4,20 @@ import LCC.AArch64.Machine.Sequences
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs : Regset} {m : Mem} {s : MState} {ge : Genv} {f : Function}
+variable {A : Place} {zones : Zones} {rs : Regset} {m : Mem} {s : MState} {ge : Genv} {f : Function}
   {b : Block} {o : Ptrofs} {base : Address} {i : Instruction} {img : Image} {library : Address → Option ExternalFunction}
 
-theorem instruction_step (st : Start A fixed rs m s) (here : Here A fixed img library ge f b o base i rs s)
+theorem instruction_step (st : Start A zones rs m s) (here : Here A zones img library ge f b o base i rs s)
     (al : Expanded.usesSP i = true → s.sp.toNat % 16 = 0) :
     ∃ l, Holds s.mem s.pc l ∧ 4 * l.length = Expand.byteSize i ∧
-      Moves A fixed ge i l rs s (Expanded.exec img.relocation ge f i rs m) := by
+      Moves A zones ge i l rs s (Expanded.exec img.relocation ge f i rs m) := by
   obtain ⟨l, h, size, holds⟩ := here.lower
   refine ⟨l, holds, size, ?_⟩
   have ok := here.world.linked f base
   have hc := here.carryOk
-  have lit : Literals (img.env f base) s.mem := fun dbl bits a ha => (here.world.literal dbl bits a ha).1
+  have lit : Literals zones (img.env f base) s.mem := fun dbl bits a ha =>
+    let ⟨value, h⟩ := here.world.literal dbl bits a ha
+    ⟨value, fun k hk => (h k hk).2⟩
   cases i with
   | Pb => exact sim_b st here h
   | Pbc => exact sim_bc st here h
