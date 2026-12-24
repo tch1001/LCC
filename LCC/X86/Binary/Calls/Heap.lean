@@ -14,7 +14,7 @@ structure Added (m m' : LCC.Mem) (n : Nat) : Prop where
   perms : ∀ b o k p, b ≠ m.nextblock → (Mem.perm m' b o k p ↔ Mem.perm m b o k p)
   inside : ∀ o k p, Mem.perm m' m.nextblock o k p → -8 ≤ o ∧ o < n
   blank : ∀ o, 0 ≤ o → cell m' m.nextblock o = .Undef
-  header : ∀ o, -8 ≤ o → o < 0 → Header n o (cell m' m.nextblock o)
+  header : ∀ o, -8 ≤ o → o < 0 → HeaderCell n o (cell m' m.nextblock o)
   begun : Mem.perm m' m.nextblock (-8) .Cur .Nonempty
   next : m'.nextblock = m.nextblock.succ
 
@@ -65,7 +65,7 @@ theorem allocate_inv {vs m v m'} (h : Open.allocate vs m = some (v,m')) :
 
 /-- The size in a header, from its cells. -/
 theorem header_load {m b n} {k : Int64} (small : n < 2^64)
-    (h : ∀ o, o < 0 → Mem.perm m b o .Cur .Nonempty → Header n o (cell m b o))
+    (h : ∀ o, o < 0 → Mem.perm m b o .Cur .Nonempty → HeaderCell n o (cell m b o))
     (hl : Mem.load Mptr m b (-8) = some (.Vlong k)) : k.toNat = n := by
   have access := Mem.load_valid_access _ _ _ _ _ hl
   have hv := Mem.load_result _ _ _ _ _ hl
@@ -127,7 +127,7 @@ theorem Added.forget {m m' n b lost} (h : Added m m' n) (hb : b ≠ m.nextblock)
     unfold cell at this ⊢
     rw [forget_get, forget_get, this]
   · exact (same (Ne.symm hb)).trans (h.blank o lo)
-  · change Header n o (cell (AsmexpandProof.forget b lost m') m.nextblock o)
+  · change HeaderCell n o (cell (AsmexpandProof.forget b lost m') m.nextblock o)
     rw [same (Ne.symm hb)]
     exact h.header o lo hi
 

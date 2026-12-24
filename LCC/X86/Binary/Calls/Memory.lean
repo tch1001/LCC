@@ -435,7 +435,7 @@ theorem MemRel.stack_store {w m mm} (h : MemRel w m mm) (hw : w.Fits) (single : 
 /-! ## Data blocks -/
 
 /-- A cell of the header with the size of a block. -/
-def Header (n : Nat) (o : Int) (c : Memval) : Prop :=
+def HeaderCell (n : Nat) (o : Int) (c : Memval) : Prop :=
   -8 ≤ o ∧ (encode_val Mptr (.Vlong (BitVec.ofNat 64 n)))[(o+8).toNat]? = some c
 
 /-- Accesses to data blocks stay inside them, and no cell in use there holds the
@@ -448,7 +448,7 @@ structure Data (w : World) (m : Mem) (mm : Machine.Mem) : Prop where
   inert : ∀ b, (w.code b).isSome = true → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
   rest : w.full = true → ∀ b, w.place b = none → b ≠ w.stk → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
   frozen : ∀ b, w.joined b = true → ∀ o k, ¬ Mem.perm m b o k .Writable
-  header : ∀ b a n, w.place b = some (a,n) → ∀ o, o < 0 → Mem.perm m b o .Cur .Nonempty → Header n o (cell m b o)
+  header : ∀ b a n, w.place b = some (a,n) → ∀ o, o < 0 → Mem.perm m b o .Cur .Nonempty → HeaderCell n o (cell m b o)
 
 /-- Constants are never written. -/
 theorem Data.alone {w m mm} (h : Data w m mm) {ch b o} (ha : Mem.valid_access m ch b o .Writable) :
