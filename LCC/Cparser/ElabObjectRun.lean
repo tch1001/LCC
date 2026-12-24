@@ -15,7 +15,7 @@ import LCC.Cparser.ObjectLink
 namespace LCC.Cparser.ElabProof.Objects
 
 open CSemantics.Objects (Out Log Oracle Model Flow after andThen again switched loop settle before enter join
-  exit assign allocate selector rvalue evalUnary evalBinary)
+  exit assign allocate selector load evalUnary evalBinary)
 open CSemantics.Scalars (Target)
 
 /-! ## Declarations -/
@@ -242,7 +242,7 @@ def Ctx.enclose (Γ : Ctx) (r : Option (Out Flow)) : Option (Out Flow) :=
 /-- The value of `e`, a structure of type `t`, goes to the object whose
     address the function has got. -/
 def deliver (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) (e : expression) : Option (Out Val) := do
-  rvalue (layout Γ.env) t (evalBinary (layout Γ.env) .Oassign t (← typeOf Γ.env ρ e) none
+  load (layout Γ.env) t (evalBinary (layout Γ.env) .Oassign t (← typeOf Γ.env ρ e) none
     (evalUnary (layout Γ.env) .Oderef (.Tpointer t Ctypes.noattr)
       (do return (.place (← Γ.object (.slot 0)) POfs.zero, m, []))) fun m => eval Γ ρ m e)
 

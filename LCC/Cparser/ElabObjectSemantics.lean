@@ -14,7 +14,7 @@ import LCC.Cparser.ObjectRun
 namespace LCC.Cparser.ElabProof.Objects
 
 open Scalars (machineType literal number)
-open CSemantics.Objects (Item Out Log Oracle Composites apart effects after rvalue converted
+open CSemantics.Objects (Item Out Log Oracle Composites apart effects after load rvalue converted
   store evalUnary evalBinary evalConditional evalCall evalMore)
 
 /-- What an activation knows. `slots` has its local objects by position,
@@ -113,14 +113,20 @@ def Spot.item (o : Spot) (b : Block) : Item :=
     not the declared type. -/
 def Step.goal (s : Step) : Ty := (s.spot.item .xH).type s.type
 
+/-- The right side of an assignment: the value of an operand of type `s`,
+    converted to `t`. An initializer is one too. -/
+def assigned (K : Composites) (s t : Ty) (r : Option (Out Item)) : Option (Out Val) := do
+  let (v, m, X) ← rvalue K s r
+  return (← Cop.sem_cast v s t m, m, X)
+
 /-- The value of a constant for a part of the type `t`. -/
 def Source.constantAt (K : Composites) (t : Ty) (m : Mem) : Source → Option (Out Val)
   | .expr _ => none
-  | .number n => converted K int t (some (.value (Scalars.number .IInt n), m, []))
+  | .number n => assigned K int t (some (.value (Scalars.number .IInt n), m, []))
   | .real => do
       let v ← CSemantics.Objects.real ⟨false, "0", "0", "0"⟩ .FDouble
-      converted K (.Tfloat .F64 Ctypes.noattr) t (some (.value v, m, []))
-  | .null => converted K pointerToVoid t (nullItem K m)
+      assigned K (.Tfloat .F64 Ctypes.noattr) t (some (.value v, m, []))
+  | .null => assigned K pointerToVoid t (nullItem K m)
 
 /-- The object after the accesses `ops` to `r`, an object of type `t` or a
     pointer. The last one is the first. -/
@@ -237,7 +243,7 @@ def evalParts (Γ : Ctx) (ρ : Scope) (b : Block) (i : init_expression) (ss : Li
   | [] => some ((), m, [])
   | s :: ss => do
       let (v, m, X) ← match _h : s.source with
-        | .expr e => do converted (layout Γ.env) (← typeOf Γ.env ρ e) s.goal (eval Γ ρ m e)
+        | .expr e => do assigned (layout Γ.env) (← typeOf Γ.env ρ e) s.goal (eval Γ ρ m e)
         | c => c.constantAt (layout Γ.env) s.goal m
       let (_, m, Y) ← store (layout Γ.env) s.type (s.spot.item b) v m
       guard (apart (effects X) Y)
@@ -251,7 +257,7 @@ end
 
 /-- The value of an expression. -/
 def value (Γ : Ctx) (ρ : Scope) (m : Mem) (e : expression) : Option (Out Val) := do
-  rvalue (layout Γ.env) (← typeOf Γ.env ρ e) (eval Γ ρ m e)
+  load (layout Γ.env) (← typeOf Γ.env ρ e) (eval Γ ρ m e)
 
 /-- The value of an expression converted to a type. -/
 def valueAt (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) (e : expression) : Option (Out Val) := do
@@ -268,7 +274,7 @@ def test (Γ : Ctx) (ρ : Scope) (m : Mem) : Option expression → Option (Out B
 
 /-- The value for a part of the type `t`. -/
 def Source.valueAt (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) : Source → Option (Out Val)
-  | .expr e => Objects.valueAt Γ ρ t m e
+  | .expr e => do assigned (layout Γ.env) (← typeOf Γ.env ρ e) t (eval Γ ρ m e)
   | c => c.constantAt (layout Γ.env) t m
 
 /-- Each part is assigned in turn. -/
@@ -286,7 +292,7 @@ theorem evalParts_eq (Γ : Ctx) (ρ : Scope) (b : Block) (i : init_expression) (
   | nil => rw [evalParts]; rfl
   | cons s ss ih =>
       obtain ⟨o, t, _ | _ | _ | _⟩ := s <;>
-        simp only [evalParts, assignAll, Source.valueAt, Objects.valueAt, ih, bind, Option.bind_assoc]
+        simp only [evalParts, assignAll, Source.valueAt, ih, bind, Option.bind_assoc]
 
 theorem eval_generic {Γ : Ctx} {ρ : Scope} {a as e} (h : selection Γ.env ρ a as = some e) (m : Mem) :
     eval Γ ρ m (.GENERIC a as) = eval Γ ρ m e := by
