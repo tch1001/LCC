@@ -168,11 +168,70 @@ theorem hosted_safe (h : hostedExecutable o size true s = .ok f) (started : A32.
   letI := @Upper.hosted ⟨o.cfg⟩
   backward_simulation_same_safe_behavior (hosted_correct h started) safe run
 
+/-! ## Volatile variables of a process
+
+    A volatile variable of CompCert C is a device: reading it is an event
+    with any value. A process has no devices among its variables, and the
+    loader refuses a program that reads or writes a volatile variable. The
+    same C text with ordinary variables is another program, `settle p`, and
+    the theorems above are about that program when the file is made from it:
+    its volatile variables are memory, an access through a volatile type is a
+    read or a write of memory, and nothing else changes. -/
+
+/-- The program with every global variable as ordinary memory. -/
+def settle [Conf] (p : ExpandedC.Program) : ExpandedC.Program :=
+  { p with prog_defs := p.prog_defs.map fun x => (x.1, match x.2 with
+      | .Gvar v => .Gvar { v with gvar_volatile := false }
+      | d => d) }
+
+/-- Does the program have a volatile global variable? -/
+def unsettled [Conf] (p : ExpandedC.Program) : Bool :=
+  p.prog_defs.any fun x => match x.2 with
+    | .Gvar v => v.gvar_volatile
+    | _ => false
+
+theorem settle_same [Conf] {p : ExpandedC.Program} (h : unsettled p = false) : settle p = p := by
+  have : ∀ x ∈ p.prog_defs, (x.1, match x.2 with | .Gvar v => Globdef.Gvar { v with gvar_volatile := false } | d => d) = x := by
+    intro (i,d) hx
+    cases d with
+    | Gfun => rfl
+    | Gvar v =>
+      have : v.gvar_volatile = false := by
+        have := List.any_eq_false.mp (show p.prog_defs.any _ = false from h) _ hx
+        simpa using this
+      cases v
+      cases this
+      rfl
+  cases p
+  simp only [settle]
+  congr
+  exact (List.map_congr_left this).trans (List.map_id _)
+
+theorem settle_settled [Conf] (p : ExpandedC.Program) : unsettled (settle p) = false := by
+  show (settle p).prog_defs.any _ = false
+  refine List.any_eq_false.mpr fun x hx => ?_
+  obtain ⟨⟨i,d⟩,-,rfl⟩ := List.mem_map.mp hx
+  cases d <;> simp
+
+def Source.settled {cfg : Config} (s : Source cfg) : Source cfg := { s with program := @settle ⟨cfg⟩ s.program }
+
+def Source.unsettled {cfg : Config} (s : Source cfg) : Bool := @Pipeline.unsettled ⟨cfg⟩ s.program
+
 /-! ## Several files -/
 
 namespace Units
 
 variable {s : Units o.cfg}
+
+def settled {cfg : Config} (s : Units cfg) : Units cfg := { s with programs := each s.programs }
+where each : NList (@ExpandedC.Program ⟨cfg⟩) → NList (@ExpandedC.Program ⟨cfg⟩)
+  | .nbase p => .nbase (@settle ⟨cfg⟩ p)
+  | .ncons p l => .ncons (@settle ⟨cfg⟩ p) (each l)
+
+def unsettled {cfg : Config} (s : Units cfg) : Bool := any s.programs
+where any : NList (@ExpandedC.Program ⟨cfg⟩) → Bool
+  | .nbase p => @Pipeline.unsettled ⟨cfg⟩ p
+  | .ncons p l => @Pipeline.unsettled ⟨cfg⟩ p || any l
 
 /-- The ELF file of the linked program, which may call `putchar` and `getchar`. -/
 def hostedExecutable (o : Options) (size : Nat) (s : Units o.cfg) : Except String ByteArray :=

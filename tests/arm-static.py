@@ -18,7 +18,8 @@ putchar and getchar, compiled with it. A program that declares write or strlen
 itself gets tests/arm-static/libc.c as one more file. A file NAME.in next to
 NAME.c is the input. Programs that need more are refused by the compiler and
 counted apart, by what they need. If the stack of a program has no static
-bound, 1 MiB is assumed.
+bound, 1 MiB is assumed. A program that reads or writes a volatile global
+variable is compiled with these variables as ordinary memory, and counted apart.
 Needs what tests/arm-run.py needs.
 """
 from concurrent.futures import ProcessPoolExecutor
@@ -142,6 +143,8 @@ def one(source, target, libs, work, stack, limit=600):
     if code:
         needs = re.search(r"needs (\w+)", message)
         return ("refused: needs " + needs.group(1) if needs else "refused"), message.strip()
+    if "volatile global variables are ordinary memory" in message:
+        verdict += ", volatile variables as memory"
     got = Process(target, image, given).run(limit)
     if len(inputs) > 1:
         code, message = compile("-stack", stack, order=-1)
