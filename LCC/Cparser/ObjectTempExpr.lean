@@ -24,6 +24,8 @@ structure CtxT (w : World) (Γ Γ' : Ctx) : Prop where
   valid : ∀ i s, Γ'.slots.lookup i = some s → valid_block w.right s.1
   own : ∀ i s, Γ'.slots.lookup i = some s → ∀ o, 0 ≤ o → o < s.2 → perm w.right s.1 o .Cur .Freeable
   once : ∀ i j s t, Γ'.slots.lookup i = some s → Γ'.slots.lookup j = some t → s.1 = t.1 → i = j
+  solo : ∀ i j b, Γ.find i = some b → Γ.find j = some b → i = j
+  strings : ∀ c i b, Γ.layout.literal c = some b → Γ.find i ≠ some b
 
 theorem CtxT.mono (h : Ext w u) (k : CtxT w Γ Γ') : CtxT u Γ Γ' where
   names := k.names
@@ -35,6 +37,8 @@ theorem CtxT.mono (h : Ext w u) (k : CtxT w Γ Γ') : CtxT u Γ Γ' where
   valid i s e := h.right (k.valid i s e)
   own i s e o h₁ h₂ := h.keeps (k.valid i s e) (k.own i s e o h₁ h₂)
   once := k.once
+  solo := k.solo
+  strings := k.strings
 
 theorem CtxT.type (h : CtxT w Γ Γ') (e : C.exp) : Γ'.type e = Γ.type e := by
   simp only [Ctx.type, h.names]

@@ -125,8 +125,16 @@ def printsLate (src : String) (r : Int) (s : String := "") : Bool :=
 -- assignment does not move over a call.
 #guard refused (P ++ "int main(void){return sum(mk(1,2))+sum((struct P){3,4});}")
 #guard stuck (P ++ "int main(void){int x=1; return (x=2)+((int[]){x,x})[0];}")
--- Unblock writes the parts of the literal into `p` directly.
-#guard refused (P ++ "int main(void){struct P p=(struct P){1,2}; return sum(p);}")
+-- Unblock writes the parts of the literal into `p` directly, when `p` is
+-- initialized with it: nested structures, arrays, copies, zeros and unions.
+#guard prints (P ++ "int main(void){struct P p=(struct P){1,2}; return sum(p);}") 12
+#guard prints (P ++ "struct Q{struct P a; int v[3]; struct P b;}; int all(struct Q *q){return q->a.x+10*q->a.y+100*q->v[0]+1000*q->v[2]+q->b.y*10000;} int main(void){int n=3; struct P z={7,8}; struct Q q=(struct Q){{1,n},{4},z}; struct Q r={(struct P){n,2},{5,6,(char)7},(struct P){1,n+1}}; return all(&q)+all(&r)-127900;}") 54
+#guard prints (P ++ "union U{struct P p; long l;}; int main(void){int s=0; for(int i=0;i<3;i++){struct P p=(struct P){i,i?i:5}; union U u=(union U){{p.x,p.y}}; struct P a[2]={(struct P){1,i},p}; s+=p.x+p.y+u.p.y+a[1].y+a[0].x;} return s;}") 30
+#guard prints (P ++ "int main(void){int r=0; for(int i=0;i<3;i++){struct P p=(struct P){i}; r=r*10+p.x+p.y; p.y=7;} return r;}") 12
+-- The semantics builds the literal before `p` changes, the output writes `p`
+-- part by part. A literal that can read `p` is not accepted.
+#guard refused (P ++ "int main(void){int n=0; l:; struct P p=(struct P){n,n?p.x:5}; if(!n++) goto l; return sum(p);}")
+#guard refused (P ++ "int main(void){struct P *q; struct P p=(struct P){(q=&p,1),q->x}; return sum(p);}")
 
 /-! ## Other units are not the normal form -/
 
@@ -144,6 +152,8 @@ def differ (s t : String) : Bool :=
 #guard differ "int main(void){return sum((struct P){1,2});}" "int main(void){return sum((struct P){1,3});}"
 #guard differ "int main(void){int x=1; return (&(struct P){1,x})->x;}" "int main(void){int x=1; return (&(struct P){x,1})->x;}"
 #guard differ "int main(void){int x=1; return x&&(&(struct P){1,2})->x;}" "int main(void){int x=1; return (&(struct P){1,2})->x&&x;}"
+#guard differ "int main(void){struct P p=(struct P){1,2}; return p.x;}" "int main(void){struct P p=(struct P){2,1}; return p.x;}"
+#guard differ "int main(void){struct P p=(struct P){1}; return p.x;}" "int main(void){struct P p=(struct P){1,1}; return p.x;}"
 #guard differ "struct P f(void){return mk(1,2);} int main(void){return 0;}" "struct P f(void){mk(1,2);} int main(void){return 0;}"
 
 /-- Change the variables of the functions in the output of the driver. -/
