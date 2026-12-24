@@ -6,6 +6,7 @@
    with AArch64. Everything else must be on the list below.
    Run with lake env lean tests/AArch64Boundary.lean -/
 import LCC.AArch64.Complements
+import LCC.AArch64.Dumps
 import LCC.AArch64.Pipeline
 import LCC.AArch64.Integration.AnyStack
 import LCC.AArch64.Integration.SourceExecutable
@@ -108,7 +109,8 @@ private def sources : List Name :=
    `translateHeap_correct, `translateHeap_library, `compileHeapRun_correct,
    `translateHeapExecutable_correct, `compileHeapExecutable_correct, `translateHeapAny_correct].map
     (`LCC.AArch64.Integration.Source ++ ·) ++
-  [`LCC.AArch64.Expand.stackPeak_fits, `LCC.AArch64.Pipeline.unbounded_refines, `LCC.AArch64.Pipeline.expanded_refines]
+  [`LCC.AArch64.Expand.stackPeak_fits, `LCC.AArch64.Pipeline.unbounded_refines, `LCC.AArch64.Pipeline.expanded_refines,
+   `LCC.AArch64.CompilerTrace.transf_c_program_outcome, `LCC.AArch64.Dumps.trace_outcome]
 
 run_cmd liftCoreM do
   for n in headlines ++ sources do
