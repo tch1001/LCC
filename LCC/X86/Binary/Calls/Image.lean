@@ -102,11 +102,41 @@ theorem Image.mem_imports {u : Image} {x : Calls.Import} : x ∈ u.imports ↔ u
       rw [if_pos h.name, h.door]
       rfl
 
-/-- The parts of the program as symbols of the image. The dynamic linker
-    has relocated the variables. -/
+/-- Operands of vector instructions at a fixed distance from RIP: link-time
+    addresses and sizes, for the function with these bytes, by decoding one
+    instruction after the other. -/
+def operands (a : Nat) (bytes : Bytes) : Nat → Nat → List (Nat × Nat)
+  | 0, _ => []
+  | fuel+1, pc => match Calls.Fn.fetch ⟨.xH,.xH,a,bytes,0,[],false,[],false,[],[]⟩ pc with
+    | none => []
+    | some i =>
+      let at_ (disp : Int) := ((a : Int) + ((pc + i.size : Nat) : Int) + disp).toNat
+      (match i.op with
+        | .rip (.loadV n _) disp => [(at_ disp,n.bytes)]
+        | .rip (.mask _ _) disp => [(at_ disp,16)]
+        | _ => []) ++ operands a bytes fuel (pc + i.size)
+
+/-- Constants of the code, such as floating-point numbers and masks. The
+    compiler places them outside of all variables. They are in a segment
+    which is not writable, and no relocation applies to them. -/
+def Image.pool (u : Image) : List (Nat × Bytes) :=
+  let vs := (variableIds u.program).filterMap fun id => (u.at 1 id).map fun x => (x.val.1.addr,x.val.1.size)
+  let xs := (definedIds u.program).flatMap fun id => match u.at 2 id with
+    | some x => operands x.val.1.addr (x.val.2.bytes u.exe x.val.1.addr x.val.1.size) x.val.1.size 0
+    | none => []
+  let rs := relocations u.exe
+  let gs := segments u.exe
+  xs.eraseDups.filterMap fun x =>
+    if vs.all (fun v => decide (Separate x.1 x.2 v.1 v.2)) && rs.all fun r => decide (Separate x.1 x.2 r.addr 8) then
+      (gs.find? fun g => decide (g.Contains x.1 x.2 ∧ g.flags / 2 % 2 = 0)).map fun g => (x.1,g.bytes u.exe x.1 x.2)
+    else none
+
+/-- The parts of the program as symbols of the image, with the constants of
+    the code. The dynamic linker has relocated the variables. -/
 def Image.parts (u : Image) : Parts where
   main a := ∃ s g, u.At 2 u.program.prog_main s g ∧ s.addr = a
-  code a xs := ∃ id s g, id ∈ definedIds u.program ∧ u.At 2 id s g ∧ s.addr = a ∧ g.bytes u.exe s.addr s.size = xs
+  code a xs := (∃ id s g, id ∈ definedIds u.program ∧ u.At 2 id s g ∧ s.addr = a ∧ g.bytes u.exe s.addr s.size = xs) ∨
+    (a,xs) ∈ u.pool
   data bias a xs := ∃ id s g, id ∈ variableIds u.program ∧ u.At 1 id s g ∧ s.addr = a ∧
     relocated (relative u.exe) bias s.addr (g.bytes u.exe s.addr s.size) = xs
   fixed := u.rigid = true
@@ -125,6 +155,7 @@ structure Image.Fn (u : Image) (f : Calls.Fn) (s : Symbol) (g : Segment) : Prop 
   /-- No relocation applies to code. -/
   untouched : ∀ r ∈ relocations u.exe, Separate s.addr s.size r.addr 8
   imports : f.imports = u.imports
+  pool : f.pool = u.pool
 
 structure Image.Var (u : Image) (v : Calls.Var) (s : Symbol) (g : Segment) : Prop where
   at_ : u.At 1 v.id s g
@@ -146,7 +177,7 @@ def decodeLines (f : Calls.Fn) : Nat → Asm.code → List (Option Abs) → List
     ⟨i,facts.headD none,pc,emits,needs (facts.headD none) i⟩ :: decodeLines f next code facts.tail
   | _, [], _ => []
 
-def Image.describe (u : Image) (ps : List Proposal) (xs : {xs // xs = u.imports}) (id : Ident) :
+def Image.describe (u : Image) (ps : List Proposal) (xs : {xs // xs = u.imports}) (cs : {cs // cs = u.pool}) (id : Ident) :
     Option {f : Calls.Fn // f.id = id ∧ ∃ s g, u.Fn f s g} :=
   match hs : Genv.find_symbol (Genv.globalenv u.program) id with
   | none => none
@@ -155,11 +186,11 @@ def Image.describe (u : Image) (ps : List Proposal) (xs : {xs // xs = u.imports}
         ps.find? fun p => decide (p.id = id) with
     | some (.Internal fn), some ⟨(s,g),hl⟩, some p =>
       let bytes := g.bytes u.exe s.addr s.size
-      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],false,[],false,[]⟩ 0 fn.fn_code p.facts
+      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],false,[],false,[],cs.val⟩ 0 fn.fn_code p.facts
       if h : (Executable g s ∧ fn.fn_code = ls.map Line.instr) ∧
           ∀ r ∈ relocations u.exe, Separate s.addr s.size r.addr 8 then
-        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val⟩,rfl,s,g,
-          hl,h.1.1,rfl,rfl,⟨fn,hs,hf,h.1.2⟩,rfl,h.2,xs.property⟩
+        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val⟩,rfl,s,g,
+          hl,h.1.1,rfl,rfl,⟨fn,hs,hf,h.1.2⟩,rfl,h.2,xs.property,cs.property⟩
       else none
     | _, _, _ => none
 
@@ -231,7 +262,7 @@ structure Image.Table (u : Image) (T : List Calls.Fn) (V : List Calls.Var) : Pro
   named : ∀ v ∈ V, ∃ s g, u.Var v s g
 
 def Image.table (u : Image) : Option (List Calls.Fn × List Calls.Var) :=
-  match collect (key := Fn.id) (u.describe (proposals u.program) ⟨u.imports,rfl⟩) (definedIds u.program),
+  match collect (key := Fn.id) (u.describe (proposals u.program) ⟨u.imports,rfl⟩ ⟨u.pool,rfl⟩) (definedIds u.program),
       collect (key := Var.id) (u.allocate u.merged) (variableIds u.program) with
   | some T, some V => if certified u.program T.val V.val then some (T.val,V.val) else none
   | _, _ => none
@@ -243,7 +274,7 @@ theorem Image.table_sound {u : Image} {T V} (h : u.table = some (T,V)) : u.Table
   split at h <;> try contradiction
   next hc =>
   cases h
-  refine ⟨certified_sound hc (fun f hf => ?_) (fun v hv => (V'.property.2 v hv).1) fun f hf x hx => ?_,
+  refine ⟨certified_sound hc (fun f hf => ?_) (fun v hv => (V'.property.2 v hv).1) (fun f hf x hx => ?_),
     T'.property.1,T'.property.2,V'.property.1,fun v hv => (V'.property.2 v hv).2⟩
   · obtain ⟨_,_,d⟩ := T'.property.2 f hf
     exact d.function
@@ -252,8 +283,15 @@ theorem Image.table_sound {u : Image} {T V} (h : u.table = some (T,V)) : u.Table
     have hx := Image.mem_imports.mp hx
     exact ⟨hx.symbol,hx.function⟩
 
+/-- Conditions on the program and its names. Several external functions may
+    have the same name and different signatures, as calls of a variadic
+    function do. -/
+abbrev Image.Shape (name : Ident → String) (p : Asm.program) : Prop :=
+  p.prog_main ∈ definedIds p ∧ name p.prog_main = "main" ∧ p.prog_main ∈ p.prog_public ∧
+    (prog_defs_names p).Nodup ∧ ((definedIds p ++ variableIds p).map name).Nodup
+
 def checkImage (name : Ident → String) (p : Asm.program) (exe : ByteArray) : Bool :=
-  decide (Header exe true) && decide (Loadable exe) && decide (Shape name p) &&
+  decide (Header exe true) && decide (Loadable exe) && decide (Image.Shape name p) &&
     match Image.table ⟨name,p,exe⟩ with
     | some t => closed t.1
     | none => false
@@ -261,12 +299,12 @@ def checkImage (name : Ident → String) (p : Asm.program) (exe : ByteArray) : B
 /-- One execution of the expanded Asm within the given number of steps shows
     the conditions of guarded lines. The result is its stack depth. -/
 def checkImageRun (name : Ident → String) (p : Asm.program) (exe : ByteArray) (fuel : Nat) : Option Nat :=
-  if Header exe true ∧ Loadable exe ∧ Shape name p then
+  if Header exe true ∧ Loadable exe ∧ Image.Shape name p then
     (Image.table ⟨name,p,exe⟩).bind fun t => survey (guarded t.1 t.2 (Genv.globalenv p)) p fuel
   else none
 
 theorem checkImage_sound {name p exe} (h : checkImage name p exe = true) :
-    Header exe true ∧ Loadable exe ∧ Shape name p ∧
+    Header exe true ∧ Loadable exe ∧ Image.Shape name p ∧
       ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧ Image.Table ⟨name,p,exe⟩ T V ∧ closed T = true := by
   simp only [checkImage, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨h1,h2⟩,h3⟩,ht⟩ := h
@@ -274,7 +312,7 @@ theorem checkImage_sound {name p exe} (h : checkImage name p exe = true) :
   next t hs => exact ⟨h1,h2,h3,t.1,t.2,hs,Image.table_sound hs,ht⟩
 
 theorem checkImageRun_sound {name p exe fuel depth} (h : checkImageRun name p exe fuel = some depth) :
-    Header exe true ∧ Loadable exe ∧ Shape name p ∧ ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧
+    Header exe true ∧ Loadable exe ∧ Image.Shape name p ∧ ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧
       Image.Table ⟨name,p,exe⟩ T V ∧ Enough p depth ∧ Safe p T V := by
   unfold checkImageRun at h
   split at h <;> try contradiction
@@ -298,15 +336,21 @@ theorem Image.Table.lists {u : Image} {T V} (h : u.Table T V) : u.parts.Lists u.
       exact ⟨s,g,hid ▸ d.at_,d.addr.symm⟩
   · intro a xs
     constructor
-    · rintro ⟨id,s,g,hid,hs,rfl,rfl⟩
-      rw [← h.complete] at hid
-      obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hid
-      obtain ⟨s',g',d⟩ := h.described f hf
-      obtain ⟨rfl,rfl⟩ := d.at_.unique hs
-      exact ⟨f,hf,d.addr,d.bytes⟩
-    · rintro ⟨f,hf,rfl,rfl⟩
+    · rintro (⟨id,s,g,hid,hs,rfl,rfl⟩ | hx)
+      · rw [← h.complete] at hid
+        obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hid
+        obtain ⟨s',g',d⟩ := h.described f hf
+        obtain ⟨rfl,rfl⟩ := d.at_.unique hs
+        exact ⟨f,hf,by rw [← d.bytes, ← d.addr]; exact f.main_text⟩
+      · obtain ⟨f,hf,_⟩ := h.main
+        obtain ⟨_,_,d⟩ := h.described f hf
+        exact ⟨f,hf,.tail _ (d.pool ▸ hx)⟩
+    · rintro ⟨f,hf,hx⟩
       obtain ⟨s,g,d⟩ := h.described f hf
-      exact ⟨f.id,s,g,h.complete ▸ List.mem_map_of_mem hf,d.at_,d.addr.symm,d.bytes.symm⟩
+      rcases List.mem_cons.mp hx with hx | hx
+      · cases hx
+        exact .inl ⟨f.id,s,g,h.complete ▸ List.mem_map_of_mem hf,d.at_,d.addr.symm,d.bytes.symm⟩
+      · exact .inr (d.pool ▸ hx)
   · intro bias still a xs
     constructor
     · rintro ⟨id,s,g,hid,hs,rfl,rfl⟩

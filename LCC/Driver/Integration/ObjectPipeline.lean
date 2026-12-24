@@ -100,10 +100,11 @@ theorem compileLinked_iff :
   · exact fun ⟨h, h'⟩ => ⟨_, _, _, h, _, h', rfl⟩
 
 /-- The behaviors of a text whose external functions behave like `X`: it
-    makes the events of the source evaluation and terminates. -/
+    makes the events of the source evaluation and terminates. With `temps`,
+    functions of the text can return structures. -/
 def LinkedBehavior (X : Model) (env : Preprocess.Env) (name source : String)
-    (b : ProgramBehavior) : Prop :=
-  ∃ r t, Returns (linked X) env name source (r, t) ∧ b = .Terminates t r
+    (b : ProgramBehavior) (temps : Bool := false) : Prop :=
+  ∃ r t, Returns (linked X temps) env name source (r, t) ∧ b = .Terminates t r
 
 /-- **From raw text to Asm, with events.** If all checks succeed and the
     external calls of CompCert agree with `X`, the compiler's Asm program has

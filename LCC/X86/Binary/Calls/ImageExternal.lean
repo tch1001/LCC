@@ -26,12 +26,12 @@ theorem Image.Table.entire {u : Image} {T V} (h : u.Table T V) (names : (prog_de
     lines. The result is its stack depth. -/
 def checkImageWith (F : Meaning) (name : Ident → String) (p : Asm.program) (exe : ByteArray) (fuel : Nat) :
     Option Nat :=
-  if Header exe true ∧ Loadable exe ∧ Shape name p then
+  if Header exe true ∧ Loadable exe ∧ Image.Shape name p then
     (Image.table ⟨name,p,exe⟩).bind fun t => External.survey (guarded t.1 t.2 (Genv.globalenv p)) F p fuel
   else none
 
 theorem checkImageWith_sound {F name p exe fuel depth} (h : checkImageWith F name p exe fuel = some depth) :
-    Header exe true ∧ Loadable exe ∧ Shape name p ∧ ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧
+    Header exe true ∧ Loadable exe ∧ Image.Shape name p ∧ ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧
       Image.Table ⟨name,p,exe⟩ T V ∧ External.Enough F p depth ∧ External.Safe F p T V := by
   unfold checkImageWith at h
   split at h <;> try contradiction

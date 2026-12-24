@@ -1,7 +1,7 @@
 /- The machine instructions of each expanded Asm instruction without memory
    or control effects, and the proof that they compute the same registers
    and flags, for every choice of the flags AMD64 leaves undefined. -/
-import LCC.X86.Binary.Calls.Arith
+import LCC.X86.Binary.Calls.Floating
 
 namespace LCC.Binary.Calls
 
@@ -29,16 +29,43 @@ theorem RegRel.replace {w rs regs d} (h : ∀ r ≠ d, Rel w (rs (.IR r)) (regs 
 theorem RegRel.set {w rs regs} (h : RegRel w rs regs) {d v x} (hv : Rel w v x) :
     RegRel w (Pregmap.set (.IR d) v rs) (set regs (num d) x) := .replace (fun r _ => h r) hv
 
+def fnum : Freg → Reg
+  | .XMM0 => 0 | .XMM1 => 1 | .XMM2 => 2 | .XMM3 => 3 | .XMM4 => 4 | .XMM5 => 5 | .XMM6 => 6 | .XMM7 => 7
+  | .XMM8 => 8 | .XMM9 => 9 | .XMM10 => 10 | .XMM11 => 11 | .XMM12 => 12 | .XMM13 => 13 | .XMM14 => 14
+  | .XMM15 => 15
+
+theorem fnum_inj {a b : Freg} (h : fnum a = fnum b) : a = b := by
+  revert h
+  cases a <;> cases b <;> first | (intro; rfl) | (intro h; exact absurd h (by decide))
+
+/-- The low halves of all vector registers correspond. -/
+def FloatRel (w : World) (rs : regset) (xmm : Reg → Word) : Prop :=
+  ∀ r : Freg, Rel w (rs (.FR r)) (xmm (fnum r))
+
+theorem FloatRel.set {w rs xmm} (h : FloatRel w rs xmm) {d v x} (hv : Rel w v x) :
+    FloatRel w (Pregmap.set (.FR d) v rs) (set xmm (fnum d) x) := by
+  intro r
+  by_cases hr : r = d
+  · subst r
+    simpa [Pregmap.set, Calls.set] using hv
+  · rw [show Calls.set xmm (fnum d) x (fnum r) = xmm (fnum r) from if_neg fun e => hr (fnum_inj e)]
+    simpa [Pregmap.set, hr] using h r
+
 /-! ## Machine effects outside the destination -/
 
 def Move.writes : Move → List Reg
   | .load _ _ d | .lea d => [d]
-  | .store .. => []
+  | .store .. | .loadV .. | .storeV .. | .mask .. => []
+
+def Vector.writes : Vector → List Reg
+  | .toInt _ _ d _ => [d]
+  | _ => []
 
 def Op.writes : Op → List Reg
   | .mov _ d _ | .literal d _ | .lea32 d _ | .lea64 d _ | .load _ d _ | .unary _ _ d
   | .mul _ d _ _ | .shift _ _ d _ | .cmov _ d _ | .setcc _ d | .movzb d _ | .movslq d _
-  | .narrow _ _ d _ => [d]
+  | .narrow _ _ d _ | .shld d _ _ => [d]
+  | .vector k => k.writes
   | .move m _ | .rip m _ => m.writes
   | .alu _ k d _ => if k = .cmp ∨ k = .test then [] else [d]
   | .mulPair .. | .divPair .. => [0,2]
@@ -52,7 +79,14 @@ theorem Move.exec_writes {m : Move} {p s} {r : Reg} (hr : r ∉ m.writes) :
     (m.exec p s).regs r = s.regs r := by
   cases m with
   | load | lea => exact set_other fun e => hr (by simp [Move.writes, e])
-  | store => rfl
+  | store | loadV | storeV | mask => rfl
+
+theorem Vector.exec_writes {k : Vector} {s} {r : Reg} (hr : r ∉ k.writes) : (k.exec s).regs r = s.regs r := by
+  cases k with
+  | toInt double wide =>
+    cases double <;> cases wide <;> exact set_other fun e => hr (by simp [Vector.writes, e])
+  | arith double | compare double | ofInt double => cases double <;> rfl
+  | _ => rfl
 
 theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = some t)
     {r : Reg} (hr : r ∉ op.writes) : t.regs r = s.regs r := by
@@ -62,7 +96,8 @@ theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = 
   | move | rip =>
     cases h
     exact Move.exec_writes hr
-  | literal | lea32 | lea64 | setcc | movzb | movslq | narrow =>
+  | vector => cases h; exact Vector.exec_writes hr
+  | literal | lea32 | lea64 | setcc | movzb | movslq | narrow | shld =>
     cases h <;> exact set_other fun e => hr (by simp [Op.writes, e])
   | load wide =>
     cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
@@ -289,6 +324,30 @@ def lower : Asm.Instruction → Option (List Op)
   | .Ptestl_ri a n => some [.alu false .test (num a) (.imm (I32.signed n))]
   | .Pcmov c d s => some [.cmov (cc c) (num d) (num s)]
   | .Psetcc c d => some [.setcc (cc c) (num d),.movzb (num d) (num d)]
+  | .Pshld_ri d s n => some [.shld (num d) (num s) n.toNat]
+  | .Pmovsd_ff d s => some [.vector (.copy (fnum d) (fnum s))]
+  | .Pcvtsd2ss_ff d s => some [.vector (.toSingle (fnum d) (fnum s))]
+  | .Pcvtss2sd_ff d s => some [.vector (.toDouble (fnum d) (fnum s))]
+  | .Pcvttsd2si_rf d s => some [.vector (.toInt true false (num d) (fnum s))]
+  | .Pcvttsd2sl_rf d s => some [.vector (.toInt true true (num d) (fnum s))]
+  | .Pcvttss2si_rf d s => some [.vector (.toInt false false (num d) (fnum s))]
+  | .Pcvttss2sl_rf d s => some [.vector (.toInt false true (num d) (fnum s))]
+  | .Pcvtsi2sd_fr d s => some [.vector (.ofInt true false (fnum d) (num s))]
+  | .Pcvtsl2sd_fr d s => some [.vector (.ofInt true true (fnum d) (num s))]
+  | .Pcvtsi2ss_fr d s => some [.vector (.ofInt false false (fnum d) (num s))]
+  | .Pcvtsl2ss_fr d s => some [.vector (.ofInt false true (fnum d) (num s))]
+  | .Paddd_ff d s => some [.vector (.arith true .add (fnum d) (fnum s))]
+  | .Psubd_ff d s => some [.vector (.arith true .sub (fnum d) (fnum s))]
+  | .Pmuld_ff d s => some [.vector (.arith true .mul (fnum d) (fnum s))]
+  | .Pdivd_ff d s => some [.vector (.arith true .div (fnum d) (fnum s))]
+  | .Padds_ff d s => some [.vector (.arith false .add (fnum d) (fnum s))]
+  | .Psubs_ff d s => some [.vector (.arith false .sub (fnum d) (fnum s))]
+  | .Pmuls_ff d s => some [.vector (.arith false .mul (fnum d) (fnum s))]
+  | .Pdivs_ff d s => some [.vector (.arith false .div (fnum d) (fnum s))]
+  | .Psqrtsd d s => some [.vector (.sqrt (fnum d) (fnum s))]
+  | .Pcomisd_ff a b => some [.vector (.compare true (fnum a) (fnum b))]
+  | .Pcomiss_ff a b => some [.vector (.compare false (fnum a) (fnum b))]
+  | .Pxorpd_f d | .Pxorps_f d => some [.vector (.xor (fnum d) (fnum d))]
   | _ => none
 
 /-- Operands which must not hold a return address. Asm subtracts and compares
@@ -313,7 +372,7 @@ def Runs (P : State → Prop) : List Op → State → Prop
 
 /-- They end with registers and flags as in Asm. -/
 abbrev Realises (w : World) (rs : regset) : List Op → State → Prop :=
-  Runs fun s => RegRel w rs s.regs ∧ FlagRel rs s.flags
+  Runs fun s => RegRel w rs s.regs ∧ FlagRel rs s.flags ∧ FloatRel w rs s.xmm
 
 theorem Runs.and {P Q : State → Prop} {ops s} (h : Runs P ops s) (h' : Runs Q ops s) :
     Runs (fun t => P t ∧ Q t) ops s := by
@@ -354,12 +413,13 @@ theorem clear_flags {v : regset} {flags : Flags} : FlagRel (nextinstr_nf v) flag
   cases c <;> cases h
 
 theorem regs_nf {v : regset} {regs} (h : RegRel w v regs) : RegRel w (nextinstr_nf v) regs := h
+theorem floats_nf {v : regset} {xmm} (h : FloatRel w v xmm) : FloatRel w (nextinstr_nf v) xmm := h
 private theorem regs_next {v : regset} {regs} (h : RegRel w v regs) : RegRel w (nextinstr v) regs := h
 
 /-- Instructions that leave the Asm flags undefined. -/
-private theorem one_nf {op : Op} {d : Ireg} {v : Val} (hr : RegRel w rs s.regs)
+private theorem one_nf {op : Op} {d : Ireg} {v : Val} (hr : RegRel w rs s.regs) (hv : FloatRel w rs s.xmm)
     (hw : op.writes = [num d])
-    (hv : ∀ next choice, ∃ x f, op.exec next choice s = some ⟨next,set s.regs (num d) x,f,s.mem⟩ ∧
+    (ho : ∀ next choice, ∃ x f, op.exec next choice s = some ⟨next,set s.regs (num d) x,f,s.mem,s.xmm⟩ ∧
       Rel w v x) :
     Lowered w i rs (nextinstr_nf (Pregmap.set (.IR d) v rs)) m m [op] s where
   mem := rfl
@@ -369,14 +429,14 @@ private theorem one_nf {op : Op} {d : Ireg} {v : Val} (hr : RegRel w rs s.regs)
     change Pregmap.set (.IR d) v rs (.IR r) = _
     simp [Pregmap.set, this]
   run next choice := by
-    obtain ⟨x,f,he,hx⟩ := hv next choice
-    exact ⟨_,he,rfl,rfl,regs_nf (hr.set hx),clear_flags⟩
+    obtain ⟨x,f,he,hx⟩ := ho next choice
+    exact ⟨_,he,rfl,rfl,regs_nf (hr.set hx),clear_flags,fun r => hv r⟩
 
 /-- Instructions that keep the flags. -/
-private theorem one_keep {op : Op} {d : Ireg} {v : Val} (hr : RegRel w rs s.regs)
+private theorem one_keep {op : Op} {d : Ireg} {v : Val} (hr : RegRel w rs s.regs) (hv : FloatRel w rs s.xmm)
     (hf : FlagRel rs s.flags) (hw : op.writes = [num d])
-    (hv : ∀ next choice, ∃ x, op.exec next choice s =
-      some ⟨next,set s.regs (num d) x,s.flags,s.mem⟩ ∧ Rel w v x) :
+    (ho : ∀ next choice, ∃ x, op.exec next choice s =
+      some ⟨next,set s.regs (num d) x,s.flags,s.mem,s.xmm⟩ ∧ Rel w v x) :
     Lowered w i rs (nextinstr (Pregmap.set (.IR d) v rs)) m m [op] s where
   mem := rfl
   pc := rfl
@@ -385,13 +445,13 @@ private theorem one_keep {op : Op} {d : Ireg} {v : Val} (hr : RegRel w rs s.regs
     change Pregmap.set (.IR d) v rs (.IR r) = _
     simp [Pregmap.set, this]
   run next choice := by
-    obtain ⟨x,he,hx⟩ := hv next choice
-    exact ⟨_,he,rfl,rfl,regs_next (hr.set hx),fun c n h => hf c n h⟩
+    obtain ⟨x,he,hx⟩ := ho next choice
+    exact ⟨_,he,rfl,rfl,regs_next (hr.set hx),fun c n h => hf c n h,fun r => hv r⟩
 
 /-- The two implicit destinations of a widening multiplication or a division. -/
-private theorem pair_nf {op : Op} {v u : Val} (hr : RegRel w rs s.regs) (hw : op.writes = [0,2])
-    (hv : ∀ next choice, ∃ x y f, op.exec next choice s =
-      some ⟨next,set (set s.regs 0 x) 2 y,f,s.mem⟩ ∧ Rel w v x ∧ Rel w u y) :
+private theorem pair_nf {op : Op} {v u : Val} (hr : RegRel w rs s.regs) (hv : FloatRel w rs s.xmm) (hw : op.writes = [0,2])
+    (ho : ∀ next choice, ∃ x y f, op.exec next choice s =
+      some ⟨next,set (set s.regs 0 x) 2 y,f,s.mem,s.xmm⟩ ∧ Rel w v x ∧ Rel w u y) :
     Lowered w i rs (nextinstr_nf (Pregmap.set (.IR .RDX) u (Pregmap.set (.IR .RAX) v rs))) m m [op] s where
   mem := rfl
   pc := rfl
@@ -403,23 +463,51 @@ private theorem pair_nf {op : Op} {v u : Val} (hr : RegRel w rs s.regs) (hw : op
     change Pregmap.set (.IR .RDX) u (Pregmap.set (.IR .RAX) v rs) (.IR r) = _
     simp [Pregmap.set, h0, h2]
   run next choice := by
-    obtain ⟨x,y,f,he,hx,hy⟩ := hv next choice
-    exact ⟨_,he,rfl,rfl,regs_nf ((hr.set (d := .RAX) hx).set (d := .RDX) hy),clear_flags⟩
+    obtain ⟨x,y,f,he,hx,hy⟩ := ho next choice
+    exact ⟨_,he,rfl,rfl,regs_nf ((hr.set (d := .RAX) hx).set (d := .RDX) hy),clear_flags,fun r => hv r⟩
 
-private theorem compare_shape {op : Op} {v : regset} (hr : RegRel w rs s.regs)
-    (hv : ∀ r, v (.IR r) = rs (.IR r)) (hp : v .PC = rs .PC)
-    (h : ∀ next choice, ∃ f, op.exec next choice s = some ⟨next,s.regs,f,s.mem⟩ ∧ FlagRel v f) :
+private theorem compare_shape {op : Op} {v : regset} (hr : RegRel w rs s.regs) (hv : FloatRel w rs s.xmm)
+    (hi : ∀ r, v (.IR r) = rs (.IR r)) (hp : v .PC = rs .PC) (hq : ∀ r, v (.FR r) = rs (.FR r))
+    (h : ∀ next choice, ∃ f, op.exec next choice s = some ⟨next,s.regs,f,s.mem,s.xmm⟩ ∧ FlagRel v f) :
     Lowered w i rs (nextinstr v) m m [op] s where
   mem := rfl
   pc := by change Val.offset_ptr (v .PC) _ = _; rw [hp]
-  same r _ := hv r
+  same r _ := hi r
   run next choice := by
     obtain ⟨f,he,hf⟩ := h next choice
-    refine ⟨_,he,rfl,rfl,?_,fun c n h => hf c n h⟩
-    intro r
-    change Rel w (v (.IR r)) _
-    rw [hv]
-    exact hr r
+    refine ⟨_,he,rfl,rfl,?_,fun c n h => hf c n h,?_⟩
+    · intro r
+      change Rel w (v (.IR r)) _
+      rw [hi]
+      exact hr r
+    · intro r
+      change Rel w (v (.FR r)) _
+      rw [hq]
+      exact hv r
+
+/-- Instructions with a vector register as destination. -/
+private theorem float_keep {op : Op} {d : Freg} {v : Val} (hr : RegRel w rs s.regs) (hv : FloatRel w rs s.xmm)
+    (hf : FlagRel rs s.flags)
+    (ho : ∀ next choice, ∃ x, op.exec next choice s =
+      some ⟨next,s.regs,s.flags,s.mem,set s.xmm (fnum d) x⟩ ∧ Rel w v x) :
+    Lowered w i rs (nextinstr (Pregmap.set (.FR d) v rs)) m m [op] s where
+  mem := rfl
+  pc := rfl
+  same _ _ := rfl
+  run next choice := by
+    obtain ⟨x,he,hx⟩ := ho next choice
+    exact ⟨_,he,rfl,rfl,fun r => hr r,fun c n h => hf c n h,hv.set hx⟩
+
+private theorem float_nf {op : Op} {d : Freg} {v : Val} (hr : RegRel w rs s.regs) (hv : FloatRel w rs s.xmm)
+    (ho : ∀ next choice, ∃ x, op.exec next choice s =
+      some ⟨next,s.regs,s.flags,s.mem,set s.xmm (fnum d) x⟩ ∧ Rel w v x) :
+    Lowered w i rs (nextinstr_nf (Pregmap.set (.FR d) v rs)) m m [op] s where
+  mem := rfl
+  pc := rfl
+  same _ _ := rfl
+  run next choice := by
+    obtain ⟨x,he,hx⟩ := ho next choice
+    exact ⟨_,he,rfl,rfl,fun r => hr r,clear_flags,floats_nf (hv.set hx)⟩
 
 end Shapes
 
@@ -537,15 +625,16 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
     (hx : AsmexpandProof.exec ge f i rs m = .Next rs' m') (layout : ordered i = true → w.Fits ∧ ∃ mm, Data w m mm)
     (hs : ∀ r ∈ scalars i, Spot w (rs (.IR r)))
     (hj : ∀ a b, i = .Pcmpq_rr a b → Unjoined w (rs (.IR a)) (rs (.IR b)))
-    (hr : RegRel w rs s.regs) (hf : FlagRel rs s.flags) : Lowered w i rs rs' m m' ops s := by
+    (hr : RegRel w rs s.regs) (hf : FlagRel rs s.flags) (hv : FloatRel w rs s.xmm) :
+    Lowered w i rs rs' m m' ops s := by
   have cl : Counts (rs (.IR .RCX)) ((s.regs 1).toNat % 256) := Counts.cl (hr .RCX)
   cases i
   case Plabel | Pcfi_adjust =>
     cases hl; cases hx
-    exact ⟨rfl,rfl,fun _ _ => rfl,hr,fun c n h => hf c n h⟩
+    exact ⟨rfl,rfl,fun _ _ => rfl,hr,fun c n h => hf c n h,fun r => hv r⟩
   case Pmovls_rr d =>
     cases hl; cases hx
-    refine ⟨rfl,rfl,?_,?_,fun c n h => hf c n h⟩
+    refine ⟨rfl,rfl,?_,?_,fun c n h => hf c n h,fun r => hv r⟩
     · intro r h
       have : r ≠ d := fun e => h (by simp [touched, e])
       change Pregmap.set (.IR d) _ rs (.IR r) = _
@@ -558,217 +647,217 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
       · simpa [Pregmap.set, h] using hr r
   case Pmov_rr d r =>
     cases hl; cases hx
-    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,hr _⟩
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,hr _⟩
   case Pmovl_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.int32⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.int32⟩
   case Pmovq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,rfl⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,rfl⟩
   case Pmovzb_rr d r =>
     cases hl; cases hx
-    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.zero_ext (low_byte _) (hr _)⟩
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.zero_ext (low_byte _) (hr _)⟩
   case Pmovsb_rr d r =>
     cases hl; cases hx
-    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.sign_ext ((low_wide _).trans
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.sign_ext ((low_wide _).trans
       (congrArg (BitVec.signExtend 32) (low_part (n := 8) (by decide) _).symm)) (hr _)⟩
   case Pmovzw_rr d r =>
     cases hl; cases hx
-    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.zero_ext ((low_wide _).trans
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.zero_ext ((low_wide _).trans
       (congrArg (BitVec.setWidth 32) (low_part (n := 16) (by decide) _).symm)) (hr _)⟩
   case Pmovsw_rr d r =>
     cases hl; cases hx
-    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.sign_ext ((low_wide _).trans
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.sign_ext ((low_wide _).trans
       (congrArg (BitVec.signExtend 32) (low_part (n := 16) (by decide) _).symm)) (hr _)⟩
   case Pmovzl_rr d r =>
     cases hl; cases hx
-    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.longofintu rfl (hr _)⟩
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.longofintu rfl (hr _)⟩
   case Pmovsl_rr d r =>
     cases hl; cases hx
-    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.longofint rfl (hr _)⟩
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.longofint rfl (hr _)⟩
   case Paddl_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.add (low_wide _) (hr _) (.imm32 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.add (low_wide _) (hr _) (.imm32 n)⟩
   case Paddq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.addl rfl (hr _) (.imm64 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.addl rfl (hr _) (.imm64 n)⟩
   case Pandl_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.and (low_wide _) (hr _) (.imm32 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.and (low_wide _) (hr _) (.imm32 n)⟩
   case Pandl_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.and (low_wide _) (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.and (low_wide _) (hr _) (hr _)⟩
   case Pandq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.andl rfl (hr _) (.imm64 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.andl rfl (hr _) (.imm64 n)⟩
   case Pandq_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.andl rfl (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.andl rfl (hr _) (hr _)⟩
   case Porl_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.or (low_wide _) (hr _) (.imm32 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.or (low_wide _) (hr _) (.imm32 n)⟩
   case Porl_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.or (low_wide _) (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.or (low_wide _) (hr _) (hr _)⟩
   case Porq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.orl rfl (hr _) (.imm64 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.orl rfl (hr _) (.imm64 n)⟩
   case Porq_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.orl rfl (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.orl rfl (hr _) (hr _)⟩
   case Pxorl_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.xor (low_wide _) (hr _) (.imm32 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.xor (low_wide _) (hr _) (.imm32 n)⟩
   case Pxorl_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.xor (low_wide _) (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.xor (low_wide _) (hr _) (hr _)⟩
   case Pxorq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.xorl rfl (hr _) (.imm64 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.xorl rfl (hr _) (.imm64 n)⟩
   case Pxorq_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.xorl rfl (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.xorl rfl (hr _) (hr _)⟩
   case Psubl_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.sub (low_wide _) (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.sub (low_wide _) (hr _) (hr _)⟩
   case Psubq_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.subl rfl (hs r (by simp [scalars])) (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.subl rfl (hs r (by simp [scalars])) (hr _) (hr _)⟩
   case Psubq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.subl rfl trivial (hr _) (.imm64 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.subl rfl trivial (hr _) (.imm64 n)⟩
   case Pimull_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.mul ((low_wide _).trans ((signed_mul _ _).trans (BitVec.mul_comm _ _))) (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.mul ((low_wide _).trans ((signed_mul _ _).trans (BitVec.mul_comm _ _))) (hr _) (hr _)⟩
   case Pimulq_rr d r =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.mull ((signed_mul _ _).trans (BitVec.mul_comm _ _)) (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.mull ((signed_mul _ _).trans (BitVec.mul_comm _ _)) (hr _) (hr _)⟩
   case Pimull_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.mul (by rw [low_wide, low_ofInt]; exact signed_mul _ _) (hr _) (.imm32 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.mul (by rw [low_wide, low_ofInt]; exact signed_mul _ _) (hr _) (.imm32 n)⟩
   case Pimulq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.mull (signed_mul _ _) (hr _) (.imm64 n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.mull (signed_mul _ _) (hr _) (.imm64 n)⟩
   case Pnegl d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.neg (low_wide _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.neg (low_wide _) (hr _)⟩
   case Pnegq d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.negl rfl (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.negl rfl (hr _)⟩
   case Pnotl d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.not (low_wide _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.not (low_wide _) (hr _)⟩
   case Pnotq d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.notl rfl (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.notl rfl (hr _)⟩
   case Pxorl_r d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,(low_wide _).trans BitVec.xor_self⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,(low_wide _).trans BitVec.xor_self⟩
   case Pxorq_r d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,BitVec.xor_self⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,BitVec.xor_self⟩
   case Pimull_r r =>
     cases hl; cases hx
-    exact pair_nf hr rfl fun _ _ => ⟨_,_,_,rfl,.mul ((low_wide _).trans (signed_mul _ _)) (hr _) (hr _),.mulhs (low_wide _) (hr _) (hr _)⟩
+    exact pair_nf hr hv rfl fun _ _ => ⟨_,_,_,rfl,.mul ((low_wide _).trans (signed_mul _ _)) (hr _) (hr _),.mulhs (low_wide _) (hr _) (hr _)⟩
   case Pmull_r r =>
     cases hl; cases hx
-    exact pair_nf hr rfl fun _ _ => ⟨_,_,_,rfl,.mul ((low_wide _).trans (unsigned_mul _ _)) (hr _) (hr _),.mulhu (low_wide _) (hr _) (hr _)⟩
+    exact pair_nf hr hv rfl fun _ _ => ⟨_,_,_,rfl,.mul ((low_wide _).trans (unsigned_mul _ _)) (hr _) (hr _),.mulhu (low_wide _) (hr _) (hr _)⟩
   case Pimulq_r r =>
     cases hl; cases hx
-    exact pair_nf hr rfl fun _ _ => ⟨_,_,_,rfl,.mull (signed_mul _ _) (hr _) (hr _),.mullhs rfl (hr _) (hr _)⟩
+    exact pair_nf hr hv rfl fun _ _ => ⟨_,_,_,rfl,.mull (signed_mul _ _) (hr _) (hr _),.mullhs rfl (hr _) (hr _)⟩
   case Pmulq_r r =>
     cases hl; cases hx
-    exact pair_nf hr rfl fun _ _ => ⟨_,_,_,rfl,.mull (unsigned_mul _ _) (hr _) (hr _),.mullhu rfl (hr _) (hr _)⟩
+    exact pair_nf hr hv rfl fun _ _ => ⟨_,_,_,rfl,.mull (unsigned_mul _ _) (hr _) (hr _),.mullhu rfl (hr _) (hr _)⟩
   case Pcltd =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shr (n := 31) (low_wide _) (hr _) (.imm (I32.repr 31))⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shr (n := 31) (low_wide _) (hr _) (.imm (I32.repr 31))⟩
   case Pcqto =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrl (n := 63) rfl (hr _) (.imm (I32.repr 63))⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shrl (n := 63) rfl (hr _) (.imm (I32.repr 63))⟩
   case Psall_rcl d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shl (low_wide _) (hr _) cl⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shl (low_wide _) (hr _) cl⟩
   case Psalq_rcl d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shll rfl (hr _) cl⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shll rfl (hr _) cl⟩
   case Psall_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shl (low_wide _) (hr _) (.imm n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shl (low_wide _) (hr _) (.imm n)⟩
   case Psalq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shll rfl (hr _) (.imm n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shll rfl (hr _) (.imm n)⟩
   case Pshrl_rcl d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shru (low_wide _) (hr _) cl⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shru (low_wide _) (hr _) cl⟩
   case Pshrq_rcl d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrlu rfl (hr _) cl⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shrlu rfl (hr _) cl⟩
   case Pshrl_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shru (low_wide _) (hr _) (.imm n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shru (low_wide _) (hr _) (.imm n)⟩
   case Pshrq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrlu rfl (hr _) (.imm n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shrlu rfl (hr _) (.imm n)⟩
   case Psarl_rcl d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shr (low_wide _) (hr _) cl⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shr (low_wide _) (hr _) cl⟩
   case Psarq_rcl d =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrl rfl (hr _) cl⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shrl rfl (hr _) cl⟩
   case Psarl_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shr (low_wide _) (hr _) (.imm n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shr (low_wide _) (hr _) (.imm n)⟩
   case Psarq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrl rfl (hr _) (.imm n)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shrl rfl (hr _) (.imm n)⟩
   case Prorl_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.ror (low_wide _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.ror (low_wide _) (hr _)⟩
   case Prorq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.rorl rfl (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.rorl rfl (hr _)⟩
   case Pcmpl_rr a b =>
     cases hl; cases hx
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_ints_rel (hr _) (hr _)⟩
+    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ => ⟨_,rfl,compare_ints_rel (hr _) (hr _)⟩
   case Pcmpl_ri a n =>
     cases hl; cases hx
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_ints_rel (hr _) (.imm32 n)⟩
+    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ => ⟨_,rfl,compare_ints_rel (hr _) (.imm32 n)⟩
   case Pcmpq_rr a b =>
     cases hl; cases hx
     obtain ⟨hw,_,data⟩ := layout rfl
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hj a b rfl) (hr _) (hr _)⟩
+    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hj a b rfl) (hr _) (hr _)⟩
   case Pcmpq_ri a n =>
     cases hl; cases hx
     obtain ⟨hw,_,data⟩ := layout rfl
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) trivial
+    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) trivial
       (by cases rs (.IR a) <;> trivial) (hr _) (.imm64 n)⟩
   case Ptestl_rr a b =>
     cases hl; cases hx
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ =>
+    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ =>
       ⟨_,rfl,test32 (.and (low_wide _) (hr _) (hr _))⟩
   case Ptestl_ri a n =>
     cases hl; cases hx
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ =>
+    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ =>
       ⟨_,rfl,test32 (.and (low_wide _) (hr _) (.imm32 n))⟩
   case Ptestq_rr a b =>
     cases hl; cases hx
     obtain ⟨hw,_,data⟩ := layout rfl
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,test64 hw data (hr _) (hr _)⟩
+    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ => ⟨_,rfl,test64 hw data (hr _) (hr _)⟩
   case Pleal d a =>
     obtain ⟨x,ha,rfl⟩ := Option.map_eq_some_iff.mp hl
     cases hx
-    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,address_eval32 ge ha (low_wide _) hr⟩
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,address_eval32 ge ha (low_wide _) hr⟩
   case Pleaq d a =>
     obtain ⟨x,ha,rfl⟩ := Option.map_eq_some_iff.mp hl
     cases hx
-    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,address_eval ge ha hr⟩
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,address_eval ge ha hr⟩
   case Pdivl r =>
     cases hl
     obtain ⟨nh,nl,d,q,u,h2,h0,hd,hq,rfl,rfl⟩ := divl_inv (ge := ge) (f := f) hx
     have e2 : low (s.regs 2) = nh := by have := hr .RDX; rw [h2] at this; exact this
     have e0 : low (s.regs 0) = nl := by have := hr .RAX; rw [h0] at this; exact this
     have ed : low (s.regs (num r)) = d := by have := hr r; rw [hd] at this; exact this
-    refine pair_nf hr rfl fun _ choice => ⟨q.setWidth 64,u.setWidth 64,choice,?_,.int32,.int32⟩
+    refine pair_nf hr hv rfl fun _ choice => ⟨q.setWidth 64,u.setWidth 64,choice,?_,.int32,.int32⟩
     rw [divide_unsigned32, ← e2, ← e0, ← ed] at hq
     simp only [Op.exec, if_false, Bool.false_eq_true]
     rw [hq]
@@ -779,7 +868,7 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
     have e2 : s.regs 2 = nh := by have := hr .RDX; rw [h2] at this; exact this
     have e0 : s.regs 0 = nl := by have := hr .RAX; rw [h0] at this; exact this
     have ed : s.regs (num r) = d := by have := hr r; rw [hd] at this; exact this
-    refine pair_nf hr rfl fun _ choice => ⟨q,u,choice,?_,rfl,rfl⟩
+    refine pair_nf hr hv rfl fun _ choice => ⟨q,u,choice,?_,rfl,rfl⟩
     rw [divide_unsigned64, ← e2, ← e0, ← ed] at hq
     simp only [Op.exec, if_true]
     rw [hq]
@@ -790,7 +879,7 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
     have e2 : low (s.regs 2) = nh := by have := hr .RDX; rw [h2] at this; exact this
     have e0 : low (s.regs 0) = nl := by have := hr .RAX; rw [h0] at this; exact this
     have ed : low (s.regs (num r)) = d := by have := hr r; rw [hd] at this; exact this
-    refine pair_nf hr rfl fun _ choice => ⟨q.setWidth 64,u.setWidth 64,choice,?_,.int32,.int32⟩
+    refine pair_nf hr hv rfl fun _ choice => ⟨q.setWidth 64,u.setWidth 64,choice,?_,.int32,.int32⟩
     rw [divide_signed32, ← e2, ← e0, ← ed] at hq
     simp only [Op.exec, if_false, Bool.false_eq_true]
     rw [hq]
@@ -801,14 +890,14 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
     have e2 : s.regs 2 = nh := by have := hr .RDX; rw [h2] at this; exact this
     have e0 : s.regs 0 = nl := by have := hr .RAX; rw [h0] at this; exact this
     have ed : s.regs (num r) = d := by have := hr r; rw [hd] at this; exact this
-    refine pair_nf hr rfl fun _ choice => ⟨q,u,choice,?_,rfl,rfl⟩
+    refine pair_nf hr hv rfl fun _ choice => ⟨q,u,choice,?_,rfl,rfl⟩
     rw [divide_signed64, ← e2, ← e0, ← ed] at hq
     simp only [Op.exec, if_true]
     rw [hq]
     rfl
   case Pcmov c d r =>
     cases hl; cases hx
-    refine one_keep hr hf rfl fun _ _ =>
+    refine one_keep hr hv hf rfl fun _ _ =>
       ⟨if holds s.flags (cc c) then s.regs (num r) else s.regs (num d),?_,?_⟩
     · simp only [Op.exec]
       split
@@ -829,7 +918,7 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
       change Pregmap.set (.IR d) _ rs (.IR r) = _
       simp [Pregmap.set, this]
     · intro next choice
-      refine ⟨_,rfl,rfl,rfl,fun next' choice' => ⟨_,rfl,rfl,rfl,?_,fun c n h => hf c n h⟩⟩
+      refine ⟨_,rfl,rfl,rfl,fun next' choice' => ⟨_,rfl,rfl,rfl,?_,fun c n h => hf c n h,fun r => hv r⟩⟩
       refine regs_next (.replace ?_ ?_)
       · intro r h
         have : num r ≠ num d := fun e => h (num_inj e)
@@ -844,6 +933,86 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
         | some b =>
           rw [hf.condition h]
           cases b <;> rfl
+  case Pshld_ri d r n =>
+    cases hl; cases hx
+    refine one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.shld (hr _) (hr _) ?_⟩
+    rw [low_wide]
+  case Pmovsd_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,hv _⟩
+  case Pcvtsd2ss_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.toSingle (hv _)⟩
+  case Pcvtss2sd_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.toDouble (hv _)⟩
+  case Pcvtsi2sd_fr d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.floatofint (hr _)⟩
+  case Pcvtsl2sd_fr d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.floatoflong (hr _)⟩
+  case Pcvtsi2ss_fr d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.singleofint (hr _)⟩
+  case Pcvtsl2ss_fr d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.singleoflong (hr _)⟩
+  case Paddd_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.of_eq addf_value (.arith (hv _) (hv _))⟩
+  case Psubd_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.of_eq subf_value (.arith (hv _) (hv _))⟩
+  case Pmuld_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.of_eq mulf_value (.arith (hv _) (hv _))⟩
+  case Pdivd_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.of_eq divf_value (.arith (hv _) (hv _))⟩
+  case Padds_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.of_eq addfs_value (.ariths (hv _) (hv _))⟩
+  case Psubs_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.of_eq subfs_value (.ariths (hv _) (hv _))⟩
+  case Pmuls_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.of_eq mulfs_value (.ariths (hv _) (hv _))⟩
+  case Pdivs_ff d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.of_eq divfs_value (.ariths (hv _) (hv _))⟩
+  case Psqrtsd d r =>
+    cases hl; cases hx
+    exact float_keep hr hv hf fun _ _ => ⟨_,rfl,.sqrt (hv _)⟩
+  case Pcvttsd2si_rf d r =>
+    cases hl; cases hx
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.intoffloat (hv _)⟩
+  case Pcvttsd2sl_rf d r =>
+    cases hl; cases hx
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.longoffloat (hv _)⟩
+  case Pcvttss2si_rf d r =>
+    cases hl; cases hx
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.intofsingle (hv _)⟩
+  case Pcvttss2sl_rf d r =>
+    cases hl; cases hx
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.longofsingle (hv _)⟩
+  case Pcomisd_ff a b =>
+    cases hl; cases hx
+    exact compare_shape hr hv (fun r => floats_other rfl) (floats_other rfl) (fun r => floats_other rfl) fun _ _ =>
+      ⟨_,rfl,compare_floats_rel (hv _) (hv _)⟩
+  case Pcomiss_ff a b =>
+    cases hl; cases hx
+    exact compare_shape hr hv (fun r => floats32_other rfl) (floats32_other rfl) (fun r => floats32_other rfl) fun _ _ =>
+      ⟨_,rfl,compare_floats32_rel (hv _) (hv _)⟩
+  case Pxorpd_f d =>
+    cases hl; cases hx
+    exact float_nf hr hv fun _ _ => ⟨_,rfl,(BitVec.xor_self).trans (by decide)⟩
+  case Pxorps_f d =>
+    cases hl; cases hx
+    refine float_nf hr hv fun _ _ => ⟨_,rfl,?_⟩
+    rw [BitVec.xor_self]
+    exact (by decide : low 0 = Float32'.to_bits Float32'.zero)
   all_goals exact nomatch hl
 
 end LCC.Binary.Calls

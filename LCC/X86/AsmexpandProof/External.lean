@@ -1,8 +1,8 @@
 /-
   Expanded assembly with calls to external functions. A call runs in one
   step, when control reaches the entry of the function, with the arguments
-  that its declared signature puts in integer registers. It gives a number
-  and visible events and changes no defined memory. The functions obey the
+  that its declared signature puts in registers and on the stack. It gives a
+  number and visible events and changes no defined memory. The functions obey the
   calling convention only: the contents of the free stack below RSP are lost,
   and so are all registers which belong to the caller. Conversely the program
   owes them an aligned stack pointer and, if they are variadic, a bound on
@@ -142,22 +142,52 @@ def entered (ge : genv) (rs : regset) : Option (String × Signature) :=
     else none
   | _ => none
 
-/-- Registers holding the arguments, if all are in integer registers. -/
-def places (sg : Signature) : Option (List Ireg) :=
+/-- Where an argument is when the function starts: a register, or a number of
+    bytes above the return address. -/
+inductive Place where
+  | int (r : Ireg)
+  | float (r : Freg)
+  | stack (k : Nat) (ty : Typ)
+  deriving DecidableEq, Repr
+
+/-- Places of the arguments. -/
+def places (sg : Signature) : Option (List Place) :=
   (loc_arguments sg).mapM fun
-    | .One (.R r) => match preg_of r with | .IR i => some i | _ => none
+    | .One (.R r) => match preg_of r with
+      | .IR i => some (.int i)
+      | .FR f => some (.float f)
+      | _ => none
+    | .One (.S .Outgoing ofs ty) =>
+      if 0 ≤ ofs ∧ (ty = .Tint ∨ ty = .Tlong ∨ ty = .Tfloat ∨ ty = .Tsingle) then some (.stack (4*ofs).toNat ty) else none
     | _ => none
 
-/-- Results in the integer register. A signature without a result counts. -/
-def integral (sg : Signature) : Bool :=
+/-- An argument on the stack is in the frame of an active function, which is
+    below the outermost return address. -/
+def Place.read (rs : regset) (m : Mem) (b : Block) (sp : Ptrofs) : Place → Option Val
+  | .int r => some (rs (.IR r))
+  | .float r => some (rs (.FR r))
+  | .stack k ty =>
+    if POfs.unsigned sp + 8 + k + size_chunk (chunk_of_type ty) ≤ stackSize - 8 then
+      Mem.loadv (chunk_of_type ty) m (.Vptr b (POfs.add sp (POfs.repr (8 + k))))
+    else none
+
+/-- The register of the result. A signature without a result counts as an
+    integer one. -/
+def outcome (sg : Signature) : Preg :=
   match loc_external_result sg with
-  | .One (.IR .RAX) => true
-  | _ => false
+  | .One r => r
+  | .Twolong _ _ => .IR .RAX
+
+theorem outcome_cases (sg : Signature) :
+    loc_external_result sg = .One (outcome sg) ∧ (outcome sg = .IR .RAX ∨ outcome sg = .FR .XMM0) := by
+  unfold outcome loc_external_result map_rpair loc_result loc_result_64
+  rw [if_pos (show Archi.ptr64 = true from rfl)]
+  cases proj_sig_res sg <;> first | exact ⟨rfl,.inl rfl⟩ | exact ⟨rfl,.inr rfl⟩
 
 /-- Results are numbers or undefined. -/
 def number : Val → Bool
-  | .Vint _ | .Vlong _ | .Vundef => true
-  | _ => false
+  | .Vptr _ _ => false
+  | _ => true
 
 /-- Arguments of the declared types, or undefined. -/
 def typed : List Val → List Typ → Bool
@@ -183,23 +213,25 @@ instance (sg : Signature) (rs : regset) (sp : Ptrofs) : Decidable (Ready sg rs s
     free part, nor the return address on top, nor the outermost one. -/
 def hidden (sp : Int) (i : Int) : Bool := decide (i < sp + 8 ∨ stackSize - 8 ≤ i)
 
-/-- Registers and memory after the call. -/
-def resumed (v ra : Val) (b : Block) (sp : Ptrofs) (rs : regset) (m : Mem) : Asm.State :=
+/-- Registers and memory after the call, with the result in register `d`. -/
+def resumed (d : Preg) (v ra : Val) (b : Block) (sp : Ptrofs) (rs : regset) (m : Mem) : Asm.State :=
   .State (Pregmap.set .PC ra (Pregmap.set (.IR .RSP) (.Vptr b (POfs.add sp (POfs.repr 8)))
-    (Pregmap.set (.IR .RAX) v (undef_caller_save_regs rs))))
+    (Pregmap.set d v (undef_caller_save_regs rs))))
     (forget b (fun i => decide (i < POfs.unsigned sp)) m)
 
 /-- A call, from the entry of the function to the return address. -/
 def answer (F : Meaning) (name : String) (sg : Signature) (rs : regset) (m : Mem) : Option (Asm.State × Trace) :=
-  match rs (.IR .RSP), places sg with
-  | .Vptr b sp, some regs =>
-    if Ready sg rs sp ∧ integral sg = true ∧ typed (regs.map fun r => rs (.IR r)) (proj_sig_args sg) = true then
-      match F name sg (regs.map fun r => rs (.IR r)) (forget b (hidden (POfs.unsigned sp)) m),
-          Mem.loadv Mptr m (.Vptr b sp) with
-      | some (v,t), some ra => if number v then some (resumed v ra b sp rs m,t) else none
-      | _, _ => none
-    else none
-  | _, _ => none
+  match rs (.IR .RSP) with
+  | .Vptr b sp =>
+    match (places sg).bind fun ps => ps.mapM (Place.read rs m b sp) with
+    | some vs =>
+      if Ready sg rs sp ∧ typed vs (proj_sig_args sg) = true then
+        match F name sg vs (forget b (hidden (POfs.unsigned sp)) m), Mem.loadv Mptr m (.Vptr b sp) with
+        | some (v,t), some ra => if number v then some (resumed (outcome sg) v ra b sp rs m,t) else none
+        | _, _ => none
+      else none
+    | none => none
+  | _ => none
 
 def tick (F : Meaning) (ge : genv) : Asm.State → Option (Asm.State × Trace)
   | .State rs m =>
@@ -272,23 +304,27 @@ theorem tick_inv {F : Meaning} {ge : genv} {rs : regset} {m : Mem} {s' : Asm.Sta
 
 theorem answer_inv {F : Meaning} {name : String} {sg : Signature} {rs : regset} {m : Mem} {s' : Asm.State}
     {t : Trace} (h : answer F name sg rs m = some (s',t)) :
-    ∃ b sp regs v ra, rs (.IR .RSP) = .Vptr b sp ∧ places sg = some regs ∧ Ready sg rs sp ∧ number v = true ∧
-      Val.has_type_list (regs.map fun r => rs (.IR r)) (proj_sig_args sg) ∧
-      F name sg (regs.map fun r => rs (.IR r)) (forget b (hidden (POfs.unsigned sp)) m) = some (v,t) ∧
-      Mem.loadv Mptr m (.Vptr b sp) = some ra ∧ s' = resumed v ra b sp rs m := by
+    ∃ b sp ps vs v ra, rs (.IR .RSP) = .Vptr b sp ∧ places sg = some ps ∧
+      ps.mapM (Place.read rs m b sp) = some vs ∧ Ready sg rs sp ∧ number v = true ∧
+      Val.has_type_list vs (proj_sig_args sg) ∧
+      F name sg vs (forget b (hidden (POfs.unsigned sp)) m) = some (v,t) ∧
+      Mem.loadv Mptr m (.Vptr b sp) = some ra ∧ s' = resumed (outcome sg) v ra b sp rs m := by
   unfold answer at h
   split at h
-  · next b sp regs hs hr =>
+  · next b sp hs =>
     split at h
-    · next ready =>
+    · next vs hr =>
+      obtain ⟨ps,hp,hr⟩ := Option.bind_eq_some_iff.mp hr
       split at h
-      · next v t' ra hv hl =>
-        by_cases hn : number v = true
-        · rw [if_pos hn] at h
-          cases h
-          exact ⟨b,sp,regs,v,ra,hs,hr,ready.1,hn,typed_iff.mp ready.2.2,hv,hl,rfl⟩
-        · rw [if_neg hn] at h
-          cases h
+      · next ready =>
+        split at h
+        · next v t' ra hv hl =>
+          split at h
+          · next hn =>
+            cases h
+            exact ⟨b,sp,ps,vs,v,ra,hs,hp,hr,ready.1,hn,typed_iff.mp ready.2,hv,hl,rfl⟩
+          · cases h
+        · cases h
       · cases h
     · cases h
   · cases h

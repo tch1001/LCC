@@ -26,6 +26,9 @@ def fixed : C.exp → Bool
 
 /-! ## The new objects -/
 
+/-- A type without a size, for an object that this pass does not make. -/
+def unsized : C.typ := .TFun (.TVoid []) none false []
+
 mutual
 /-- The types of the objects for the results of calls. -/
 def temps : C.exp → List C.typ
@@ -34,6 +37,7 @@ def temps : C.exp → List C.typ
   | .mk (.EConditional c a b) _ => temps b ++ (temps a ++ temps c)
   | .mk (.ECall f as) t =>
       temps f ++ (tempsList as ++ if isResult N (.mk (.ECall f as) t) then [t] else [])
+  | .mk (.ECompound ..) _ => [unsized]
   | _ => []
 
 def tempsList : List C.exp → List C.typ
@@ -193,10 +197,107 @@ def lowerProgram (p : C.program) : C.program := p.map fun g => match g.gdesc wit
   | .Gfundef f => { g with gdesc := .Gfundef (lower N base f) }
   | _ => g
 
+/-- The objects of the function are below `base`, and those for the results
+    have a size. -/
+def placed (f : C.fundef) : Bool :=
+  (frame f ++ nested f.fd_body).all (fun p => decide (p.1.stamp < base)) &&
+    (stmtTemps N f.fd_body).all fun t => (N.type t).isSome
+
+def lowerObject : Object → Object
+  | .function f => .function (lower N base f)
+  | o => o
+
+/-- The stamps in the declarations of a unit. -/
+def declarations (p : C.program) : List Nat := p.filterMap fun g => match g.gdesc with
+  | .Gdecl d => some d.id.stamp
+  | _ => none
+
+mutual
+/-- The same type, letter by letter. -/
+def equal : C.typ → C.typ → Bool
+  | .TVoid a, .TVoid b => a == b
+  | .TInt k a, .TInt l b => k == l && a == b
+  | .TFloat k a, .TFloat l b => k == l && a == b
+  | .TPtr t a, .TPtr u b => equal t u && a == b
+  | .TArray t n a, .TArray u m b => equal t u && n == m && a == b
+  | .TFun r none v a, .TFun s none w b => equal r s && v == w && a == b
+  | .TFun r (some ps) v a, .TFun s (some qs) w b => equal r s && equalParams ps qs && v == w && a == b
+  | .TNamed i a, .TNamed j b | .TStruct i a, .TStruct j b | .TUnion i a, .TUnion j b
+  | .TEnum i a, .TEnum j b => i == j && a == b
+  | _, _ => false
+
+def equalParams : List (C.ident × C.typ) → List (C.ident × C.typ) → Bool
+  | [], [] => true
+  | (i, t) :: ps, (j, u) :: qs => i == j && equal t u && equalParams ps qs
+  | _, _ => false
+end
+
+mutual
+theorem equal_eq : ∀ {t u : C.typ}, equal t u → t = u
+  | .TVoid a, u, h | .TInt k a, u, h | .TFloat k a, u, h | .TNamed i a, u, h | .TStruct i a, u, h
+  | .TUnion i a, u, h | .TEnum i a, u, h => by cases u <;> simp_all [equal]
+  | .TPtr t a, u, h => by
+      cases u <;> simp only [equal, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+      rw [equal_eq h.1, h.2]
+  | .TArray t n a, u, h => by
+      cases u <;> simp only [equal, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+      rw [equal_eq h.1.1, h.1.2, h.2]
+  | .TFun r none v a, u, h => by
+      rcases u with _ | _ | _ | _ | _ | ⟨s, _ | qs, w, b⟩ | _ | _ | _ | _ <;>
+        simp only [equal, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+      rw [equal_eq h.1.1, h.1.2, h.2]
+  | .TFun r (some ps) v a, u, h => by
+      rcases u with _ | _ | _ | _ | _ | ⟨s, _ | qs, w, b⟩ | _ | _ | _ | _ <;>
+        simp only [equal, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+      rw [equal_eq h.1.1.1, equalParams_eq h.1.1.2, h.1.2, h.2]
+
+theorem equalParams_eq : ∀ {ps qs : List (C.ident × C.typ)}, equalParams ps qs → ps = qs
+  | [], [], _ => rfl
+  | [], _ :: _, h | _ :: _, [], h => by simp [equalParams] at h
+  | (i, t) :: ps, (j, u) :: qs, h => by
+      simp only [equalParams, Bool.and_eq_true, beq_iff_eq] at h
+      rw [h.1.1, equal_eq h.1.2, equalParams_eq h.2]
+end
+
+def equalUses : List (Option (C.ident × C.typ)) → List (Option (C.ident × C.typ)) → Bool
+  | [], [] => true
+  | none :: us, none :: vs => equalUses us vs
+  | some (i, t) :: us, some (j, u) :: vs => i == j && equal t u && equalUses us vs
+  | _, _ => false
+
+theorem equalUses_eq : ∀ {us vs : List (Option (C.ident × C.typ))}, equalUses us vs → us = vs
+  | [], [], _ => rfl
+  | none :: us, none :: vs, h => by rw [equalUses_eq (us := us) (vs := vs) h]
+  | some (i, t) :: us, some (j, u) :: vs, h => by
+      simp only [equalUses, Bool.and_eq_true, beq_iff_eq] at h
+      rw [h.1.1, equal_eq h.1.2, equalUses_eq h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [equalUses] at h
+  | none :: _, some _ :: _, h | some _ :: _, none :: _, h => by simp [equalUses] at h
+
+/-- The mentions of builtin functions without a declaration, as in `builtins`. -/
+def builtinUses (used : List (C.ident × C.typ)) (seen : List Nat) : List (Option (C.ident × C.typ)) :=
+  builtinNames.map fun x => used.find? fun (id, _) => id.name == x && !seen.contains id.stamp
+
+/-- The normal form has the same names, literals and external functions, and
+    the new objects have stamps and sizes. `os` are the definitions of `p`. -/
+def fits (p : C.program) (os : List Object) : Bool :=
+  let all := os ++ externals p os
+  let used := os.flatMap Object.mentions
+  let used' := (os.map (lowerObject N base)).flatMap Object.mentions
+  all.all (fun o => decide (o.stamp < base)) && (functions p).all (placed N base) &&
+    ((all.map (lowerObject N base)).flatMap objectLiterals).eraseDups ==
+      (all.flatMap objectLiterals).eraseDups &&
+    ((declarations p).all fun i =>
+      (used'.map (·.1.stamp)).contains i == (used.map (·.1.stamp)).contains i) &&
+    let seen := (os ++ imported (used.map (·.1.stamp)) (os.map Object.stamp) p).map Object.stamp
+    equalUses (builtinUses used' seen) (builtinUses used seen)
+
 /-- The unit from Elab in normal form. -/
 def normal (p : C.program) (N₀ : Names := {}) : Option C.program := do
   let q := hide (← names p N₀) p
-  return lowerProgram (← names q N₀) (top q) q
+  let N ← names q N₀
+  guard (fits N (top q) q (← objects q))
+  return lowerProgram N (top q) q
 
 /-- The driver's output is this normal form, up to the differences that
     `Objects.validate` allows. -/
