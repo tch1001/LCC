@@ -1,8 +1,8 @@
 /-
   The memory of the running program during a full expression, and the
   cells of the rules. The world `w` relates the memories at the start.
-  Since then only contents have changed, and blocks were created that are
-  dead by now.
+  Since then only contents have changed, and blocks were created. The
+  typed memory `M` at the end has the permissions of all of them.
 -/
 import LCC.Cfrontend.C2CObjectContext
 
@@ -13,66 +13,65 @@ open Mem (perm valid_block Renaming)
 /-- A typed memory, a memory of the program and a renaming of blocks. -/
 abbrev World := Cparser.CSemantics.Objects.World
 
-/-- The memory `m` has the contents σ, with block numbers mapped by `j`.
-    `N` bounds the numbers of the rules. -/
-structure Realizes (w : World) (j : Val.Meminj) (σ : Cells) (m : Mem) : Prop where
+/-- The memory `m` has the contents σ, with block numbers mapped by `j`. -/
+structure Realizes (M : Mem) (w : World) (j : Val.Meminj) (σ : Cells) (m : Mem) : Prop where
   ren : Renaming j
   incr : inject_incr w.map j
   fresh : ∀ {b b' d}, w.map b = none → j b = some (b', d) →
     ¬ valid_block w.left b ∧ ¬ valid_block w.right b'
   valid : ∀ {b b' d}, j b = some (b', d) → valid_block m b'
   right : ∀ {b}, valid_block w.right b → valid_block m b
-  keeps : ∀ {b o k p}, valid_block w.right b → perm w.right b o k p → perm m b o k p
-  inv : ∀ {b b' o k p}, w.map b = some (b', 0) → perm m b' o k p →
-    perm w.left b o k p ∨ ¬ perm w.left b o .Max .Nonempty
-  read : ∀ {b b' o}, w.map b = some (b', 0) → perm w.left b o .Cur .Readable →
+  keeps : ∀ {b n}, valid_block w.right b → Mem.Owns w.right b n → Mem.Owns m b n
+  perm : ∀ {b b' o k p}, j b = some (b', 0) → Mem.perm M b o k p → Mem.perm m b' o k p
+  inv : ∀ {b b' o k p}, j b = some (b', 0) → Mem.perm m b' o k p →
+    Mem.perm M b o k p ∨ ¬ Mem.perm M b o .Max .Nonempty
+  read : ∀ {b b' o}, j b = some (b', 0) → Mem.perm M b o .Cur .Readable →
     memval_inject j (σ b o) (contents m b' o)
 
-variable {w : World} {j : Val.Meminj} {σ σ' : Cells} {m m' : Mem} {b b' : Block}
+variable {M : Mem} {w : World} {j : Val.Meminj} {σ σ' : Cells} {m m' : Mem} {b b' : Block}
 
 theorem add_zero (o : Ptrofs) : POfs.add o (POfs.repr 0) = o := by
   simp [POfs.add, POfs.repr, I64.add, I64.repr]
 
 /-- The start of a full expression, in any cells with the contents of the
     old blocks. -/
-theorem start (w : World) {σ : Cells}
+theorem start (w : World) {σ : Cells} (hM : Grows w.left M)
     (hσ : ∀ b o, valid_block w.left b → σ b o = contents w.left b o) :
-    Realizes w w.map σ w.right where
+    Realizes M w w.map σ w.right where
   ren := w.ren
   incr := fun _ _ _ h => h
   fresh h k := by rw [h] at k; contradiction
   valid h := Mem.valid_block_inject_2 h w.inj
   right h := h
   keeps _ h := h
+  perm h hp := by
+    simpa using Mem.perm_inject h w.inj ((hM.perm_iff (Mem.valid_block_inject_1 h w.inj)).mp hp)
   inv h hp := by
+    simp only [hM.perm_iff (Mem.valid_block_inject_1 h w.inj)]
     have := w.inj.mi_perm_inv _ _ _ _ _ _ h (by simpa using hp)
     simpa using this
   read h hp := by
+    replace hp := (hM.perm_iff (Mem.valid_block_inject_1 h w.inj)).mp hp
     rw [hσ _ _ (Mem.perm_valid_block _ _ _ _ _ hp)]
     simpa [contents] using w.inj.mi_inj.mi_memval _ _ _ _ h hp
 
 namespace Realizes
 
-theorem old (h : Realizes w j σ m) (hj : j b = some (b', 0)) (hv : valid_block w.left b) :
+theorem old (h : Realizes M w j σ m) (hj : j b = some (b', 0)) (hv : valid_block w.left b) :
     w.map b = some (b', 0) := by
   cases hm : w.map b with
   | none => exact absurd hv (h.fresh hm hj).1
   | some x => rcases x with ⟨c, d⟩; rw [h.incr _ _ _ hm] at hj; cases hj; rfl
 
-theorem perm (h : Realizes w j σ m) (hj : j b = some (b', 0)) {o : Int} {k : PermKind}
-    {p : Permission} (hp : Mem.perm w.left b o k p) : Mem.perm m b' o k p := by
-  have hm := h.old hj (Mem.perm_valid_block _ _ _ _ _ hp)
-  exact h.keeps (Mem.valid_block_inject_2 hm w.inj) (by simpa using Mem.perm_inject hm w.inj hp)
-
-theorem range (h : Realizes w j σ m) (hj : j b = some (b', 0)) {lo hi : Int} {k : PermKind}
-    {p : Permission} (hp : Mem.range_perm w.left b lo hi k p) : Mem.range_perm m b' lo hi k p :=
+theorem range (h : Realizes M w j σ m) (hj : j b = some (b', 0)) {lo hi : Int} {k : PermKind}
+    {p : Permission} (hp : Mem.range_perm M b lo hi k p) : Mem.range_perm m b' lo hi k p :=
   fun o ho => h.perm hj (hp o ho)
 
-theorem access (h : Realizes w j σ m) (hj : j b = some (b', 0)) {c : MemoryChunk} {o : Int}
-    {p : Permission} (hp : Mem.valid_access w.left c b o p) : Mem.valid_access m c b' o p :=
+theorem access (h : Realizes M w j σ m) (hj : j b = some (b', 0)) {c : MemoryChunk} {o : Int}
+    {p : Permission} (hp : Mem.valid_access M c b o p) : Mem.valid_access m c b' o p :=
   ⟨h.range hj hp.1, hp.2⟩
 
-theorem pointer (h : Realizes w j σ m) {o : Ptrofs} {v : Val}
+theorem pointer (h : Realizes M w j σ m) {o : Ptrofs} {v : Val}
     (hv : Val.inject j (.Vptr b o) v) : ∃ b', v = .Vptr b' o ∧ j b = some (b', 0) := by
   cases hv with
   | inject_ptr _ _ b' _ d hj he =>
@@ -82,14 +81,14 @@ theorem pointer (h : Realizes w j σ m) {o : Ptrofs} {v : Val}
 theorem ptr (hj : j b = some (b', 0)) (o : Ptrofs) : Val.inject j (.Vptr b o) (.Vptr b' o) :=
   .inject_ptr b o b' o 0 hj (add_zero o).symm
 
-theorem bytes (h : Realizes w j σ m) (hj : j b = some (b', 0)) {n : Nat} {o : Int}
-    (hp : Mem.range_perm w.left b o (o + n) .Cur .Readable) :
+theorem bytes (h : Realizes M w j σ m) (hj : j b = some (b', 0)) {n : Nat} {o : Int}
+    (hp : Mem.range_perm M b o (o + n) .Cur .Readable) :
     ListForall2 (memval_inject j) (Objects.bytes n o (σ b))
       (Mem.getN n o (PMap.get b' m.mem_contents)) := by
   rw [getN_bytes]
   refine bytes_inject (fun i h₁ h₂ => ?_) fun _ _ _ h => h
   have hp := hp i ⟨h₁, h₂⟩
-  exact h.read (h.old hj (Mem.perm_valid_block _ _ _ _ _ hp)) hp
+  exact h.read hj hp
 
 private theorem forall2_length {α β} {P : α → β → Prop} {xs : List α} {ys : List β}
     (h : ListForall2 P xs ys) : xs.length = ys.length := by
@@ -107,22 +106,23 @@ private theorem forall2_get {xs ys : List Memval} (h : ListForall2 (memval_injec
     | succ n => simpa using ih n
 
 /-- Corresponding bytes are written on both sides. -/
-theorem put (h : Realizes w j σ m) (hj : j b = some (b', 0)) {o : Int} {xs ys : List Memval}
+theorem put (h : Realizes M w j σ m) (hj : j b = some (b', 0)) {o : Int} {xs ys : List Memval}
     (hx : ListForall2 (memval_inject j) xs ys) (hc : contents m' = Objects.put (contents m) b' o ys)
     (ha : m'.mem_access = m.mem_access) (hn : m'.nextblock = m.nextblock) :
-    Realizes w j (Objects.put σ b o xs) m' := by
+    Realizes M w j (Objects.put σ b o xs) m' := by
   have hp : ∀ {c i k p}, Mem.perm m' c i k p ↔ Mem.perm m c i k p := by
     intro c i k p; unfold Mem.perm; rw [ha]
   have hv : ∀ {c}, valid_block m' c ↔ valid_block m c := by
     intro c; unfold valid_block; rw [hn]
   refine ⟨h.ren, h.incr, h.fresh, fun k => hv.mpr (h.valid k), fun k => hv.mpr (h.right k),
-    fun k k' => hp.mpr (h.keeps k k'), fun k k' => h.inv k (hp.mp k'), fun {c c' i} k k' => ?_⟩
+    fun k k' => (h.keeps k k').of_iff fun _ _ _ => hp, fun k k' => hp.mpr (h.perm k k'), fun k k' => h.inv k (hp.mp k'),
+    fun {c c' i} k k' => ?_⟩
   rw [hc]
   simp only [Objects.put, forall2_length hx]
   have he : c = b ↔ c' = b' := by
     constructor
-    · rintro rfl; have := (h.incr _ _ _ k).symm.trans hj; cases this; rfl
-    · rintro rfl; exact h.ren.inj (h.incr _ _ _ k) hj
+    · rintro rfl; have := k.symm.trans hj; cases this; rfl
+    · rintro rfl; exact h.ren.inj k hj
   by_cases hr : c = b ∧ o ≤ i ∧ i < o + ys.length
   · rw [if_pos hr, if_pos ⟨he.mp hr.1, hr.2⟩]
     exact forall2_get hx _
@@ -131,41 +131,41 @@ theorem put (h : Realizes w j σ m) (hj : j b = some (b', 0)) {o : Int} {xs ys :
 
 /-! ## Operators -/
 
-theorem valid_pointer (h : Realizes w j σ m) (b : Block) (ofs : Ptrofs) (c : Block) (d : Int)
-    (hj : j b = some (c, d)) (hp : Mem.valid_pointer w.left b (POfs.unsigned ofs) = true) :
+theorem valid_pointer (h : Realizes M w j σ m) (b : Block) (ofs : Ptrofs) (c : Block) (d : Int)
+    (hj : j b = some (c, d)) (hp : Mem.valid_pointer M b (POfs.unsigned ofs) = true) :
     Mem.valid_pointer m c (POfs.unsigned (POfs.add ofs (POfs.repr d))) = true := by
   cases h.ren.delta hj
   rw [add_zero]
   exact (Mem.valid_pointer_nonempty_perm _ _ _).mpr
     (h.perm hj ((Mem.valid_pointer_nonempty_perm _ _ _).mp hp))
 
-theorem weak_pointer (h : Realizes w j σ m) (b : Block) (ofs : Ptrofs) (c : Block) (d : Int)
-    (hj : j b = some (c, d)) (hp : Mem.weak_valid_pointer w.left b (POfs.unsigned ofs) = true) :
+theorem weak_pointer (h : Realizes M w j σ m) (b : Block) (ofs : Ptrofs) (c : Block) (d : Int)
+    (hj : j b = some (c, d)) (hp : Mem.weak_valid_pointer M b (POfs.unsigned ofs) = true) :
     Mem.weak_valid_pointer m c (POfs.unsigned (POfs.add ofs (POfs.repr d))) = true := by
   cases h.ren.delta hj
   rw [add_zero]
-  have k : ∀ i, Mem.valid_pointer w.left b i = true → Mem.valid_pointer m c i = true := fun i hi =>
+  have k : ∀ i, Mem.valid_pointer M b i = true → Mem.valid_pointer m c i = true := fun i hi =>
     (Mem.valid_pointer_nonempty_perm _ _ _).mpr
       (h.perm hj ((Mem.valid_pointer_nonempty_perm _ _ _).mp hi))
   rw [Mem.weak_valid_pointer_spec] at hp ⊢
   exact hp.imp (k _) (k _)
 
-theorem cast (h : Realizes w j σ m) {v v' u : Val} {s t : Ctypes.type} (hv : Val.inject j v v')
-    (hs : sem_cast v s t w.left = some u) : ∃ u', sem_cast v' s t m = some u' ∧ Val.inject j u u' :=
+theorem cast (h : Realizes M w j σ m) {v v' u : Val} {s t : Ctypes.type} (hv : Val.inject j v v')
+    (hs : sem_cast v s t M = some u) : ∃ u', sem_cast v' s t m = some u' ∧ Val.inject j u u' :=
   sem_cast_inj j _ _ h.weak_pointer _ _ _ _ _ hs hv
 
-theorem truth (h : Realizes w j σ m) {v v' : Val} {t : Ctypes.type} {c : Bool}
-    (hv : Val.inject j v v') (hs : bool_val v t w.left = some c) : bool_val v' t m = some c :=
+theorem truth (h : Realizes M w j σ m) {v v' : Val} {t : Ctypes.type} {c : Bool}
+    (hv : Val.inject j v v') (hs : bool_val v t M = some c) : bool_val v' t m = some c :=
   bool_val_inj j _ _ h.weak_pointer _ _ _ _ hs hv
 
-theorem unary (h : Realizes w j σ m) {v v' u : Val} {op : unary_operation} {t : Ctypes.type}
-    (hv : Val.inject j v v') (hs : sem_unary_operation op v t w.left = some u) :
+theorem unary (h : Realizes M w j σ m) {v v' u : Val} {op : unary_operation} {t : Ctypes.type}
+    (hv : Val.inject j v v') (hs : sem_unary_operation op v t M = some u) :
     ∃ u', sem_unary_operation op v' t m = some u' ∧ Val.inject j u u' :=
   sem_unary_operation_inj j _ _ h.weak_pointer _ _ _ _ _ hs hv
 
-theorem binary (h : Realizes w j σ m) {v v' x x' u : Val} {ce : composite_env}
+theorem binary (h : Realizes M w j σ m) {v v' x x' u : Val} {ce : composite_env}
     {op : binary_operation} {s t : Ctypes.type} (hv : Val.inject j v v') (hx : Val.inject j x x')
-    (hs : sem_binary_operation ce op v s x t w.left = some u) :
+    (hs : sem_binary_operation ce op v s x t M = some u) :
     ∃ u', sem_binary_operation ce op v' s x' t m = some u' ∧ Val.inject j u u' := by
   refine sem_binary_operation_inj j _ _ h.valid_pointer h.weak_pointer ?_ ?_ _ _ _ _ _ _ _ _ _ hs hv hx
   · intro b ofs c d hj _
@@ -188,9 +188,9 @@ variable {ge : genv} {ty : Ctypes.type} {o : Ptrofs} {f : bitfield} {v v' x : Va
 def Still (ge : genv) : Prop := ∀ b, Genv.block_is_volatile ge.genv_genv b = false
 
 /-- The carrier of a bit-field has the same number on both sides. -/
-theorem carrier (h : Realizes w j σ m) (hj : j b = some (b', 0)) {sz : intsize} {c : Int32}
+theorem carrier (h : Realizes M w j σ m) (hj : j b = some (b', 0)) {sz : intsize} {c : Int32}
     (h₁ : POfs.unsigned o + size_chunk (chunk_for_carrier sz) ≤ I64.modulus)
-    (h₂ : Mem.valid_access w.left (chunk_for_carrier sz) b (POfs.unsigned o) .Readable) (h₃ : Carries σ b o sz c) :
+    (h₂ : Mem.valid_access M (chunk_for_carrier sz) b (POfs.unsigned o) .Readable) (h₃ : Carries σ b o sz c) :
     Mem.loadv (chunk_for_carrier sz) m (.Vptr b' o) = some (.Vint c) := by
   have ha := h.access hj h₂
   simp only [Mem.loadv, if_pos h₁, Mem.load, if_pos ha, Option.some.injEq]
@@ -201,7 +201,7 @@ theorem carrier (h : Realizes w j σ m) (hj : j b = some (b', 0)) {sz : intsize}
   cases hi
   rfl
 
-theorem fetch (h : Realizes w j σ m) (hq : Still ge) (hf : Fetch w.left ty σ b o f v X) (hj : j b = some (b', 0)) :
+theorem fetch (h : Realizes M w j σ m) (hq : Still ge) (hf : Fetch M ty σ b o f v X) (hj : j b = some (b', 0)) :
     ∃ v', deref_loc ge ty m b' o f E0 v' ∧ Val.inject j v v' ∧
       ∀ t u, deref_loc ge ty m b' o f t u → t = E0 ∧ u = v' := by
   cases hf with
@@ -248,9 +248,9 @@ theorem fetch (h : Realizes w j σ m) (hq : Still ge) (hf : Fetch w.left ty σ b
       cases hu with
       | load_bitfield_intro _ _ _ _ _ _ _ _ _ _ _ _ _ hl' => cases hl.symm.trans hl'; exact ⟨rfl, rfl⟩
 
-theorem store (h : Realizes w j σ m) (hq : Still ge) (hs : Store w.left ge.genv_cenv ty σ b o f v x σ' X W)
+theorem store (h : Realizes M w j σ m) (hq : Still ge) (hs : Store M ge.genv_cenv ty σ b o f v x σ' X W)
     (hj : j b = some (b', 0)) (hv : Val.inject j v v') :
-    ∃ m' x', assign_loc ge ty m b' o f v' E0 m' x' ∧ Val.inject j x x' ∧ Realizes w j σ' m' ∧
+    ∃ m' x', assign_loc ge ty m b' o f v' E0 m' x' ∧ Val.inject j x x' ∧ Realizes M w j σ' m' ∧
       ∀ t m₁ u, assign_loc ge ty m b' o f v' t m₁ u → t = E0 ∧ m₁ = m' ∧ u = x' := by
   cases hs with
   | value chunk _ h₁ h₃ h₄ =>

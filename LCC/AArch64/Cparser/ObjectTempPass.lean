@@ -4,7 +4,7 @@
   Expressions with structure results and compound literals, and their normal
   form. `pass_sim` is the simulation.
 -/
-import LCC.AArch64.Cparser.ObjectTempLiteral
+import LCC.AArch64.Cparser.ObjectTempScatter
 
 open LCC LCC.Cparser LCC.Cparser.CSemantics
 variable [abi : LCC.AArch64.ABI]
@@ -44,6 +44,73 @@ theorem plain_sim {op : C.binary_operator} {a b : C.exp} {u t : C.typ} (h : CtxT
     (fun w' X hw => sb tb htb w' hw.toExt (hR.fst.later h hw (Sites.apart h (.inr (Nat.le_refl _)))))
     snd_sites fst_sites
 
+theorem spot_parts {N : Names} : ∀ {e : C.exp} {q : Ptrofs}, spot N origin.stamp e = some q → parts e
+  | .mk (.EVar id) _, q, h => by
+      simp only [spot] at h
+      split at h
+      · rename_i hi; exact hi
+      · contradiction
+  | .mk (.EUnop op e) _, q, h => by
+      cases op with
+      | Odot f =>
+        simp only [spot] at h
+        split at h
+        · rename_i ho _; exact spot_parts (e := e) ho
+        · contradiction
+      | _ => simp [spot] at h
+  | .mk (.EBinop op e i u) _, q, h => by
+      cases op with
+      | Oindex =>
+        rcases i with ⟨d, ti⟩
+        cases d with
+        | EConst c => cases c with
+          | CInt n k w =>
+            simp only [spot] at h
+            split at h
+            · rename_i ho _ _; simp only [parts, spot_parts ho, Bool.and_self]
+            · contradiction
+          | _ => simp [spot] at h
+        | _ => simp [spot] at h
+      | _ => simp [spot] at h
+  | .mk (.EConst _) _, _, h | .mk (.ESizeof _) _, _, h | .mk (.EAlignof _) _, _, h
+  | .mk (.ECast _ _) _, _, h | .mk (.EConditional _ _ _) _, _, h | .mk (.ECall _ _) _, _, h
+  | .mk (.ECompound _ _) _, _, h => by simp [spot] at h
+
+/-- A literal in the initializer of a literal. -/
+theorem inner_sim {σ : C.ident} {b b' : Block} {n : Int} (h : CtxT w Γ Γ') (hk : Known w Γ Γ' σ b b' n)
+    {path e : C.exp} {es : List C.exp} (hin : inner Γ.names path e = some es) :
+    SimT no S w Same (initial Γ (Ctx.only Γ b n) w.left path (.Init_single e))
+      (Objects.perform Γ' (es.map (redirect (into σ))) w.right) := by
+  have T : Named w Γ Γ' origin.stamp b b' (into σ) :=
+    ⟨h, hk.maps, into_etyp, fun p q hq m => by
+      rw [into_eval (Γ₁ := alone Γ.names b' n) (Γ₂ := Γ') h.names.symm (by rw [alone_find, hk.find]) p (spot_parts hq)]
+      exact spot_eval (Γ := alone Γ.names b' n) (alone_find ..) hq m,
+      fun i c _ hc e => hk.others i (e ▸ hc), fun l c hc e => hk.strings l (e ▸ hc)⟩
+  intro o ho
+  simp only [initial] at ho
+  obtain ⟨s, hs, ho⟩ := Option.bind_eq_some_iff.mp ho
+  obtain ⟨tc, _, ho⟩ := Option.bind_eq_some_iff.mp ho
+  obtain ⟨⟨j, _, Y⟩, h₁, ho⟩ := Option.bind_eq_some_iff.mp ho
+  cases ho
+  obtain ⟨q, hq⟩ : ∃ q, spot Γ.names origin.stamp path = some q := by
+    have hl := hin
+    unfold inner scatter gets at hl
+    split at hl
+    case h_2 => cases hl
+    rename_i hg
+    cases hg
+    split at hl
+    case isFalse => cases hl
+    rename_i hc
+    simp only [Bool.and_eq_true, laid] at hc
+    obtain ⟨-, hal⟩ := hc
+    split at hal
+    · exact ⟨_, by assumption⟩
+    · cases hal
+  rw [spot_eval (Γ := Ctx.only Γ b n) (only_find Γ b n) hq w.left] at h₁
+  obtain ⟨m₁', X', hrun, u, hu, -, hl₁, hr₁, hX⟩ := literal_world T hin hq hs h₁
+  exact ⟨_, hrun, u, .of hu, hl₁, hr₁, hX, rfl⟩
+
 mutual
 /-- An expression and its normal form. -/
 theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w Γ Γ' →
@@ -72,16 +139,24 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
         ⟨_, _, Nat.le_refl _, by omega, hσ, rfl⟩
       obtain ⟨u, hu, h₁, h₂, h₃⟩ := partner (S := Sites Γ' base (k + (initTemps Γ.names (.mk (.EVar origin) t) i).length) 1)
         (X := []) (n := Γ.names.size ct) hv (h.valid _ _ hσ) (h.own _ _ hσ) hself
-      revert h₁ h₃ hu
-      change Into _ _ w u → _ → _ → Fits _ (match Mem.alloc w.left 0 (Γ.names.size ct) with
+      have hnew : (∀ i, Γ.find i ≠ some (Mem.alloc w.left 0 (Γ.names.size ct)).2) ∧
+          ∀ l, Γ.layout.literal l ≠ some (Mem.alloc w.left 0 (Γ.names.size ct)).2 := by
+        have hf := Mem.fresh_block_alloc _ _ _ _ _ (rfl : Mem.alloc w.left 0 (Γ.names.size ct) = (_, _))
+        refine ⟨fun i hi => hf ?_, fun l hl => hf ?_⟩
+        · obtain ⟨_, _, hb⟩ := h.find _ _ hi
+          exact Mem.valid_block_inject_1 hb w.inj
+        · obtain ⟨_, _, hb⟩ := h.literal _ _ hl
+          exact Mem.valid_block_inject_1 hb w.inj
+      revert h₁ h₃ hu hnew
+      change Into _ _ w u → _ → _ → _ → Fits _ (match Mem.alloc w.left 0 (Γ.names.size ct) with
         | (m, b) => _) _
       generalize Mem.alloc w.left 0 (Γ.names.size ct) = q
       obtain ⟨m, b⟩ := q
-      intro hu h₁ h₃
+      intro hu h₁ h₃ hnew
       dsimp only at h₁ h₃ hu ⊢
       subst h₁
-      have hk : Known u Γ' (site base (k + (initTemps Γ.names (.mk (.EVar origin) t) i).length)) b σ
-          (Γ.names.size ct) := ⟨h₃, hσ⟩
+      have hk : Known u Γ Γ' (site base (k + (initTemps Γ.names (.mk (.EVar origin) t) i).length)) b σ
+          (Γ.names.size ct) := ⟨h₃, hσ, hnew.1, hnew.2⟩
       intro o ho
       obtain ⟨⟨_, _, X⟩, hi, ho⟩ := Option.bind_eq_some_iff.mp ho
       cases ho
@@ -253,14 +328,19 @@ theorem passList_sim : ∀ (as : List C.exp) (ts : List Ctypes.type) (k : Nat) (
 
 /-- The assignments of an initializer to a new object. -/
 theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx) {σ : C.ident}
-    {b b' : Block} {n : Int}, CtxT w Γ Γ' → Known w Γ' σ b b' n → parts path →
+    {b b' : Block} {n : Int}, CtxT w Γ Γ' → Known w Γ Γ' σ b b' n → parts path →
     Ready w Γ' base k (initTemps Γ.names path i) →
       SimT no (Sites Γ' base k (initTemps Γ.names path i).length) w Same
         (initial Γ (Ctx.only Γ b n) w.left path i)
         (Objects.perform Γ' (passInit Γ.names base k σ path i) w.right)
   | .Init_single e, path, k, w, Γ, Γ', σ, b, b', n, h, hk, hp, hR => by
-      simp only [initTemps] at hR ⊢
-      simp only [initial, passInit]
+      cases hin : inner Γ.names path e with
+      | some es =>
+        simp only [initTemps, passInit, hin]
+        exact inner_sim h hk hin
+      | none =>
+      simp only [initTemps, hin, Option.isSome_none, Bool.false_eq_true, if_false] at hR ⊢
+      simp only [initial, passInit, hin]
       refine Fits.step' fun s hs => Fits.step' fun tb htb => ?_
       have hs : Γ.names.type path.etyp = some s := hs
       have key : SimT no (Sites Γ' base k (temps Γ.names e).length) w ItemRel
@@ -329,7 +409,7 @@ theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ 
         · exact .none
 
 theorem elements_sim : ∀ (is : List C.init) (path : C.exp) (t : C.typ) (l j k : Nat) (w : World) (Γ Γ' : Ctx)
-    {σ : C.ident} {b b' : Block} {n : Int}, CtxT w Γ Γ' → Known w Γ' σ b b' n → parts path →
+    {σ : C.ident} {b b' : Block} {n : Int}, CtxT w Γ Γ' → Known w Γ Γ' σ b b' n → parts path →
     Ready w Γ' base k (elementsTemps Γ.names path t l j is) →
       SimT no (Sites Γ' base k (elementsTemps Γ.names path t l j is).length) w Same
         (elements Γ (Ctx.only Γ b n) w.left path t l j is)
@@ -349,14 +429,14 @@ theorem elements_sim : ∀ (is : List C.init) (path : C.exp) (t : C.typ) (l j k 
       simp only [elementsTemps] at hR ⊢
       simp only [elements, passElements]
       refine Fits.step' fun _ _ => ?_
-      exact perform_then (xs := initTemps Γ.names (index path j t) i) (ys := elementsTemps Γ.names path t l (j + 1) is)
+      exact perform_then (ys := initTemps Γ.names (index path j t) i) (xs := elementsTemps Γ.names path t l (j + 1) is)
         (q := fun m => elements Γ (Ctx.only Γ b n) m path t l (j + 1) is) h
-        (initial_sim i _ k w Γ Γ' h hk (parts_index hp j t) hR.fst)
+        (initial_sim i _ _ w Γ Γ' h hk (parts_index hp j t) hR.snd)
         (fun u X hu => elements_sim is path t l (j + 1) _ u Γ Γ' (h.mono hu.toExt) (hk.mono hu.toExt) hp
-          (hR.snd.later h hu (Sites.apart h (.inl (Nat.le_refl _)))))
+          (hR.fst.later h hu (Sites.apart h (.inr (Nat.le_refl _)))))
 
 theorem fields_sim : ∀ (fs : List (C.field × C.init)) (path : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx)
-    {σ : C.ident} {b b' : Block} {n : Int}, CtxT w Γ Γ' → Known w Γ' σ b b' n → parts path →
+    {σ : C.ident} {b b' : Block} {n : Int}, CtxT w Γ Γ' → Known w Γ Γ' σ b b' n → parts path →
     Ready w Γ' base k (fieldsTemps Γ.names path fs) →
       SimT no (Sites Γ' base k (fieldsTemps Γ.names path fs).length) w Same
         (fields Γ (Ctx.only Γ b n) w.left path fs)
@@ -366,11 +446,11 @@ theorem fields_sim : ∀ (fs : List (C.field × C.init)) (path : C.exp) (k : Nat
   | (f, i) :: fs, path, k, w, Γ, Γ', σ, b, b', n, h, hk, hp, hR => by
       simp only [fieldsTemps] at hR ⊢
       simp only [fields, passFields]
-      exact perform_then (xs := initTemps Γ.names (dot path f) i) (ys := fieldsTemps Γ.names path fs)
+      exact perform_then (ys := initTemps Γ.names (dot path f) i) (xs := fieldsTemps Γ.names path fs)
         (q := fun m => fields Γ (Ctx.only Γ b n) m path fs) h
-        (initial_sim i _ k w Γ Γ' h hk (parts_dot hp f) hR.fst)
+        (initial_sim i _ _ w Γ Γ' h hk (parts_dot hp f) hR.snd)
         (fun u X hu => fields_sim fs path _ u Γ Γ' (h.mono hu.toExt) (hk.mono hu.toExt) hp
-          (hR.snd.later h hu (Sites.apart h (.inl (Nat.le_refl _)))))
+          (hR.fst.later h hu (Sites.apart h (.inr (Nat.le_refl _)))))
 end
 
 end LCC.AArch64.Cparser.CSemantics.Objects.Temp

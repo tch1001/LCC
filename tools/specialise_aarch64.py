@@ -547,7 +547,7 @@ C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2C
     C2CObjectOrder C2CObjectTree C2CObjectReach C2CObjectMove C2CObjectWorld C2CObjectDen
     C2CObjectValue C2CObjectStmt C2CObjectJump C2CObjectUnitTree C2CObjectFrame
     C2CObjectFunction C2CObjectUnit C2CObjectProgram C2CObjectQuiet C2CTrace
-    C2CObjectWiden C2CObjectImports C2CObjectCalm""".split()
+    C2CObjectWiden C2CObjectImports C2CObjectCalm C2CObjectPlus""".split()
 IMPORTS |= {f"LCC.Cparser.{m}": f"import LCC.AArch64.Cparser.{m}" for m in TYPED}
 IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.Cfrontend.{m}" for m in C2C_PROOFS}
 IMPORTS["LCC.Cfrontend.SimplLocalsproof"] = "import LCC.AArch64.SimplLocalsproof"

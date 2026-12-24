@@ -110,13 +110,60 @@ theorem storebytes_contents {m m' : Mem} {b : Block} {o : Int} {vs : List Memval
   · cases h; exact contents_put rfl
   · contradiction
 
+/-! ## Memories with more blocks -/
+
+section
+open Mem (perm valid_block)
+
+/-- `m₁` has the blocks of `m` with their permissions, and perhaps more. -/
+structure Grows (m m₁ : Mem) : Prop where
+  next : Pos.le m.nextblock m₁.nextblock
+  access : ∀ b, valid_block m b → PMap.get b m₁.mem_access = PMap.get b m.mem_access
+
+namespace Grows
+variable {m m₁ m₂ : Mem} {b : Block} {o : Int} {k : PermKind} {p : Permission}
+
+theorem refl (m : Mem) : Grows m m := ⟨Pos.le_refl _, fun _ _ => rfl⟩
+
+theorem valid (h : Grows m m₁) (hb : valid_block m b) : valid_block m₁ b := Pos.lt_le_trans hb h.next
+
+theorem trans (h : Grows m m₁) (h₁ : Grows m₁ m₂) : Grows m m₂ :=
+  ⟨Pos.le_trans h.next h₁.next, fun b hb => (h₁.access b (h.valid hb)).trans (h.access b hb)⟩
+
+theorem perm_iff (h : Grows m m₁) (hb : valid_block m b) : perm m₁ b o k p ↔ perm m b o k p := by
+  unfold Mem.perm; rw [h.access b hb]
+
+theorem perm (h : Grows m m₁) (hp : Mem.perm m b o k p) : Mem.perm m₁ b o k p :=
+  (h.perm_iff (Mem.perm_valid_block _ _ _ _ _ hp)).mpr hp
+
+theorem range (h : Grows m m₁) {lo hi : Int} (hp : Mem.range_perm m b lo hi k p) : Mem.range_perm m₁ b lo hi k p :=
+  fun o ho => h.perm (hp o ho)
+
+theorem valid_access (h : Grows m m₁) {c : MemoryChunk} (hp : Mem.valid_access m c b o p) :
+    Mem.valid_access m₁ c b o p := ⟨h.range hp.1, hp.2⟩
+
+theorem pointer (h : Grows m m₁) (b : Block) (o : Int) (hp : Mem.valid_pointer m b o = true) : Mem.valid_pointer m₁ b o = true :=
+  (Mem.valid_pointer_nonempty_perm _ _ _).mpr (h.perm ((Mem.valid_pointer_nonempty_perm _ _ _).mp hp))
+
+/-- The contents may have changed. -/
+theorem of_access (hn : m₁.nextblock = m.nextblock) (ha : m₁.mem_access = m.mem_access) : Grows m m₁ :=
+  ⟨by rw [hn]; exact Pos.le_refl _, fun b _ => by rw [ha]⟩
+
+end Grows
+
+end
+
 /-! ## Access to an object -/
 
 /-- What stays fixed during a full expression. The typed memory at the
-    start gives the blocks and permissions. `find` gives the blocks of
-    names and `call` the effects of functions with their events. -/
+    end gives the blocks and permissions, since a call may create blocks
+    that stay, but takes no permissions away. No access is at the offset
+    `mark`: a footprint contains it for the blocks that a call creates.
+    `find` gives the blocks of names and `call` the effects of functions
+    with their events. -/
 structure Site where
   base : Mem
+  mark : Int
   env : composite_env
   find : Ident → Ctypes.type → Block → Prop
   call : Block → Ctypes.type → List Val → Cells → Val → Cells → Foot → Foot → Trace → Prop
@@ -241,15 +288,9 @@ theorem Store.frame (h : Store m ce ty σ b o f v w σ' X W) : ∀ c i, ¬ W c i
     have := sizeof_pos ce ty
     rw [if_neg (by rw [Int.toNat_of_nonneg this]; exact hn)]
 
-/-- Only objects of the start are written. -/
-theorem Store.old (h : Store m ce ty σ b o f v w σ' X W) : ∀ c i, W c i → Mem.valid_block m c := by
-  cases h with
-  | value _ _ _ _ ha | bits _ _ ha =>
-    rintro c i ⟨rfl, h₁, h₂⟩
-    exact Mem.perm_valid_block _ _ _ _ _ (ha.1 i ⟨h₁, h₂⟩)
-  | copy c q _ _ _ _ _ hw =>
-    rintro c i ⟨rfl, h₁, h₂⟩
-    exact Mem.perm_valid_block _ _ _ _ _ (hw i ⟨h₁, h₂⟩)
+/-- Nothing before the start of a block is written. -/
+theorem Store.low (h : Store m ce ty σ b o f v w σ' X W) : ∀ c i, W c i → 0 ≤ i := by
+  cases h <;> (rintro c i ⟨rfl, h₁, _⟩; exact Int.le_trans (I64.unsigned_range_2 o).1 h₁)
 
 theorem Store.cong (h : Store m ce ty σ b o f v w σ' X W) (ht : ∀ c i, X c i → τ c i = σ c i) :
     Store m ce ty τ b o f v w (merge W σ' τ) X W := by

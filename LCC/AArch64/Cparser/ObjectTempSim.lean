@@ -28,7 +28,7 @@ structure Ext (w u : World) : Prop where
   incr : ∀ {b b' d}, w.map b = some (b', d) → u.map b = some (b', d)
   left : ∀ {b}, valid_block w.left b → valid_block u.left b
   right : ∀ {b}, valid_block w.right b → valid_block u.right b
-  keeps : ∀ {b ofs k p}, valid_block w.right b → perm w.right b ofs k p → perm u.right b ofs k p
+  keeps : ∀ {b n}, valid_block w.right b → Mem.Owns w.right b n → Mem.Owns u.right b n
 
 theorem Ext.refl (w : World) : Ext w w := ⟨fun h => h, fun h => h, fun h => h, fun _ h => h⟩
 

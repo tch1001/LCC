@@ -23,13 +23,14 @@ open Csem Ctypes Csyntax Cop
 
 /-- The effect of a call depends only on the bytes it touches. -/
 structure Local (S : Site) : Prop where
+  mark : S.mark < 0
   sub : ∀ {b t vs σ v σ' X W T}, S.call b t vs σ v σ' X W T → ∀ c i, W c i → X c i
   frame : ∀ {b t vs σ v σ' X W T}, S.call b t vs σ v σ' X W T → ∀ c i, ¬ W c i → σ' c i = σ c i
   cong : ∀ {b t vs σ v σ' X W T}, S.call b t vs σ v σ' X W T → ∀ τ : Cells,
     (∀ c i, X c i → τ c i = σ c i) → S.call b t vs τ v (merge W σ' τ) X W T
 
 /-- Two evaluations, one after the other, create different blocks. -/
-def Split (S : Site) (W V : Foot) : Prop := ∀ b o, W b o → V b o → Mem.valid_block S.base b
+def Split (S : Site) (W V : Foot) : Prop := ∀ b, W b S.mark → ¬ V b S.mark
 
 /-- An expression in a value position, or in a place position with the
     bit-field that it denotes at its address. -/
