@@ -19,6 +19,13 @@ set_option linter.unusedSectionVars false
 COMMON = "AST Values Memdata Memory Linking Globalenvs Builtins0 Builtins Events Smallstep Behaviors Determinism".split()
 IMPORTS = {f"LCC.Common.{m}": f"import LCC.ARM.Upper.{m}" for m in COMMON}
 IMPORTS["LCC.X86.Builtins1"] = "import LCC.ARM.Upper.Builtins1"
+IMPORTS["LCC.X86.Op"] = "import LCC.ARM.Upper.Op"
+for m in ("LCC.X86.Machregs", "LCC.X86.Conventions1", "LCC.Backend.Conventions"):
+    IMPORTS[m] = "import LCC.ARM.Upper.Conventions"
+IMPORTS["LCC.Backend.Locations"] = "import LCC.ARM.Upper.LocationsOrder"
+IMPORTS |= {f"LCC.Backend.{m}": f"import LCC.ARM.Upper.{m}"
+            for m in """Registers RTL RTLtyping Liveness LTL Allocation XTL Splitting IRC
+                Regalloc""".split()}
 
 REGEXES = []
 
@@ -127,4 +134,70 @@ MODULES = {
     "Smallstep": {"source": "LCC/Common/Smallstep.lean"},
     "Behaviors": {"source": "LCC/Common/Behaviors.lean"},
     "Determinism": {"source": "LCC/Common/Determinism.lean"},
+    # Register maps are shared; the lemmas on values are not.
+    "Registers": {
+        "imports": ["LCC.Backend.Registers", "LCC.ARM.Upper.Values"],
+        "keep": """regmap_setres regs_lessdef regs_lessdef_regs set_reg_lessdef
+            set_res_lessdef""".split(),
+    },
+    "RTL": {},
+    "RTLtyping": {"edits": [("rw [tailcall_is_possible, List", "rw [tailcall_is_possible, ARM.tailcall_is_possible, List")]},
+    "Liveness": {},
+    "LocationsOrder": {
+        "source": "LCC/Backend/Locations.lean",
+        "imports": ["LCC.ARM.Upper.Conventions", "LCC.Lib.Ordered"],
+        "from": "/-! ## Total ordering over locations -/",
+    },
+    # The syntax of LTL and the functions on location sets are those of the
+    # backend; the semantics has the memories and environments of this copy.
+    "LTL": {
+        "drop": """node Instruction bblock code Function fundef program funsig locset call_regs
+            return_regs undef_caller_save_regs Stackframe reglist undef_regs destroyed_by_getstack
+            parent_locset successors_block""".split(),
+        "edits": [
+            ("import LCC.ARM.Upper.Conventions\n",
+             "import LCC.ARM.LTL\nimport LCC.ARM.Upper.LocationsOrder\n"),
+            ("\nnamespace LTL\n", """
+namespace LTL
+
+open LCC.ARM.LTL
+
+abbrev node := LCC.ARM.LTL.Node
+abbrev bblock := LCC.ARM.LTL.Block
+abbrev code := LCC.ARM.LTL.Code
+abbrev fundef := LCC.ARM.LTL.Fundef
+abbrev program := LCC.ARM.LTL.Program
+"""),
+        ],
+    },
+    "Allocation": {},
+    "Allocproof": {
+        "regexes": [*OFFSETS, (r"\[loc_argument_acceptable\]", "[loc_argument_acceptable, loc_argument_charact]")],
+        "edits": [
+            ("  case Vptr => simp [hptr] at hty\n", ""),
+            ("unfold loc_parameters\n", "unfold loc_parameters ARM.loc_parameters\n"),
+            ("[type_of_addressing, type_of_addressing_gen]", "[type_of_addressing]"),
+            ("simp [Val.longofwords, Val.hiword, I32.hi_ofwords]", "simp [Val.longofwords, Val.hiword, I64.hi_ofwords]"),
+            ("simp [Val.longofwords, Val.loword, I32.lo_ofwords]", "simp [Val.longofwords, Val.loword, I64.lo_ofwords]"),
+        ],
+    },
+    "XTL": {"edits": [("LCC.is_stack_reg r", "ARM.is_stack_reg r")]},
+    "Splitting": {},
+    "IRC": {
+        "cut": [("/-- Runtime representation of a `Machregs.mreg`",
+                 "/-- Runtime representation of an `AST.typ`"),
+                ("/-! ## Deterministic parity guards -/", "end IRC\n")],
+        "edits": [("/-- Runtime representation of an `AST.typ`. -/",
+                   "/-- Constant constructors, numbered in the order of `arm/Machregs.v`. -/\n"
+                   "def ovOfMreg (r : mreg) : OCamlValue := .imm (all_mregs.idxOf r)\n\n"
+                   "/-- Runtime representation of an `AST.typ`. -/")],
+    },
+    "Regalloc": {
+        "cut": [("-- An integer-register cycle is broken", "/-- `Regalloc.transl_instr`. -/"),
+                ("/-! ## Optional allocation trace", "/-- The instance the verified validator"),
+                ("/-! ## Tests", "end Regalloc\n")],
+        "edits": [("import LCC.Backend.PrintXTL\nimport LCC.Backend.PrintLTL\n", ""),
+                  ("namespace Regalloc\n",
+                   "namespace Regalloc\n\nderiving instance Inhabited for Loc\n")],
+    },
 }
