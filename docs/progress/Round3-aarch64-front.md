@@ -269,11 +269,32 @@ program: of 190 C files (tests/c, CompCert's c, compression, raytracer and
 spass) 182 are covered and 131 of these have a static stack bound. The others
 use `va_start` (5) or builtins without a semantics (3).
 
+From the raw text to a process, with Linux's ABI. Accepted means that all checks
+succeed, so that one of the theorems above speaks about the ELF file. The files
+ran in the emulator, with the C library of the tests and the proved `malloc`:
+
+| programs | accepted | result of the accepted ones |
+|---|---|---|
+| tests/aarch64-executable | 10 of 10 | all agree with gcc |
+| tests/c | 71 of 84 | 67 agree with gcc, 2 with CompCert for x86-64 where gcc does not compile them, 2 not compared (conversions that C leaves undefined) |
+| CompCert's test/c and test/regression | 69 of 105 | 68 agree with CompCert for x86-64; `NaNs` prints the sign of default NaNs, in which the processors differ |
+| c-testsuite, 220 programs | 187 | all agree with gcc |
+| GCC's `gcc.c-torture/execute`, 1702 files | 736 | 727 agree with gcc, 1 with CompCert; 7 are undefined in C and do what CompCert for x86-64 does; `980709-1` needs a better `pow` than that of the test library |
+| Csmith, seeds 200-259 and 300-499 without 37 that do not end within a second or two | 223 of 223 | all agree with gcc |
+
+With stacks of 4 and 64 KB no program without a static bound differs from the
+theorem: it gives the same result, or the beginning of the output and a fault.
+`tests/aarch64-source.sh` (tests/c to expanded assembly, both ABIs, with a run
+of the text): 110 of 152 accepted, and the results agree with a native build.
+
 Commands (Lean ones through `lean-job`):
 
     python3 tools/specialise.py aarch64 --check
     lake build LCC.AArch64 lcc-aarch64 aarch64-run
     lake env lean tests/AArch64Boundary.lean        # also Rtl, Ltl, Stacking
     lake build aarch64-source && tests/aarch64-source.sh && tests/aarch64-executable.sh
+    MALLOC=1 LIBRARY=1 tests/aarch64-executable.sh [FILE.c ...]
+    SOURCE=1 MALLOC=1 COMPCERT_ROOT=<compcert> tests/aarch64-elf-upstream.sh
+    tests/aarch64-csmith-source.sh 200 259
     UPSTREAM=<dir> COMPCERT_ROOT=<compcert> tests/aarch64-c-compare.sh linux
     CCOMP=<x86-64 ccomp> RUNTIME=<its runtime> tests/aarch64-c.sh
