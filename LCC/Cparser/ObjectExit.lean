@@ -28,6 +28,21 @@ def console : Writer := writer Strings.console
 
 theorem natural : console.model.Natural := console.natural
 
+/-- The same in front of functions that do not write, as a `Library`. -/
+def library (L : Library) : Library := fun name sg args =>
+  if name = "exit" then
+    match args with
+    | [.int n] => .done { value := .Vundef, output := some (name, [.EVint n]) }
+    | _ => .fail
+  else if name = "abort" then
+    match args with
+    | [] => .done { value := .Vundef, output := some (name, []) }
+    | _ => .fail
+  else L name sg args
+
+/-- `write`, `strlen`, `puts`, `putchar` and `printf` with `exit` and `abort`. -/
+def reads : Library := library Console.library
+
 /-- How a run ends: by a return from `main`, by `exit` with a status, or by
     `abort`. -/
 inductive End where

@@ -53,6 +53,7 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateHeap_behaviors
 #print axioms LCC.Integration.Source.translateHeap_writer_behaviors
 #print axioms LCC.Integration.Source.translateWriterImage_exits
+#print axioms LCC.Integration.Source.translateImageRaw_exits
 #print axioms LCC.Binary.Calls.Answers.until
 
 -- The cut of a trace at the first mark of `exit` or `abort`.
@@ -143,16 +144,19 @@ def main (args : List String) : IO Unit := do
         value (Cparser.CSemantics.Objects.heap Cparser.CSemantics.Objects.Exit.console.model)
       else none
     let ending : IO Unit := do
-      match exits.get with
+      -- Without functions that write or allocate the theorem needs no run (`translateImageRaw_exits`).
+      let plain := value Cparser.CSemantics.Objects.Exit.reads.model
+      let kind := if plain.isSome then "" else ", with functions that write or allocate"
+      match (if plain.isSome then plain else exits.get) with
       | some (r, t) =>
           match Cparser.CSemantics.Objects.Exit.ended r t with
           | (u, .returned r) => report (r, u)
           | (u, .exited n) =>
               IO.FS.writeBinFile s!"{dir}/{name}.out" (result (LCC.I32.repr (n.toInt % 256)) u)
-              say s!"{name} has a value up to `exit`"
+              say s!"{name} has a value up to `exit`{kind}"
           | (u, .aborted) =>
               IO.FS.writeBinFile s!"{dir}/{name}.out" (result (LCC.I32.repr 134) u)
-              say s!"{name} has a value up to `abort`"
+              say s!"{name} has a value up to `abort`{kind}"
       | none => say s!"{name} has no value within the budget"
     /- One run of the Asm with functions under which the text has a value. -/
     let runs (image : String) (exe : ByteArray)

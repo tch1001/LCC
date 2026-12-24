@@ -52,6 +52,32 @@ theorem honest_exits : HonestModel Exit.console.model := by
       exact absurd h (by decide)
     · exact strings_fail name sg as h
 
+theorem reads_types (name : String) (sg sg' : Signature) (as : List Arg)
+    (hn : special name = false) (hr : sg.sig_res = sg'.sig_res) :
+    Exit.reads name sg as = Exit.reads name sg' as := by
+  unfold Exit.reads Exit.library
+  split
+  · rfl
+  · split
+    · rfl
+    · exact console_types name sg sg' as hn hr
+
+theorem plain_reads : Plain Exit.reads.model := plain_library reads_types
+
+theorem honest_reads : Honest Exit.reads := by
+  refine .of_fail fun name sg as h => ?_
+  unfold Exit.reads Exit.library
+  split
+  · rename_i hn
+    subst hn
+    exact absurd h (by decide)
+  · split
+    · rename_i hn
+      subst hn
+      exact absurd h (by decide)
+    · unfold Console.library
+      split <;> first | rfl | exact absurd h (by decide)
+
 end LCC.Integration
 
 namespace LCC.Binary.Calls
@@ -182,11 +208,21 @@ end LCC.Binary.Calls
 namespace LCC.Integration.Source
 
 open Cparser
-open CSemantics.Objects (Exit.console)
+open CSemantics.Objects (Exit.console Exit.reads)
 open Binary.Calls (Image Image.parts Answers)
+open AsmexpandProof.Open (meaning)
 
 variable {opts : Pipeline.Options} {env : Preprocess.Env} {name source candidate : String} {exe : ByteArray}
   {i : Image} {t : Trace} {r : Int32} {temps : Bool}
+
+/-- From the raw text to the bytes of a linked image without a run, for a
+    text that has a value when `exit` and `abort` make a mark and return and
+    that calls no function which writes. As the next theorem. -/
+theorem translateImageRaw_exits
+    (h : translateImageRaw opts env name source candidate exe temps = some i)
+    (run : Returns (linked Exit.reads.model temps) env name source (r, t)) :
+    i.exe = exe ∧ ∃ pcs, Answers (meaning Exit.reads) i.parts stackDepth pcs t r :=
+  translateImageRaw_correct h honest_reads plain_reads run
 
 /-- From the raw text to the bytes of a linked image, for a text that has a
     value when `exit` and `abort` make a mark and return. The conclusion is
