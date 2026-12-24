@@ -37,8 +37,9 @@ which the kernel hands it over. Checked for every program and kernel:
   of [stack] in the first state if that is lower. It must write exactly
   the bytes that the process wrote on Linux and end in the same way: with the
   same status, or with a fault where Linux sent SIGSEGV. The model stops
-  after $MODEL_LIMIT steps (default 3,000,000); then its output must be the
-  beginning of that on Linux.
+  after $MODEL_LIMIT steps (default 3,000,000), or after $MODEL_EARLY steps
+  (default 50,000,000) for a process that a signal ended; then its output
+  must be the beginning of that on Linux.
 
 With $REPLAY=1 the kernels are not booted again: the checks run on the output
 of the last boot, which is in WORK_DIR.
@@ -243,12 +244,13 @@ def model(work, runs):
     (name, bytes of stack, output on Linux, wait status on Linux)."""
     run = os.environ.get("RUN", str(ROOT / ".lake/build/bin/aarch64-process"))
     steps = os.environ.get("MODEL_LIMIT", "3000000")
+    early = os.environ.get("MODEL_EARLY", "50000000")
 
     def one(item):
-        name, n, _, _ = item
+        name, n, _, status = item
         given = work / f"{name}.in"
-        r = subprocess.run([run, str(work / f"{name}.elf"), str(n), str(given if given.exists() else "/dev/null"), steps],
-                           capture_output=True)
+        r = subprocess.run([run, str(work / f"{name}.elf"), str(n), str(given if given.exists() else "/dev/null"),
+                            early if status & 0x7F else steps], capture_output=True)
         return r.stdout, (r.stderr.decode(errors="replace").strip().splitlines() or ["no verdict"])[-1]
 
     with ThreadPoolExecutor(int(os.environ.get("JOBS", "8"))) as pool:
