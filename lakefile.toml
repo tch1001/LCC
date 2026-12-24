@@ -55,3 +55,10 @@ root = "AArch64Source"
 name = "aarch64-elf"
 srcDir = "tests"
 root = "AArch64Elf"
+
+# Test driver (tests/aarch64-process.py): runs an executable file in the model
+# of the process theorems.
+[[lean_exe]]
+name = "aarch64-process"
+srcDir = "tests"
+root = "AArch64Process"
