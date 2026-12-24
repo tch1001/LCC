@@ -10,7 +10,7 @@ open Asm Asmgen Asmgenproof Smallstep Ireg
 
 attribute [local instance] origin
 
-variable {F : Open.Meaning} {ge : genv} {xf : Asm.Function} {fb : Block} {rs : regset} {k : code}
+variable {F : Open.Meaning} {H : Raw.Marks} {ge : genv} {xf : Asm.Function} {fb : Block} {rs : regset} {k : code}
     {j : Meminj} {m tm : Mem} {bound stk : Block} {N q : Int}
 
 theorem unsigned_small {a : Int} (lo : 0 ≤ a) (hi : a ≤ POfs.max_unsigned) : POfs.unsigned (POfs.repr a) = a :=
@@ -69,7 +69,7 @@ private theorem undefined_bytes (j : Meminj) (n : Nat) (l : List Memval) (h : l.
 /-- Entry of a function. The frame is taken from the free bytes below the
     stack pointer, on whose top is the return address. -/
 theorem At.enter {f : Mach.Function} {b : Block} {psp pra : Val} {m₁ m₂ m₃ : Mem}
-    (loc : At ge xf fb rs (.Pallocframe f.fn_stacksize f.fn_retaddr_ofs f.fn_link_ofs :: k))
+    (loc : At H ge xf fb rs (.Pallocframe f.fn_stacksize f.fn_retaddr_ofs f.fn_link_ofs :: k))
     (ok : frameOk f.fn_stacksize f.fn_retaddr_ofs f.fn_link_ofs = true)
     (shared : Shared bound stk N j m tm) (small : N ≤ POfs.max_unsigned)
     (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8))) (al : q % 16 = 0) (hi : q ≤ N)
@@ -79,7 +79,7 @@ theorem At.enter {f : Mach.Function} {b : Block} {psp pra : Val} {m₁ m₂ m₃
     (saveSP : Mach.store_stack m₁ (.Vptr b POfs.zero) Tptr f.fn_link_ofs psp = some m₂)
     (saveRA : Mach.store_stack m₂ (.Vptr b POfs.zero) Tptr f.fn_retaddr_ofs (saved f.fn_stacksize pra) = some m₃)
     (parent : Val.inject j psp (.Vptr stk (POfs.repr q))) :
-    ∃ t tm' j' δ, Plus (Open.Step F) ge (.State rs tm) E0 (.State t tm') ∧ At ge xf fb t k ∧
+    ∃ t tm' j' δ, Plus (Raw.Step F H) ge (.State rs tm) E0 (.State t tm') ∧ At H ge xf fb t k ∧
       t (.IR RSP) = .Vptr stk (POfs.repr δ) ∧ t (.IR RAX) = .Vptr stk (POfs.repr q) ∧
       (∀ r, data_preg r = true → r ≠ .IR RSP → r ≠ .IR RAX → t r = rs r) ∧
       Shared bound stk N j' m₃ tm' ∧ Frame stk j' m₃ tm' f b δ q pra ∧ Kept stk q j j' m m₃ tm tm' ∧
@@ -119,7 +119,7 @@ theorem At.enter {f : Mach.Function} {b : Block} {psp pra : Val} {m₁ m₂ m₃
     rw [base_at, caller_at, ← hδ]
     exact s₂
   obtain ⟨t, run, tsp, tax, other⟩ := enter_correct ge xf sp link_store
-  obtain ⟨steps, next⟩ := loc.group (F := F) run
+  obtain ⟨steps, next⟩ := loc.group (F := F) run rfl
   refine ⟨t, tm', j', δ, steps, next, ?_, ?_, other, sh₃, ?_, ?_, ?_⟩
   · rw [tsp, base_at, hδ]
   · rw [tax, caller_at]
@@ -135,21 +135,21 @@ theorem At.enter {f : Mach.Function} {b : Block} {psp pra : Val} {m₁ m₂ m₃
 
 /-- The adjustment of the stack pointer at the end of a function. -/
 theorem At.leave {f : Mach.Function} {δ : Int}
-    (loc : At ge xf fb rs (.Pfreeframe f.fn_stacksize f.fn_retaddr_ofs f.fn_link_ofs :: k))
+    (loc : At H ge xf fb rs (.Pfreeframe f.fn_stacksize f.fn_retaddr_ofs f.fn_link_ofs :: k))
     (sp : rs (.IR RSP) = .Vptr stk (POfs.repr δ)) (top : δ + extent f.fn_stacksize = q) :
-    ∃ t, Plus (Open.Step F) ge (.State rs tm) E0 (.State t tm) ∧ At ge xf fb t k ∧
+    ∃ t, Plus (Raw.Step F H) ge (.State rs tm) E0 (.State t tm) ∧ At H ge xf fb t k ∧
       t (.IR RSP) = .Vptr stk (POfs.repr (q - 8)) ∧
       ∀ r, data_preg r = true → r ≠ .IR RSP → t r = rs r := by
   have at_base : rs (.IR RSP) = .Vptr stk (base (POfs.repr (q - 8)) f.fn_stacksize) := by
     rw [sp, base_at, ← top, Int.add_sub_cancel]
   obtain ⟨t, run, tsp, other⟩ := leave_correct ge xf tm at_base
-  obtain ⟨steps, next⟩ := loc.group (F := F) run
+  obtain ⟨steps, next⟩ := loc.group (F := F) run rfl
   exact ⟨t, steps, next, tsp, other⟩
 
 /-- `ret` goes to the return address and removes it from the stack. -/
-theorem At.ret {v : Val} (loc : At ge xf fb rs (.Pret :: k)) (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8)))
+theorem At.ret {v : Val} (loc : At H ge xf fb rs (.Pret :: k)) (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8)))
     (load : Mem.loadv Mptr tm (.Vptr stk (POfs.repr (q - 8))) = some v) :
-    ∃ t, Open.Step F ge (.State rs tm) E0 (.State t tm) ∧ t .PC = v ∧ t (.IR RSP) = .Vptr stk (POfs.repr q) ∧
+    ∃ t, Raw.Step F H ge (.State rs tm) E0 (.State t tm) ∧ t .PC = v ∧ t (.IR RSP) = .Vptr stk (POfs.repr q) ∧
       ∀ r, data_preg r = true → r ≠ .IR RSP → t r = rs r := by
   exact ⟨_, loc.step rfl (pop_correct sp load), rfl, congrArg _ (caller_at q), fun r hr hs =>
     (Pregmap.gso _ _ _ _ (data_diff hr rfl)).trans (Pregmap.gso _ _ _ _ hs)⟩
@@ -180,23 +180,23 @@ theorem vectors_bound (ts : List Typ) (ir fr ofs : Int) (h : 0 ≤ fr ∧ fr ≤
     cases t <;> simp only [Asmexpand.next_arg_locations] <;> split <;> exact ih _ _ _ (by omega)
 
 /-- The program counter is at `i`, and `k` follows. -/
-def Next (ge : genv) (xf : Asm.Function) (fb : Block) (rs : regset) (i : Instruction) (k : code) : Prop :=
+def Next (H : Raw.Marks) (ge : genv) (xf : Asm.Function) (fb : Block) (rs : regset) (i : Instruction) (k : code) : Prop :=
   Genv.find_funct_ptr ge fb = some (.Internal xf) ∧ list_length_z xf.fn_code ≤ POfs.max_unsigned ∧
-    ∃ o, rs .PC = .Vptr fb o ∧ code_tail (POfs.unsigned o) xf.fn_code (i :: expandCode k)
+    ∃ o, rs .PC = .Vptr fb o ∧ Here H fb xf o (i :: expandCode k) (false :: expandMarks k)
 
-theorem Next.step {i : Instruction} {t : regset} {tm' : Mem} (h : Next ge xf fb rs i k)
-    (he : exec ge xf i rs tm = .Next t tm') : Open.Step F ge (.State rs tm) E0 (.State t tm') := by
+theorem Next.step {i : Instruction} {t : regset} {tm' : Mem} (h : Next H ge xf fb rs i k)
+    (he : exec ge xf i rs tm = .Next t tm') : Raw.Step F H ge (.State rs tm) E0 (.State t tm') := by
   obtain ⟨hf, _, o, hp, ht⟩ := h
-  exact Open.tick_closed (fetch_step hp hf (find_instr_tail ht) he).2
+  exact ht.step hp hf he
 
 /-- The bound on vector registers, in front of a call. Only RAX changes. -/
-theorem At.fixup {i : Instruction} {sg : Signature} (loc : At ge xf fb rs (i :: k))
-    (shape : Static.group i = Static.fixup sg ++ [i]) :
-    ∃ t, Star (Open.Step F) ge (.State rs tm) E0 (.State t tm) ∧ Next ge xf fb t i k ∧
+theorem At.fixup {i : Instruction} {sg : Signature} (loc : At H ge xf fb rs (i :: k))
+    (shape : Static.group i = Static.fixup sg ++ [i]) (un : marksOf i = (Static.group i).map fun _ => false) :
+    ∃ t, Star (Raw.Step F H) ge (.State rs tm) E0 (.State t tm) ∧ Next H ge xf fb t i k ∧
       (∀ r, data_preg r = true → (r ≠ .IR RAX ∨ Static.fixup sg = []) → t r = rs r) ∧
       (sg.sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, t (.IR RAX) = .Vint (I32.repr n)) := by
   obtain ⟨hf, len, o, hp, ht⟩ := loc
-  rw [expandCode_cons, shape, List.append_assoc] at ht
+  rw [expandCode_cons, expandMarks_cons, un, shape, List.map_append, List.append_assoc, List.append_assoc] at ht
   by_cases vec : (sg.sig_cc.cc_vararg.isSome || sg.sig_cc.cc_unproto) = true
   · have form : Static.fixup sg = [.Pmovl_ri RAX (I32.repr (Asmexpand.next_arg_locations 0 0 0 (proj_sig_args sg)).2.1)] := by
       unfold Static.fixup
@@ -206,7 +206,7 @@ theorem At.fixup {i : Instruction} {sg : Signature} (loc : At ge xf fb rs (i :: 
     have run : Straight ge xf [.Pmovl_ri RAX (I32.repr (Asmexpand.next_arg_locations 0 0 0 (proj_sig_args sg)).2.1)]
         rs tm (nextinstr_nf (Pregmap.set (.IR RAX) (.Vint (I32.repr (Asmexpand.next_arg_locations 0 0 0
           (proj_sig_args sg)).2.1)) rs)) tm := .one rfl rfl
-    obtain ⟨steps, after⟩ := Straight.open_steps (F := F) run len hp hf ht
+    obtain ⟨steps, after⟩ := Straight.raw_steps (F := F) run len hp hf ht
     refine ⟨_, plus_star _ steps, ⟨hf, len, after⟩, fun r hr h => ?_, fun _ => ⟨⟨(Asmexpand.next_arg_locations 0 0 0 (proj_sig_args sg)).2.1.toNat, by omega⟩, ?_⟩⟩
     · rcases h with h | h
       · rw [nextinstr_nf_inv1 hr]

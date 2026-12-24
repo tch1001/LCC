@@ -81,10 +81,10 @@ theorem forget_inject (h : Mem.inject j m tm) {b stk : Block} {lost lost' : Int 
     · rintro ⟨rfl, l⟩
       exact keep (both b₁ d x hj (Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ hp (by constructor))) l)
 
-variable {p : Mach.program} {xp : Asm.program} {stk : Block} {N q : Int} {s : List Mach.Stackframe}
+variable {p : Mach.program} {H : Raw.Marks} {xp : Asm.program} {stk : Block} {N q : Int} {s : List Mach.Stackframe}
 
 /-- The frame of `main`, if it has been entered. -/
-theorem Stack.outer (h : Stack p xp stk N j m tm s q) : (s = [] ∧ q = N) ∨
+theorem Stack.outer (h : Stack p H xp stk N j m tm s q) : (s = [] ∧ q = N) ∨
     ∃ fb f b ra c δ v, .Stackframe fb (.Vptr b POfs.zero) ra c ∈ s ∧
       Genv.find_funct_ptr (Genv.globalenv p) fb = some (.Internal f) ∧ Frame stk j m tm f b δ N v := by
   induction h with
@@ -97,7 +97,7 @@ theorem Stack.outer (h : Stack p xp stk N j m tm s q) : (s = [] ∧ q = N) ∨
 
 /-- What the source of an external call may lose so that the target can lose
     everything that is hidden. -/
-theorem hidden_source {bound : Block} (stack : Stack p xp stk stackSize j m tm s q)
+theorem hidden_source {bound : Block} (stack : Stack p H xp stk stackSize j m tm s q)
     (shared : Shared bound stk stackSize j m tm) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x) :
     ∃ b lost, Mem.unchanged_on (fun b x => ¬Mach.return_slot (Genv.globalenv p) s b x) m (forget b lost m) ∧
       Mem.inject j (forget b lost m) (forget stk (Open.hidden (q - 8)) tm) := by
@@ -168,7 +168,7 @@ theorem number_inject {j' : Meminj} {v w : Val} (n : Open.number v = true) (h : 
 /-- Arguments on the stack are in the frame of the caller, below its return
     address. -/
 theorem external_args {bound : Block} {ms : Mach.regset} {rs : regset} {sg : Signature} {ps : List Open.Place}
-    {vs : List Val} (pass : Passed j ms rs) (stack : Stack p xp stk stackSize j m tm s q)
+    {vs : List Val} (pass : Passed j ms rs) (stack : Stack p H xp stk stackSize j m tm s q)
     (shared : Shared bound stk stackSize j m tm) (room : 8 ≤ q)
     (below : Mach.args_below (Genv.globalenv p) sg s) (pl : Open.places sg = some ps)
     (args : Mach.extcall_arguments ms m (Mach.parent_sp s) sg vs) :
@@ -305,7 +305,7 @@ theorem okExternal_answers [ExternalCalls] {F : Open.Meaning} (allowed : Allowed
 theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {fb : Block} {ef : ExternalFunction}
     {rs : regset} {ms : Mach.regset} {m' : Mem} {vs : List Val} {t : Trace} {v : Val}
     (shared : Shared (Genv.globalenv p).genv_next stk stackSize j m tm)
-    (stack : Stack p xp stk stackSize j m tm s q) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x)
+    (stack : Stack p H xp stk stackSize j m tm s q) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x)
     (room : 8 ≤ q) (held : Holds tm stk (q - 8) (Mach.parent_ra s))
     (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8))) (pc : rs .PC = .Vptr fb POfs.zero)
     (fn : Genv.find_funct_ptr (Genv.globalenv xp) fb = some (.External ef)) (ok : okExternal ef = true)
@@ -316,7 +316,7 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
     (call : external_call ef (Genv.to_senv (Genv.globalenv p)) vs m t v m')
     (blind : ∀ m₀, Mem.unchanged_on (fun b x => ¬Mach.return_slot (Genv.globalenv p) s b x) m m₀ →
       ∃ v₀ m₀', external_call ef (Genv.to_senv (Genv.globalenv p)) vs m₀ t v₀ m₀') :
-    ∃ rs' tm', Open.Step F (Genv.globalenv xp) (.State rs tm) t (.State rs' tm') ∧ m' = m ∧
+    ∃ rs' tm', Raw.Step F H (Genv.globalenv xp) (.State rs tm) t (.State rs' tm') ∧ m' = m ∧
       rs' .PC = Mach.parent_ra s ∧ rs' (.IR RSP) = .Vptr stk (POfs.repr q) ∧
       Related j (Mach.set_pair (loc_result (ef_sig ef)) v (Mach.undef_caller_save_regs ms)) (rs' ∘ preg_of) ∧
       Shared (Genv.globalenv p).genv_next stk stackSize j m tm' ∧ Kept stk q j j m m tm tm' ∧
@@ -345,7 +345,7 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
   obtain ⟨sh, kept, keep⟩ := shared.forget (q := q - 8) fun x h₁ h₂ => free x h₁ (by omega)
   refine ⟨Pregmap.set .PC (Mach.parent_ra s) (Pregmap.set (.IR .RSP) (.Vptr stk (POfs.add (POfs.repr (q - 8)) (POfs.repr 8)))
     (Pregmap.set (Open.outcome (ef_sig ef)) w (Asm.undef_caller_save_regs rs))), _, ?_, rfl, rfl, congrArg (Val.Vptr stk) (caller_at q), ?_, sh, kept.weaken (by omega), keep⟩
-  · refine ans.step pc fn ?_
+  · refine Raw.step_external pc fn (ans.step pc fn ?_)
     have run : Open.respond declared sem (ef_sig ef) rs tm = some (Open.resumed (Open.outcome (ef_sig ef)) w (Mach.parent_ra s) stk (POfs.repr (q - 8)) rs tm, t) := by
       unfold Open.respond
       rw [sp, pl]

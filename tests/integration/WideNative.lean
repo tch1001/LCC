@@ -1,9 +1,10 @@
 /-
   The events and the result that the theorems give to each unit, after all
   static checks of `compileWide`, for check-wide.sh. The text that the unit
-  prints goes to NAME.out, its result to the output.
+  prints goes to NAME.out, its result to the output, with the strongest
+  theorem that applies.
 -/
-import LCC.Driver.Integration.ObjectWide
+import LCC.Driver.Integration.ObjectStatic
 
 namespace LCC.Integration.WideNative
 open Cparser.CSemantics
@@ -19,18 +20,26 @@ def flagsOf (words : List String) : Clflags := words.foldl (init := Clflags.defa
 structure Answer where
   value : Int32
   text : ByteArray
-  /-- The machine run before and after the expansion was accepted too. -/
-  expanded : Bool
+  /-- What is known of the expanded program.
+      `static`: the answer is its only behaviour, by static checks.
+      `run`: the same, by a run of the machine before and after the expansion.
+      `stack`: the answer, or it runs out of stack.
+      `asm`: nothing, the theorem ends before the expansion. -/
+  kind : String
 
 /-- The answer, or the first step that rejects the unit. -/
 def answer (opts : Pipeline.Options) (path text : String) (steps budget : Nat) : Except String Answer := do
   let some c := capture opts path text | .error "driver"
-  unless objectPasses opts path c do .error "passes"
-  let some _ := compileWide opts path c | .error "conversion"
+  let temps := !objectPasses opts path c
+  unless unitPasses temps opts path c do .error "passes"
+  let some _ := compileWide opts path c temps | .error "conversion"
   if steps = 0 then .error "static"
-  let some (r, t) := Objects.runLinked console.model steps c.typed | .error "value"
-  let expanded := budget != 0 && (compileWideExpanded console opts path c budget).isSome
-  return ⟨r, ⟨((Objects.Console.printed t).map Nat.toUInt8).toArray⟩, expanded⟩
+  let some (r, t) := unitRun temps console.model steps c.typed | .error "value"
+  let kind := if (compileStaticRaw opts path c temps).isSome then "static"
+    else if budget != 0 && (compileWideExpanded console opts path c budget temps).isSome then "run"
+    else if (compileCodeRaw opts path c temps).isSome then "stack"
+    else "asm"
+  return ⟨r, ⟨((Objects.Console.printed t).map Nat.toUInt8).toArray⟩, kind⟩
 
 end LCC.Integration.WideNative
 
@@ -48,7 +57,7 @@ def main : List String → IO UInt32
           (budget.toNat?.getD 0) with
       | .ok a =>
         IO.FS.writeBinFile s!"{dir}/{name}.out" a.text
-        IO.println s!"{name} {a.value.toNat % 256} {if a.expanded then "expanded" else "asm"}"
+        IO.println s!"{name} {a.value.toNat % 256} {a.kind}"
       | .error e => IO.println s!"{name} rejected {e}"
       (← IO.getStdout).flush
     return 0

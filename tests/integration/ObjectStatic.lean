@@ -69,7 +69,7 @@ private def loop (result : String) :=
 
 /-- How the expanded program ends: with a result, or at the start of a
     function without room for its frame. -/
-private def follow (q : Asm.program) : Nat → Asm.State → Trace → Option (Option Int × String)
+private def follow (H : AsmexpandProof.Raw.Marks) (q : Asm.program) : Nat → Asm.State → Trace → Option (Option Int × String)
   | 0, _, _ => none
   | n+1, s@(.State rs _), t =>
     let ge := Genv.globalenv q
@@ -85,14 +85,14 @@ private def follow (q : Asm.program) : Nat → Asm.State → Trace → Option (O
     match AsmexpandProof.exitResult s with
     | some r => some (some (I32.signed r), text t)
     | none =>
-      match AsmexpandProof.Open.tick (AsmexpandProof.Open.meaning console) ge s with
-      | some (s', u) => follow q n s' (t ++ u)
+      match AsmexpandProof.Raw.tick (AsmexpandProof.Open.meaning console) H ge s with
+      | some (s', u) => follow H q n s' (t ++ u)
       | none => none
 
 private def ending (text : String) (steps := 100000) : Option (Option Int × String) := do
   let c ← capture {} "static.c" text
   let (q, _) ← compileCode {} "static.c" c
-  follow q steps (← AsmexpandProof.start q) []
+  follow AsmexpandProof.Raw.nowhere q steps (← AsmexpandProof.start q) []
 
 private def deep (n : Nat) :=
   "int puts(const char *); int f(int n){ int a[50000]; a[n%1000] = n; return n ? f(n-1) + a[n%1000] % 2 : 0; } " ++
@@ -104,8 +104,48 @@ private def deep (n : Nat) :=
 #guard ending (deep 50) == some (none, "start\n")
 #guard ending (loop "q(x-1) + 1") == some (some 10, "")
 
-/-! Copies of structures are not in the static proof. -/
-#guard refused "struct s { int a[9]; }; struct s g; int main(void){ struct s x; x.a[8] = 5; g = x; return g.a[8]; }"
+/-! Structures of up to 32 bytes are copied by loads and stores, which move
+    bytes at the marked positions. The program is run with the marks and
+    without them. Large structures are copied by `rep movsl`. -/
+
+/-- The static result, and the endings of the code with and without marks. -/
+private def copies (text : String) (steps := 100000) : Option (Int × List (Option (Option Int × String))) := do
+  let c ← capture {} "static.c" text
+  let (p, q, _) ← compileStaticRaw {} "static.c" c
+  let (r, _) ← runLinked console.model steps c.typed
+  let s ← AsmexpandProof.start q
+  return (I32.signed r, [follow (AsmexpandProof.Static.marks p) q steps s [], follow AsmexpandProof.Raw.nowhere q steps s []])
+
+private def both (n : Int) := some (n, [some (some n, ""), some (some n, "")])
+private def marked (n : Int) := some (n, [some (some n, ""), none])
+
+-- The compiler knows the fields of `g` without a load, so the lost bytes do not matter.
+#guard copies "struct s { int a[3]; }; struct s g; int main(void){ struct s x; x.a[0]=1; x.a[1]=2; x.a[2]=5; g = x; return g.a[0]+10*g.a[1]+100*g.a[2]; }"
+  == both 521
+-- Padding, bytes that were never written, and two fields in one load.
+#guard copies "struct s { long a; int b; }; struct s g; int main(void){ struct s x; x.a = 5; x.b = 3; g = x; return g.a + g.b; }"
+  == marked 8
+#guard copies "struct s { char a; int b; }; struct s g; int main(void){ struct s x; x.a = 5; x.b = 3; g = x; return g.a + g.b; }"
+  == marked 8
+#guard copies "struct s { char a[7]; }; struct s g; int main(void){ struct s x; x.a[0] = 5; x.a[6] = 3; g = x; return g.a[0] + g.a[6]; }"
+  == marked 8
+#guard copies "struct p { int x, y; }; struct s { int k; struct p q, r; } g; int main(void){ g.q.x = 3; g.q.y = 4; g.r = g.q; return g.r.x*10+g.r.y; }"
+  == marked 34
+-- 36 bytes, and 39 with three more loads and stores.
+#guard copies "struct s { int a[9]; }; struct s g; int main(void){ struct s x; x.a[8] = 5; g = x; return g.a[8]; }" == both 5
+#guard copies "struct s { char a[39]; }; struct s g; int main(void){ struct s x; x.a[38]=5; x.a[35]=2; x.a[36]=1; g = x; return g.a[38]*100+g.a[35]*10+g.a[36]; }"
+  == both 521
+-- `compileStatic` is for programs without marks.
+#guard refused "struct s { long a; int b; }; struct s g; int main(void){ struct s x; x.a = 5; x.b = 3; g = x; return g.a + g.b; }"
+#guard accepted "struct s { int a[9]; }; struct s g; int main(void){ struct s x; x.a[8] = 5; g = x; return g.a[8]; }"
+
+/-! Builtins with more than one instruction. -/
+
+#guard copies "double r(double x){ return __builtin_sqrt(x) + __builtin_fsqrt(x); } double g = 49; int main(void){ return (int)r(g); }" == both 14
+#guard copies "unsigned g = 0x01020304; int main(void){ return __builtin_bswap32(g) == 0x04030201 && __builtin_bswap(g + 1) == 0x05030201; }"
+  == both 1
+#guard copies "unsigned long long g = 0x0102030405060708ull; int main(void){ return __builtin_bswap64(g) == 0x0807060504030201ull; }"
+  == both 1
 
 /-- The theorem for one file, with any library. -/
 example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace} {q' q : Asm.program}
@@ -124,6 +164,11 @@ example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace}
 #print axioms ExpandedCompiler.backward
 #print axioms expanded_behaviors
 #print axioms compileStatic_behaviors
+#print axioms compileStaticRaw_behaviors
+#print axioms compileCodeRaw_behaviors
+#print axioms AsmexpandProof.Static.At.builtin
+#print axioms AsmexpandProof.Raw.semantics_nowhere
+#print axioms AsmexpandProof.Static.marks_nowhere
 #print axioms AsmexpandProof.Static.star_run
 #print axioms ExpandedCompiler.backward_or_overflows
 #print axioms expanded_or_overflows
