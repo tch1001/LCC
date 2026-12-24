@@ -1,0 +1,198 @@
+/- Propose the certificates of all functions by forward data flow in each
+   function and a fixed point over the promises between them. Nothing here
+   is trusted: the result is checked line by line afterwards. -/
+import LCC.X86.Binary.Calls.Static
+
+namespace LCC.Binary.Calls
+
+open Asm
+
+def Abs.join (A B : Abs) : Abs where
+  frame := A.frame
+  saved := A.saved.filter (· ∈ B.saved)
+  kept := A.kept.filter (· ∈ B.kept)
+  link := A.link && B.link
+  slot := if A.slot = B.slot then A.slot else none
+  plain := A.plain.filter (· ∈ B.plain)
+  clean := A.clean.filter (· ∈ B.clean)
+  spill := A.spill.filter (· ∈ B.spill)
+  area := A.area
+
+/-- The data of a frame whose address may be taken: from the least offset of
+    an address computed from RSP, other than the back link, to the end. -/
+def area (code : Asm.code) (frame : Nat) : Nat × Nat :=
+  let taken := code.filterMap fun
+    | .Pleaq _ (.Addrmode b x (.inl d)) =>
+      if b = some .RSP ∧ ¬ (x = none ∧ d = frame + 8) then some d.toNat else none
+    | _ => none
+  match taken with
+  | [] => (0,0)
+  | d :: ds => (ds.foldl min d,frame)
+
+/-- Whether a line is accepted only under a condition on the run. -/
+def needs (facts : Option Abs) (i : Asm.Instruction) : Bool :=
+  match facts, access i with
+  | none, _ => false
+  | some A, none => (indirect i).isSome || (scalars i).any fun r => decide (num r ∉ A.plain)
+  | some _, some (_,.Addrmode _ _ (.inr _)) => false
+  | some A, some (x,.Addrmode b none (.inl o)) =>
+    !(decide (b = some .RSP ∧ 0 ≤ o) || decide (b = some .RAX ∧ A.link = true) || direct A x b.toList)
+  | some A, some (x,a) => !direct A x (parts a)
+where
+  direct (A : Abs) (x : Access) (rs : List Ireg) : Bool :=
+    rs.all (fun r => decide (num r ∈ A.clean)) &&
+      match x with
+      | .load .. => true
+      | .store r ch => small ch || decide (num r ∈ A.clean)
+
+/-- What callers guarantee to a function, and what it guarantees to them. -/
+structure Promise where
+  id : Ident
+  given : List Reg
+  result : Bool
+  deriving DecidableEq
+
+def promised (P : List Promise) (id : Ident) : Bool :=
+  match P.find? fun p => decide (p.id = id) with
+  | some p => p.result
+  | none => false
+
+/-- Facts passed to each successor, by instruction index. -/
+def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instruction) : List (Nat × Abs) :=
+  let next (B : Abs) := [(k+1,{ B with
+    plain := B.plain.eraseDups
+    clean := B.clean.eraseDups
+    spill := B.spill.filter fun o => decide (o + 8 ≤ B.area.1 ∨ B.area.2 ≤ o) })]
+  let goto (l : label) := ((label_pos l 0 code).map fun t => (t.toNat,A)).toList
+  match control i with
+  | some (.enter n) => next { A with frame := n.toNat, area := area code n.toNat }
+  | some (.leave _) => next { A with frame := 0, saved := [], slot := none, spill := [], area := (0,0) }
+  | some (.jump l) => goto l
+  | some (.branch _ l) => goto l ++ next A
+  | some (.call id _) => next (A.called (promised P id))
+  | some (.callAny _ _) => next (A.called (P.all Promise.result))
+  | some _ => []
+  | none =>
+    match access i with
+    | some (.load d ch,.Addrmode (some .RSP) none (.inl o)) => next (A.loaded ch d (some o.toNat))
+    | some (.store r ch,.Addrmode (some .RSP) none (.inl o)) => next (A.stored ch r o.toNat)
+    | some (.load d ch,a) =>
+      match a with
+      | .Addrmode _ _ (.inr _) => next (A.fetched ch d)
+      | a => next (if (parts a).all fun r => decide (num r ∈ A.clean) then A.fetched ch d else A.loaded ch d none)
+    | some (.store ..,_) => next A
+    | none =>
+      match i with
+      | .Pleaq d (.Addrmode none none (.inr _)) | .Pmov_rs d _ => next (A.fetched .Mint64 d)
+      | _ =>
+        match lower i with
+        | some ops => next (A.after i ops)
+        | none => []
+
+abbrev FactTable := Array (Option Abs)
+
+/-- One pass over the code. The flag records a change. -/
+def sweep (P : List Promise) (code : Asm.code) (facts : FactTable) : FactTable × Bool :=
+  code.zipIdx.foldl (fun (st : FactTable × Bool) ik =>
+    match st.1[ik.2]? with
+    | some (some A) => (flow P code ik.2 A ik.1).foldl (fun st kB =>
+        match st.1[kB.1]? with
+        | some none => (st.1.setIfInBounds kB.1 (some kB.2),true)
+        | some (some B) =>
+          let C := B.join kB.2
+          if C = B then st else (st.1.setIfInBounds kB.1 (some C),true)
+        | none => st) st
+    | _ => st) (facts,false)
+
+def settleFacts (P : List Promise) (code : Asm.code) : Nat → FactTable → FactTable
+  | 0, facts => facts
+  | fuel+1, facts =>
+    match sweep P code facts with
+    | (facts,true) => settleFacts P code fuel facts
+    | (facts,false) => facts
+
+def infer (P : List Promise) (given : List Reg) (code : Asm.code) : List (Option Abs) :=
+  (settleFacts P code (code.length + 32)
+    ((Array.replicate code.length none).setIfInBounds 0 (some (.entry given)))).toList
+
+inductive Goal where
+  | function (id : Ident) | any | caller
+  deriving DecidableEq
+
+/-- The facts at each transfer to another function, and at each return. -/
+def leaves (code : Asm.code) (facts : List (Option Abs)) : List (Goal × Bool × Abs) :=
+  (code.zip facts).filterMap fun
+    | (.Pcall_s id _,some A) => some (.function id,false,A)
+    | (.Pjmp_s id _,some A) => some (.function id,true,A)
+    | (.Pcall_r _ _,some A) => some (.any,false,A)
+    | (.Pjmp_r _ _,some A) => some (.any,true,A)
+    | (.Pret,some A) => some (.caller,true,A)
+    | _ => none
+
+/-- Remove what some call or return does not support. An indirect call may
+    reach every function in `taken`. -/
+def weaken (taken : List Ident) (P : List Promise) (all : List (Ident × List (Goal × Bool × Abs))) : List Promise :=
+  P.map fun p => {
+    id := p.id
+    given := p.given.filter fun r => all.all fun g => g.2.all fun x =>
+      !(decide (x.1 = .function p.id) || decide (x.1 = .any ∧ p.id ∈ taken)) || r ∈ x.2.2.clean
+    result := p.result && all.all fun g => g.1 ≠ p.id || g.2.all fun x => !x.2.1 ||
+      match x.1 with
+      | .function id => promised P id
+      | .any => P.all Promise.result
+      | .caller => (0 : Reg) ∈ x.2.2.clean }
+
+def fixpoint (taken : List Ident) (codes : List (Ident × Asm.code)) : Nat → List Promise → List Promise
+  | 0, P => P
+  | fuel+1, P =>
+    let P' := weaken taken P (codes.map fun c =>
+      let given := match P.find? fun p => decide (p.id = c.1) with | some p => p.given | none => []
+      (c.1,leaves c.2 (infer P given c.2)))
+    if P' = P then P else fixpoint taken codes fuel P'
+
+/-- Bytes of stack arguments read through the back link. -/
+def argumentBytes (code : Asm.code) (facts : List (Option Abs)) : Nat :=
+  (code.zip facts).foldl (fun n i =>
+    match access i.1, i.2 with
+    | some (.load _ ch,.Addrmode (some .RAX) none (.inl o)), some A =>
+      if A.link then max n (o.toNat + width ch) else n
+    | _, _ => n) 0
+
+/-- The proposal for one function. -/
+structure Proposal where
+  id : Ident
+  given : List Reg
+  result : Bool
+  facts : List (Option Abs)
+
+/-- The code of all internal functions. -/
+def codes (p : Asm.program) : List (Ident × Asm.code) :=
+  p.prog_defs.filterMap fun d => match d.2 with
+    | .Gfun (.Internal fn) => some (d.1,fn.fn_code)
+    | _ => none
+
+/-- Symbols whose address an initializer contains. -/
+def exported (p : Asm.program) : List Ident :=
+  p.prog_defs.flatMap fun d => match d.2 with
+    | .Gvar v => v.gvar_init.filterMap fun
+      | .Init_addrof id _ => some id
+      | _ => none
+    | _ => []
+
+/-- Symbols whose address the program uses other than in a direct call. -/
+def taken (p : Asm.program) : List Ident :=
+  exported p ++ (codes p).flatMap fun c => c.2.filterMap fun
+    | .Pmov_rs _ id => some id
+    | .Pleaq _ (.Addrmode _ _ (.inr (id,_))) => some id
+    | _ => none
+
+def proposals (p : Asm.program) : List Proposal :=
+  let codes := codes p
+  let all : List Reg := (List.finRange 16).filter (· ≠ rsp)
+  let P := fixpoint (taken p) codes (17 * codes.length + 1) (codes.map fun c => ⟨c.1,all,true⟩)
+  P.map fun p => ⟨p.id,p.given,p.result,
+    match codes.find? fun c => decide (c.1 = p.id) with
+    | some c => infer P p.given c.2
+    | none => []⟩
+
+end LCC.Binary.Calls
