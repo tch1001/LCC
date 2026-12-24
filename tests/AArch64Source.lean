@@ -33,13 +33,17 @@
   call graph gives no bound for the stack, N is eight megabytes, and a run of
   the Mach program must show that they are enough. If it does not, the verdict
   is "executable N, if the stack is enough". With --static it is
-  Source.translateExecutable, and the verdict begins with "translated".
+  Source.translateExecutable, and the verdict is "translated N", or without a
+  bound for the stack Source.translateAny, whose theorem has no premise either:
+  "translated N, or a fault, margin G" says that the process may end early with
+  an access to one of the G bytes below its stack.
 
   The checked preprocessor gets the headers of tests/preprocess/include, of
   CCOMP_INCLUDE and of the directories given with -I; gcc provides the
   transcript that it checks.
 -/
 import LCC.AArch64.Integration.SourceExecutable
+import LCC.AArch64.Integration.SourceOverflow
 import LCC.Driver.Preprocess
 
 namespace LCC.AArch64.SourceTest
@@ -287,24 +291,28 @@ def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preproc
     | none => .error "events"
   | none => .error (reason (Source.linked device.model temps) temps opts env name source candidate)
 
-/-- A file to which `Source.translateExecutable_correct` applies. -/
+/-- A file to which `Source.translateExecutable_correct` applies, as its stack
+    has a static bound, or `Source.translateAny_correct`, for a stack of any
+    size. -/
 structure Static [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
   stack : Nat
-  how : Source.Enough
+  margin : Option Nat
   capture : Capture
   file : ByteArray
-  equation : Source.translateExecutable opts [] stack how env name source candidate temps = some (capture, file)
+  equation : match margin with
+    | none => Source.translateExecutable opts [] stack .bound env name source candidate temps = some (capture, file)
+    | some G => Source.translateAny opts [] stack env name source candidate temps = some (capture, file, G)
 
 def translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
     (name source candidate : String) : Except String (Static opts temps env name source candidate) :=
   match h : Source.scan (Source.linked .none temps) opts env name source candidate with
   | some c =>
-    let file (N : Nat) (how : Source.Enough) : Option (Static opts temps env name source candidate) :=
-      match h' : Source.build opts [] name N how temps c with
-      | some f => some ⟨N, how, c, f, by simp [Source.translateExecutable, h, h']⟩
-      | none => none
-    match attempt opts c file with
-    | some x => .ok x
+    let N := (stackSize opts (Source.whole c.tr)).toNat
+    match h' : Source.build opts [] name N .bound temps c with
+    | some f => .ok ⟨N, none, c, f, by simp [Source.translateExecutable, h, h']⟩
+    | none =>
+    match h' : Source.buildAny opts [] name (8 * megabyte) temps c with
+    | some (f, G) => .ok ⟨8 * megabyte, some G, c, f, by simp [Source.translateAny, h, h']⟩
     | none => .error (missing opts temps name c)
   | none => .error (reason (Source.linked .none temps) temps opts env name source candidate)
 
@@ -406,7 +414,9 @@ def main (args : List String) : IO UInt32 := do
     if static then
       let write {temps} (x : Static opts temps env path source candidate) : IO UInt32 := do
         IO.FS.writeBinFile out x.file
-        accept s!"translated {x.stack}{premise x.how}" 0 .empty
+        match x.margin with
+        | none => accept s!"translated {x.stack}" 0 .empty
+        | some G => accept s!"translated {x.stack}, or a fault, margin {G}" 0 .empty
       match translated opts false env path source candidate with
       | .ok x => write x
       | .error _ =>

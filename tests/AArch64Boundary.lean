@@ -8,6 +8,7 @@
 import LCC.AArch64.Complements
 import LCC.AArch64.Pipeline
 import LCC.AArch64.Integration.SourceExecutable
+import LCC.AArch64.Integration.SourceOverflow
 import Lean.Elab.Command
 
 open Lean Elab Command
@@ -87,13 +88,15 @@ private def headlines : List Name :=
    `LCC.AArch64.Complements.separate_transf_c_program,
    `LCC.AArch64.Complements.cstrategy_preservation, `LCC.AArch64.Complements.bigstep_preservation,
    `LCC.AArch64.CminorBackend.separate_correct, `LCC.AArch64.SelBackend.compile_forward,
-   `LCC.AArch64.OptBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct]
+   `LCC.AArch64.OptBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct,
+   `LCC.AArch64.MachineCompiler.transf_c_program_correct, `LCC.AArch64.Executable.executable_correct,
+   `LCC.AArch64.Executable.executable_overflow]
 
 /-- The theorems from the raw C text. -/
 private def sources : List Name :=
   [`compile_correct, `compileWith_correct, `compileCalls_correct, `compileAsm_correct,
    `compileCallsAsm_correct, `compileRun_correct, `compileConsole_correct, `compile_behaviors,
-   `compileExecutable_correct, `translate_correct, `translateExecutable_correct].map
+   `compileExecutable_correct, `translate_correct, `translateExecutable_correct, `translateAny_correct].map
     (`LCC.AArch64.Integration.Source ++ ·) ++
   [`LCC.AArch64.Expand.stackPeak_fits, `LCC.AArch64.Pipeline.unbounded_refines, `LCC.AArch64.Pipeline.expanded_refines]
 
