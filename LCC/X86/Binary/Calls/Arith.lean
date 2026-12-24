@@ -620,46 +620,48 @@ private theorem flags_of {a b : Val} {x y : Word} {rs m choice}
     rw [over] at h
     exact nomatch h
 
-/-- Comparison of 64-bit integers and of addresses. Asm compares addresses
-    by block and offset, and only those of permitted places. -/
-theorem compare_longs_rel {w : World} {a b x y rs m mm choice} (hw : w.Fits) (hd : Data w m mm)
-    (sa : Spot w a) (sb : Spot w b) (hj : Unjoined w a b) (ha : Rel w a x) (hb : Rel w b y) :
+/-- Comparison of 64-bit integers and of addresses whose machine words are
+    known. Asm compares addresses by block and offset. -/
+theorem compare_addressed {w : World} {a b x y rs m choice} {base : LCC.Block → Int} (sa : Addressed base m a x)
+    (sb : Addressed base m b y) (apart : ∀ c o c' o', a = .Vptr c o → b = .Vptr c' o' → c ≠ c' →
+      Mem.valid_pointer m c (POfs.unsigned o) = true → Mem.valid_pointer m c' (POfs.unsigned o') = true →
+        base c + POfs.unsigned o ≠ base c' + POfs.unsigned o') (ha : Rel w a x) (hb : Rel w b y) :
     FlagRel (compare_longs a b rs m) (settle (subFlags x y) choice) := by
   have nat : ∀ {z : Int}, 0 < z → z < 2^64 → ((BitVec.ofInt 64 z).toNat : Int) = z := by
     intro z lo hi
     rw [word_toNat (by omega) hi, Int.toNat_of_nonneg (by omega)]
   have ends : ∀ {v v' : Bool}, (v && v') = true → v = true ∧ v' = true := Bool.and_eq_true_iff.mp
   -- An address in a permitted place is not null.
-  have null : ∀ {b o x} {n : LCC.Int64} {v}, Spot w (.Vptr b o) → Rel w (.Vptr b o) x → ∀ c,
+  have null : ∀ {b o x} {n : LCC.Int64} {v}, Addressed base m (.Vptr b o) x → ∀ c,
       (if I64.eq n I64.zero && Val.weak_valid_ptr (Mem.valid_pointer m) b (POfs.unsigned o)
         then Val.cmp_different_blocks c else none) = some v →
       n = 0 ∧ x.toNat ≠ 0 ∧ Val.cmp_different_blocks c = some v := by
-    intro b o x n v hs hr c h
+    intro b o x n v hs c h
     split at h
     · next hc =>
       obtain ⟨h1,h2⟩ := ends hc
-      obtain ⟨lo,hi⟩ := hs.inside hw hd h2
+      obtain ⟨lo,hi⟩ := hs.inside _ _ rfl h2
       have := nat lo hi
-      rw [← hs.word hw hr] at this
+      rw [← hs.word _ _ rfl] at this
       refine ⟨of_decide_eq_true h1,by omega,h⟩
     · exact nomatch h
   cases a <;> cases b
   case Vlong.Vlong => exact compare_ints64 ha hb
   case Vptr.Vptr b o b' o' =>
     have ordered : b = b' → ∀ v c, Val.cmplu_bool (Mem.valid_pointer m) c (.Vptr b o) (.Vptr b' o') = some v →
-        v = POfs.cmpu c o o' ∧ (x.toNat : Int) = w.base b + POfs.unsigned o ∧
-          (y.toNat : Int) = w.base b + POfs.unsigned o' := by
+        v = POfs.cmpu c o o' ∧ (x.toNat : Int) = base b + POfs.unsigned o ∧
+          (y.toNat : Int) = base b + POfs.unsigned o' := by
       rintro rfl v c h
       change (if b = b then if _ then _ else _ else _) = _ at h
       rw [if_pos rfl] at h
       split at h
       · next hc =>
         obtain ⟨h1,h2⟩ := ends hc
-        obtain ⟨lo,hi⟩ := sa.inside hw hd h1
-        obtain ⟨lo',hi'⟩ := sb.inside hw hd h2
+        obtain ⟨lo,hi⟩ := sa.inside _ _ rfl h1
+        obtain ⟨lo',hi'⟩ := sb.inside _ _ rfl h2
         refine ⟨(Option.some.inj h).symm,?_,?_⟩
-        · rw [sa.word hw ha]; exact nat lo hi
-        · rw [sb.word hw hb]; exact nat lo' hi'
+        · rw [sa.word _ _ rfl]; exact nat lo hi
+        · rw [sb.word _ _ rfl]; exact nat lo' hi'
       · exact nomatch h
     have distinct : b ≠ b' → ∀ v c, Val.cmplu_bool (Mem.valid_pointer m) c (.Vptr b o) (.Vptr b' o') = some v →
         x ≠ y ∧ Val.cmp_different_blocks c = some v := by
@@ -669,14 +671,14 @@ theorem compare_longs_rel {w : World} {a b x y rs m mm choice} (hw : w.Fits) (hd
       split at h
       · next hc =>
         obtain ⟨h1,h2⟩ := ends hc
-        have := sa.apart hw hd sb e (Or.resolve_left hj e) h1 h2
-        obtain ⟨lo,hi⟩ := sa.inside hw hd (Bool.or_eq_true_iff.mpr (.inl h1))
-        obtain ⟨lo',hi'⟩ := sb.inside hw hd (Bool.or_eq_true_iff.mpr (.inl h2))
+        have := apart _ _ _ _ rfl rfl e h1 h2
+        obtain ⟨lo,hi⟩ := sa.inside _ _ rfl (Bool.or_eq_true_iff.mpr (.inl h1))
+        obtain ⟨lo',hi'⟩ := sb.inside _ _ rfl (Bool.or_eq_true_iff.mpr (.inl h2))
         refine ⟨fun e => ?_,h⟩
         have hx := nat lo hi
         have hy := nat lo' hi'
-        rw [← sa.word hw ha] at hx
-        rw [← sb.word hw hb] at hy
+        rw [← sa.word _ _ rfl] at hx
+        rw [← sb.word _ _ rfl] at hy
         rw [e] at hx
         omega
       · exact nomatch h
@@ -710,22 +712,68 @@ theorem compare_longs_rel {w : World} {a b x y rs m mm choice} (hw : w.Fits) (hd
       split at h
       · next e =>
         injection h with h
-        exact h.symm.trans (Rel.differ sb ha hb e).symm
+        subst e
+        rw [← h, sa.word _ _ rfl, sb.word _ _ rfl]
+        have hu : ∀ o : Ptrofs, BitVec.ofInt 64 (POfs.unsigned o) = o := fun o => by
+          change BitVec.ofInt 64 ((o.toNat : Nat) : Int) = o
+          rw [BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+        have he : POfs.to_int64 (POfs.sub o o') = o - o' :=
+          (BitVec.ofInt_natCast ..).trans ((BitVec.ofNat_toNat ..).trans (BitVec.setWidth_eq _))
+        rw [he, BitVec.ofInt_add, BitVec.ofInt_add, hu, hu]
+        simp only [BitVec.sub_eq_add_neg, BitVec.neg_add]
+        generalize BitVec.ofInt 64 (base b) = c
+        rw [show c + o + (-c + -o') = (c + -c) + (o + -o') by ac_rfl, BitVec.add_right_neg]
+        exact (BitVec.zero_add _).symm
       · exact nomatch h
   case Vptr.Vlong b o q =>
-    refine flags_of (fun v h => ?_) (fun v h => nomatch (null sa ha _ h).2.2) nofun rfl
-    obtain ⟨rfl,hx,h⟩ := null sa ha _ h
+    refine flags_of (fun v h => ?_) (fun v h => nomatch (null sa _ h).2.2) nofun rfl
+    obtain ⟨rfl,hx,h⟩ := null sa _ h
     cases h
     refine (beq_eq_false_iff_ne.mpr fun e => hx ?_).symm
     rw [e, show y = 0 from hb]
     rfl
   case Vlong.Vptr p b o =>
-    refine flags_of (fun v h => ?_) (fun v h => nomatch (null sb hb _ h).2.2) nofun rfl
-    obtain ⟨rfl,hx,h⟩ := null sb hb _ h
+    refine flags_of (fun v h => ?_) (fun v h => nomatch (null sb _ h).2.2) nofun rfl
+    obtain ⟨rfl,hx,h⟩ := null sb _ h
     cases h
     refine (beq_eq_false_iff_ne.mpr fun e => hx ?_).symm
     rw [← e, show x = 0 from ha]
     rfl
   all_goals exact flags_of nofun nofun nofun rfl
+
+/-- Addresses in data or in the backed stack. -/
+theorem compare_longs_rel {w : World} {a b x y rs m mm choice} (hw : w.Fits) (hd : Data w m mm)
+    (sa : Spot w a) (sb : Spot w b) (hj : Unjoined w a b) (ha : Rel w a x) (hb : Rel w b y) :
+    FlagRel (compare_longs a b rs m) (settle (subFlags x y) choice) :=
+  compare_addressed (sa.addressed hw hd ha) (sb.addressed hw hd hb) (fun c o c' o' e e' hn h1 h2 => by
+    subst e e'
+    exact sa.apart hw hd sb hn (Or.resolve_left hj hn) h1 h2) ha hb
+
+/-- Addresses in data or of functions. -/
+theorem compare_clean_rel {w : World} {a b x y rs m mm choice} (hw : w.Fits) (hd : Data w m mm)
+    (ha : Clean w a x) (hb : Clean w b y) (hj : Unjoined w a b) :
+    FlagRel (compare_longs a b rs m) (settle (subFlags x y) choice) :=
+  compare_addressed (ha.addressed hw hd) (hb.addressed hw hd) (fun c o c' o' e e' hn h1 h2 => by
+    subst e e'
+    exact ha.1.apart hw hd hb.1 hn (Or.resolve_left hj hn) h1 h2) ha.rel hb.rel
+
+/-- The difference of two addresses in data or of functions. -/
+theorem Rel.subl_clean {w : World} {a b x y z} (hz : z = x - y) (ha : Clean w a x) (hb : Clean w b y) :
+    Rel w (Val.subl a b) z := by
+  have h : Rel w.wide (Val.subl a b) z := Rel.subl (w := w.wide) hz (by
+    cases b with
+    | Vptr c o =>
+      left
+      change ((w.place c).or ((w.code c).map _)).isSome = true
+      rw [Option.isSome_or, Option.isSome_map]
+      exact Bool.or_eq_true_iff.mpr hb.1
+    | _ => trivial) ha.2 hb.2
+  refine Clean.rel ⟨?_,h⟩
+  cases a <;> cases b <;> first
+    | trivial
+    | exact ha.1
+    | (rename_i b o b' o'
+       change Known w (if b = b' then _ else _)
+       split <;> trivial)
 
 end LCC.Binary.Calls

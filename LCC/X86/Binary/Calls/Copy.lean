@@ -7,14 +7,15 @@ namespace LCC.Binary.Calls
 
 open Asm AsmexpandProof
 
-theorem TameCell.clean {E : Env} {ge : genv} (good : E.Good ge) {c y} (h : TameCell E.vars c) (hr : MRel E.w c y) :
+theorem TameCell.clean {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm c y o} (h : TameCell E.vars rs m c)
+    (sp : rs (.IR .RSP) = .Vptr E.w.stk o) (hd : Data E.w m mm) (hr : MRel E.w c y) :
     CleanCell E.w c y := by
   cases c with
   | Fragment v q k =>
     cases q with
     | Q64 =>
       obtain ⟨hk,x,hx,hy⟩ := hr
-      have := Tame.clean good (v := v) h hx
+      have := Tame.clean good (v := v) h sp hd hx
       exact ⟨this.1,hk,x,this.2,hy⟩
     | Q32 => exact hr.elim
   | _ => exact ⟨trivial,hr⟩
@@ -82,11 +83,11 @@ theorem Facts.backing {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k pc A 
 def World.Reads (w : World) (j n : Nat) (b : LCC.Block) (o : Ptrofs) : Prop :=
   (w.place b).isSome = true ∨ b = w.stk ∧ ∃ i : Nat, o = ofs (i : Int) ∧ i ≤ j ∧ n ≤ i
 
-theorem From.reads {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {j n : Nat} {b o} (h : From E.vars rs n (.Vptr b o))
-    (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (deep : E.Backed j) (hj : j < 2^62) (pos : 0 < n) :
+theorem From.reads {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm} {j n : Nat} {b o}
+    (h : From E.vars rs m n (.Vptr b o)) (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (hd : Data E.w m mm) (deep : E.Backed j) (hj : j < 2^62) (pos : 0 < n) :
     E.w.Reads j n b o := by
   rcases h with hg | ⟨p,hp,h1,h2⟩
-  · exact .inl (good.global hg)
+  · exact .inl (hg.placed good sp hd)
   · rw [sp] at hp
     injection hp with hb hp
     subst hb hp
@@ -94,20 +95,20 @@ theorem From.reads {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {j n :
     exact .inr ⟨rfl,i,ho,hi,by omega⟩
 
 /-- Where n bytes are written, for the target of a copy. -/
-theorem Into.place {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m A} {j n : Nat} {cells sb so db d} {ys : Bytes}
+theorem Into.place {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm A} {j n : Nat} {cells sb so db d} {ys : Bytes}
     (h : Into E.table E.vars rs m A n cells (.Vptr sb so) (.Vptr db d))
-    (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (hv : Matched (MRel E.w) cells ys)
+    (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (hd : Data E.w m mm) (hv : Matched (MRel E.w) cells ys)
     (global : (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells ys) :
     (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ lo hi,
       Active E.table m E.w.stk A (POfs.unsigned (ofs (j : Int))) lo hi ∧
         lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi := by
   rcases h with ⟨hg,tame⟩ | ⟨p,lo,hi,hp,active,h1,h2⟩
-  · refine .inl ⟨good.global hg,?_⟩
+  · refine .inl ⟨hg.placed good sp hd,?_⟩
     rcases tame with ⟨c,p,he,hg⟩ | ht
     · injection he with he
       subst he
-      exact global (good.global hg)
-    · exact ⟨hv.1,fun i c z hc hz => (ht c (List.mem_of_getElem? hc)).clean good (hv.2 i c z hc hz)⟩
+      exact global (hg.placed good sp hd)
+    · exact ⟨hv.1,fun i c z hc hz => (ht c (List.mem_of_getElem? hc)).clean good sp hd (hv.2 i c z hc hz)⟩
   · rw [sp] at hp
     injection hp with hb hp
     subst hb hp
@@ -267,7 +268,7 @@ theorem Scene.move {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.t
     (h : Scene E m mm A e cs args result) (formed : A.Formed)
     (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs ((e + A.frame : Nat) : Int))) (low : e ≤ E.w.depth)
     (deep : E.Backed (e + A.frame)) (pos : 0 < n)
-    (readable : From E.vars rs n (.Vptr sb so)) (writable : Into E.table E.vars rs m A n cells (.Vptr sb so) (.Vptr db d))
+    (readable : From E.vars rs m n (.Vptr sb so)) (writable : Into E.table E.vars rs m A n cells (.Vptr sb so) (.Vptr db d))
     (hx : Rel E.w (.Vptr sb so) x) (hy : Rel E.w (.Vptr db d) y)
     (hl : Mem.loadbytes m sb (POfs.unsigned so) n = some cells)
     (hs : Mem.storebytes m db (POfs.unsigned d) cells = some m') :
@@ -275,8 +276,8 @@ theorem Scene.move {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.t
   have := outer_eq
   have small := formed.2.2.2.1
   have limit := good.fits.limit
-  obtain ⟨hv,global⟩ := h.source good (by omega) deep pos (readable.reads good sp deep (by omega) pos) hx hl
-  exact h.target good len formed low deep pos (loadbytes_inv hl).2.1 hy hv (storebytes_put hs) (writable.place good sp hv global)
+  obtain ⟨hv,global⟩ := h.source good (by omega) deep pos (readable.reads good sp h.data deep (by omega) pos) hx hl
+  exact h.target good len formed low deep pos (loadbytes_inv hl).2.1 hy hv (storebytes_put hs) (writable.place good sp h.data hv global)
 
 theorem Rel.advance {w : World} {b o x} (h : Rel w (.Vptr b o) x) (n : Nat) :
     Rel w (.Vptr b (POfs.add o (POfs.repr n))) (x + BitVec.ofNat 64 n) := by
@@ -626,7 +627,7 @@ theorem Facts.pair_step {E : Env} {ge : genv} (good : E.Good ge)
     intro c o hk hp
     rcases hk with hk | hk
     · exact hk
-    · exact nomatch h.data.inert c hk _ _ _ (hp 0 pos)
+    · exact nomatch (h.data.inert c hk _ _ _ (hp 0 pos)).2
   have reads : E.w.Reads (e + A.frame) n.bytes sb so := by
     rcases fair1 with (⟨o,ho,hi⟩ | hf) | hf
     · rw [own_inv ho, stack_address ge h.sp] at ha
@@ -634,7 +635,7 @@ theorem Facts.pair_step {E : Env} {ge : genv} (good : E.Good ge)
       subst hb ho
       exact .inr ⟨rfl,e + A.frame - o,by congr 1; omega,by omega,by omega⟩
     · exact .inl (var (kx hf) (loadbytes_inv hl).1)
-    · exact hf.reads good h.sp deep hsmall pos
+    · exact hf.reads good h.sp h.data deep hsmall pos
   obtain ⟨hv,clean⟩ := scene.source good hsmall deep pos reads hx hl
   have hv := hv.digits MRel.mod bytes
   have clean : A.Known a ∨ (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells (Binary.digits n.bytes y.toNat) :=
@@ -665,7 +666,7 @@ theorem Facts.pair_step {E : Env} {ge : genv} (good : E.Good ge)
           exact nomatch hs
         · exact .inl ⟨var (known h2) fun i hi => Mem.perm_implies _ _ _ _ _ _ (hst.allowed _ (by omega) (by omega)) (by constructor),
             clean (.inl h1)⟩
-        · exact (hi sb so cells rfl hl).place good h.sp hv fun hg => clean (.inr hg))
+        · exact (hi sb so cells rfl hl).place good h.sp h.data hv fun hg => clean (.inr hg))
       exact ⟨A.spill,rfl,this.mem,this.bounded,this.data,this.outside,this.stack,this.frame.saved,this.frame.value,
         this.frame.slot,this.frame.spill⟩
   obtain ⟨S,he,scene⟩ := this
