@@ -1,3 +1,4 @@
+// FLAGS: -fstruct-passing
 /* Frames of several sizes, arguments on the stack, and calls through them. */
 #include <stdio.h>
 

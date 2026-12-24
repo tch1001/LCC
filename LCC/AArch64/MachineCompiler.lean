@@ -18,16 +18,23 @@ variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
 section Program
 
 /-- Compile for a stack of `N` bytes, and load at address `lo`, with the code
-    `stub` for library functions. -/
+    `stub` for library functions. `check` asks for the static check that `N`
+    bytes are enough, which recursive programs do not pass. -/
 def transf_c_program (syms : Asmgen.Symbols) (N lo : Nat) (p : Csyntax.program)
-    (stub : ExternalFunction → List Word := fun _ => []) : Res (Asm.Program × Loading) :=
-  (Compiler.lower syms p).bind (MachineBackend.compile abi.kind syms N lo · stub)
+    (stub : ExternalFunction → List Word := fun _ => []) (check : Bool := true) : Res (Asm.Program × Loading) :=
+  (Compiler.lower syms p).bind (MachineBackend.compile abi.kind syms N lo · stub check)
 
-theorem compiled_loads {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {stub : ExternalFunction → List Word} {p : Csyntax.program} {xp : Asm.Program}
-    (h : transf_c_program syms N lo p stub = .ok (xp, r)) : load xp lo N stub = some r := by
-  obtain ⟨_, _, h⟩ := bind_ok.mp h
-  letI := SystemCalls.externalCalls
-  exact (MachineBackend.compile_inv h).2
+/-- No execution of the program needs more than `N` bytes of stack, of which
+    `Expanded.libraryStack` are left to library functions. -/
+def FitsStack [ExternalCalls] (syms : Asmgen.Symbols) (N : Int) (p : Csyntax.program) : Prop :=
+  ∀ q, Compiler.lower syms p = .ok q → ExpandedBackend.FitsStack abi.kind syms N q
+
+theorem compiled [ExternalCalls] {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
+    {stub : ExternalFunction → List Word} {check : Bool} (h : transf_c_program syms N lo p stub check = .ok (xp, r))
+    (fits : check = false → FitsStack syms N p) :
+    ∃ q, Compiler.lower syms p = .ok q ∧ MachineBackend.Compiled abi.kind syms N q xp ∧ load xp lo N stub = some r :=
+  let ⟨q, lowered, h⟩ := bind_ok.mp h
+  ⟨q, lowered, MachineBackend.compile_inv h fun e => fits e q lowered⟩
 
 variable [ExternalCalls] {syms : Asmgen.Symbols} {N lo : Nat} {lib : Library} {r : Loading}
   {stub : ExternalFunction → List Word}
@@ -41,8 +48,7 @@ theorem launch_correct (h : transf_c_program syms N lo p stub = .ok (xp, r)) (en
     (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) {s : MState} (launch : Launch r N s) :
     BackwardSimulation (Csem.semantics p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) := by
-  obtain ⟨q, lowered, h⟩ := bind_ok.mp h
-  obtain ⟨translated, loads⟩ := MachineBackend.compile_inv h
+  obtain ⟨q, lowered, translated, loads⟩ := compiled h fun e => by cases e
   exact Compiler.c_backward p (Machine.semantics_determinate library s)
     (compose_forward_simulations ((Compiler.lower_sound syms).forward lowered)
       (MachineBackend.machine_forward translated library (load_launch loads entries launch)))
@@ -52,7 +58,7 @@ theorem transf_c_program_correct (h : transf_c_program syms N lo p stub = .ok (x
     (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) :
     BackwardSimulation (Csem.semantics p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
-  launch_correct p xp h entries library (load_start (compiled_loads h))
+  launch_correct p xp h entries library (load_start (compiled h fun e => by cases e).choose_spec.2.2)
 
 theorem behavior_improves (h : transf_c_program syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
     (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) {b : ProgramBehavior}
@@ -139,21 +145,14 @@ theorem calls_refines {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {stub :
     instruction that runs is a word in its memory, and what is trusted is the
     description of the kernel. -/
 theorem process_correct {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
-    (h : transf_c_program syms N lo p Machine.stub = .ok (xp, r)) (only : onlyStubs xp = true) {s : MState}
-    (launch : Launch r N s) :
+    {check : Bool} (h : transf_c_program syms N lo p Machine.stub check = .ok (xp, r))
+    (fits : check = false → FitsStack syms N p) (only : onlyStubs xp = true) {s : MState} (launch : Launch r N s) :
     BackwardSimulation (Csem.semantics p) (process (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) := by
-  have library := stubs_faithful (load_stub (compiled_loads h)) abi.kind (Reserved r.lo r.mid) N only
-  obtain ⟨q, lowered, h⟩ := bind_ok.mp h
-  obtain ⟨translated, loads⟩ := MachineBackend.compile_inv h
+  obtain ⟨q, lowered, translated, loads⟩ := compiled h fits
+  have library := stubs_faithful (load_stub loads) abi.kind (Reserved r.lo r.mid) N only
   exact Compiler.c_backward p (process_determinate _ s)
     (compose_forward_simulations ((Compiler.lower_sound syms).forward lowered)
       (compose_forward_simulations (MachineBackend.machine_forward translated library (load_launch loads rfl launch))
         (process_forward r _ s)))
-
-theorem process_refines {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
-    (h : transf_c_program syms N lo p Machine.stub = .ok (xp, r)) (only : onlyStubs xp = true) {s : MState}
-    (launch : Launch r N s) :
-    Complements.Refines (Csem.semantics p) (process (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) :=
-  .of_backward (process_correct h only launch)
 
 end LCC.AArch64.MachineCompiler

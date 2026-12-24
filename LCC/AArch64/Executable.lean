@@ -20,9 +20,10 @@ variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
   [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
   [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
 
-/-- An executable file, for `N` bytes of stack. -/
-def transf_c_executable (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) : Res ByteArray :=
-  (MachineCompiler.transf_c_program syms N Elf.codeStart p Machine.stub).bind fun (xp, r) =>
+/-- An executable file, for `N` bytes of stack. `check` asks for a static bound
+    of the stack. -/
+def transf_c_executable (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) (check : Bool := true) : Res ByteArray :=
+  (MachineCompiler.transf_c_program syms N Elf.codeStart p Machine.stub check).bind fun (xp, r) =>
     if onlyStubs xp then
       match Elf.write r with
       | some f => .ok f
@@ -31,21 +32,24 @@ def transf_c_executable (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) 
 
 attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions
 
-variable {syms : Asmgen.Symbols} {N : Nat} {p : Csyntax.program} {f : ByteArray} {s s' : MState}
+variable {syms : Asmgen.Symbols} {N : Nat} {p : Csyntax.program} {f : ByteArray} {check : Bool} {s s' : MState}
 
 /-- Behaviors of the process are behaviors of the C program, up to undefined
-    behavior of the program. -/
-theorem executable_correct (h : transf_c_executable syms N p = .ok f) (started : Elf.Started f N s) :
+    behavior of the program. If the stack of the program has no static bound,
+    the premise is that its executions fit. -/
+theorem executable_correct (h : transf_c_executable syms N p check = .ok f)
+    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
     ∃ symbols, BackwardSimulation (Csem.semantics p) (process symbols s) := by
   obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
   dsimp only at h
   split at h <;> try contradiction
   split at h <;> cases h
-  exact ⟨_, MachineCompiler.process_correct compiled (by assumption) (Elf.started_launch (by assumption) started)⟩
+  exact ⟨_, MachineCompiler.process_correct compiled fits (by assumption) (Elf.started_launch (by assumption) started)⟩
 
-theorem executable_refines (h : transf_c_executable syms N p = .ok f) (started : Elf.Started f N s) :
+theorem executable_refines (h : transf_c_executable syms N p check = .ok f)
+    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
     ∃ symbols, Complements.Refines (Csem.semantics p) (process symbols s) :=
-  let ⟨symbols, sim⟩ := executable_correct h started
+  let ⟨symbols, sim⟩ := executable_correct h fits started
   ⟨symbols, .of_backward sim⟩
 
 theorem app_cons {e e' : Event} {t t' : Trace} {b b' : ProgramBehavior}
@@ -76,11 +80,12 @@ theorem prefixes {t t' : Trace} {b b' : ProgramBehavior} (h : behavior_app t b =
     program, or that execution has gone wrong before. This is the statement
     for a process that calls `exit`: its events up to the exit, with the
     status, are events of the program. -/
-theorem executable_run (h : transf_c_executable syms N p = .ok f) (started : Elf.Started f N s) {t : Trace}
+theorem executable_run (h : transf_c_executable syms N p check = .ok f)
+    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) {t : Trace}
     (run : Star (fun _ : Unit => ProcessStep) () s t s') :
     ∃ beh, ProgramBehaves (Csem.semantics p) beh ∧
       (behavior_prefix t beh ∨ ∃ t' u, beh = .GoesWrong t' ∧ t = t' ++ u) := by
-  obtain ⟨symbols, refines⟩ := executable_refines h started
+  obtain ⟨symbols, refines⟩ := executable_refines h fits started
   have run : (process symbols s).Star s t s' := run
   obtain ⟨b, hb⟩ := state_behaves_exists (L := process symbols s) s'
   obtain ⟨beh, source, improves⟩ := refines.preservation _ (.program_runs (L := process symbols s) s _ rfl (state_behaves_app (process symbols s) run hb))

@@ -75,29 +75,42 @@ def process(image, stack, data, limit):
     return bytes(out), state["status"]
 
 
+def reference(source, native, data, limit):
+    """What the program does when a native compiler accepts it."""
+    first = Path(source).read_text().split("\n", 1)[0]
+    flags = first[len("// FLAGS:"):].split() if first.startswith("// FLAGS:") else []
+    runtime = Path(os.environ["RUNTIME"])
+    for compiler, command in [
+            ("gcc", ["gcc", "-w", "-O1", "-ffp-contract=off", "-funsigned-char", "-fno-builtin",
+                     *(f for f in flags if not f.startswith("-f"))]),
+            ("CompCert", [os.environ["CCOMP"], "-stdlib", runtime, "-I", runtime / "include", *flags])]:
+        r = subprocess.run([*command, "-o", native, source, "-lm"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r.returncode == 0:
+            r = subprocess.run([native], input=data, stdout=subprocess.PIPE, timeout=limit)
+            return compiler, (r.stdout, r.returncode & 255)
+    raise RuntimeError("no native compiler accepts it")
+
+
 def main():
     work = Path(sys.argv[1])
     limit = int(os.environ.get("LIMIT", "300"))
-    agree = bad = 0
+    agree, bad = {"gcc": 0, "CompCert": 0}, 0
     for item in sys.argv[2:]:
         name, source = item.split("=", 1)
         given = work / f"{name}.in"
         data = given.read_bytes() if given.exists() else b""
         try:
-            native = work / f"{name}.native"
-            subprocess.run(["gcc", "-w", "-O1", "-ffp-contract=off", "-funsigned-char", "-fno-builtin", "-o", native, source,
-                            "-lm"], check=True)
-            r = subprocess.run([native], input=data, stdout=subprocess.PIPE, timeout=limit)
-            expected = r.stdout, r.returncode & 255
+            compiler, expected = reference(source, work / f"{name}.native", data, limit)
             actual = process((work / f"{name}.elf").read_bytes(), int((work / f"{name}.stack").read_text()), data, limit)
             if actual != expected:
-                raise RuntimeError(f"expected {expected[1]}, {expected[0][-200:]!r}\n"
-                                   f"     got {actual[1]}, {actual[0][-200:]!r}")
-            agree += 1
+                n = next((k for k, (a, b) in enumerate(zip(*(x[0] for x in (expected, actual)))) if a != b), 0)
+                raise RuntimeError(f"expected {expected[1]}, {expected[0][max(n - 40, 0):n + 80]!r}\n"
+                                   f"     got {actual[1]}, {actual[0][max(n - 40, 0):n + 80]!r}")
+            agree[compiler] += 1
         except (RuntimeError, UcError, subprocess.SubprocessError) as e:
             bad += 1
             print(f"{name}: {e}")
-    print(f"{agree} executable files agree with the native programs, {bad} do not")
+    print(f"{agree['gcc']} executable files agree with gcc, {agree['CompCert']} with x86-64 CompCert, {bad} do not")
     return bad != 0
 
 

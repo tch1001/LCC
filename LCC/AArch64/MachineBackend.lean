@@ -11,19 +11,34 @@ import LCC.AArch64.Machine.Loader
 import LCC.AArch64.ExpandedBackend
 
 namespace LCC.AArch64.MachineBackend
-open Smallstep Machine
+open Smallstep Machine Target
 
 variable [ExternalCalls] {a : Archi.AbiKind} {syms : Asmgen.Symbols} {N : Int} {p : Linear.program} {xp : Asm.Program}
   {fixed : Address → Prop} {img : Image} {lib : Library} {stub : ExternalFunction → List Word} {start : MState}
 
-theorem machine_forward (translated : ExpandedBackend.compileBounded a syms N p = .ok xp)
+/-- `xp` is the expanded code of `p`, and the executions of `p` fit in `N`
+    bytes of stack. -/
+structure Compiled (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N : Int) (p : Linear.program) (xp : Asm.Program) : Prop where
+  code : ExpandedBackend.compile a syms p = .ok xp
+  aligned : N % 16 = 0
+  nonneg : 0 ≤ N
+  small : N ≤ POfs.max_unsigned
+  fits : ExpandedBackend.FitsStack a syms N p
+
+theorem Compiled.of_bounded (h : ExpandedBackend.compileBounded a syms N p = .ok xp) : Compiled a syms N p xp :=
+  let ⟨code, aligned, nonneg, small, fits⟩ := ExpandedBackend.compileBounded_inv h
+  ⟨code, aligned, nonneg, small, fits⟩
+
+theorem machine_forward (translated : Compiled a syms N p xp)
     (library : Faithful a fixed img lib N xp) (loaded : Loaded fixed img lib N xp start) :
     ForwardSimulation (Linear.semantics (abi := ⟨a⟩) p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) :=
-  compose_forward_simulations (ExpandedBackend.bounded_forward img.relocation translated)
+  compose_forward_simulations
+    (ExpandedBackend.compile_forward img.relocation translated.code translated.aligned translated.nonneg translated.small
+      translated.fits)
     (Machine.machine_forward library loaded)
 
-theorem machine_backward (translated : ExpandedBackend.compileBounded a syms N p = .ok xp)
+theorem machine_backward (translated : Compiled a syms N p xp)
     (library : Faithful a fixed img lib N xp) (loaded : Loaded fixed img lib N xp start) :
     BackwardSimulation (Linear.semantics (abi := ⟨a⟩) p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) :=
@@ -32,13 +47,13 @@ theorem machine_backward (translated : ExpandedBackend.compileBounded a syms N p
 
 /-- Every behavior of the words in memory improves a behavior of the Linear
     program. -/
-theorem behavior_improves (translated : ExpandedBackend.compileBounded a syms N p = .ok xp)
+theorem behavior_improves (translated : Compiled a syms N p xp)
     (library : Faithful a fixed img lib N xp) (loaded : Loaded fixed img lib N xp start)
     {b : ProgramBehavior} (target : ProgramBehaves (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) b) :
     ∃ b', ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b' ∧ LCC.behavior_improves b' b :=
   backward_simulation_behavior_improves (machine_backward translated library loaded) target
 
-theorem same_behaviors (translated : ExpandedBackend.compileBounded a syms N p = .ok xp)
+theorem same_behaviors (translated : Compiled a syms N p xp)
     (library : Faithful a fixed img lib N xp) (loaded : Loaded fixed img lib N xp start)
     (safe : ∀ b, ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b → not_wrong b) (b : ProgramBehavior) :
     ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b ↔
@@ -49,22 +64,32 @@ theorem same_behaviors (translated : ExpandedBackend.compileBounded a syms N p =
 /-! ## With the verified loader -/
 
 /-- Compile for a stack of `N` bytes, and load at address `lo`, with the code
-    `stub` for library functions. -/
+    `stub` for library functions. `check` asks for the static check that `N`
+    bytes are enough. -/
 def compile (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N lo : Nat) (p : Linear.program)
-    (stub : ExternalFunction → List Word := fun _ => []) : Res (Asm.Program × Loading) := do
-  let xp ← ExpandedBackend.compileBounded a syms N p
-  match load xp lo N stub with
-  | some r => .ok (xp, r)
-  | none => .error (msg "AArch64: the program cannot be loaded")
+    (stub : ExternalFunction → List Word := fun _ => []) (check : Bool := true) : Res (Asm.Program × Loading) :=
+  if (N : Int) % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned then
+    if check = true → ExpandedBackend.bounded a N p = true then
+      (ExpandedBackend.compile a syms p).bind fun xp =>
+        match load xp lo N stub with
+        | some r => .ok (xp, r)
+        | none => .error (msg "AArch64: the program cannot be loaded")
+    else .error (msg "AArch64: no static bound for the stack of this program")
+  else .error (msg "AArch64: size of the stack")
 
-theorem compile_inv {N lo : Nat} {r : Loading} (h : compile a syms N lo p stub = .ok (xp, r)) :
-    ExpandedBackend.compileBounded a syms N p = .ok xp ∧ load xp lo N stub = some r := by
-  simp only [compile, Res.bind_def] at h
-  cases hc : ExpandedBackend.compileBounded a syms N p <;> simp only [hc, Res.bind] at h
-  · split at h
-    · cases h; exact ⟨rfl, by assumption⟩
-    · contradiction
-  · contradiction
+theorem compile_inv {N lo : Nat} {r : Loading} {check : Bool} (h : compile a syms N lo p stub check = .ok (xp, r))
+    (fits : check = false → ExpandedBackend.FitsStack a syms N p) : Compiled a syms N p xp ∧ load xp lo N stub = some r := by
+  unfold compile at h
+  split at h <;> try contradiction
+  rename_i ok
+  split at h <;> try contradiction
+  rename_i bounded
+  cases code : ExpandedBackend.compile a syms p <;> rw [code] at h <;> simp only [Res.bind] at h <;> try contradiction
+  split at h <;> cases h
+  refine ⟨?_, by assumption⟩
+  cases check with
+  | false => exact ⟨code, ok.1, Int.natCast_nonneg _, ok.2, fits rfl⟩
+  | true => exact .of_bounded (by rw [ExpandedBackend.compileBounded, if_pos ⟨ok.1, ok.2, bounded rfl⟩]; exact code)
 
 /-- The words that `compile` puts into memory behave as the Linear program,
     if the library does what the semantics of its functions says. -/
@@ -72,7 +97,7 @@ theorem compile_correct {N lo : Nat} {r : Loading} (h : compile a syms N lo p st
     (library : Faithful a (Reserved r.lo r.mid) r.image lib N xp) :
     BackwardSimulation (Linear.semantics (abi := ⟨a⟩) p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) := by
-  obtain ⟨translated, loads⟩ := compile_inv h
+  obtain ⟨translated, loads⟩ := compile_inv h fun e => by cases e
   exact machine_backward translated library (load_loaded loads entries)
 
 theorem compile_behavior {N lo : Nat} {r : Loading} (h : compile a syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
