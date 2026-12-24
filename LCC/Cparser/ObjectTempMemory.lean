@@ -23,7 +23,7 @@ theorem Into.le (h : Into no X w u) : w ≤ u :=
 def Vacant (w : World) (S : Block → Prop) : Prop := ∀ b, S b → ∀ c d, w.map c ≠ some (b, d)
 
 theorem partner {n : Int} {σ : Block} (hv : ∀ c d, w.map c ≠ some (σ, d))
-    (hs : valid_block w.right σ) (hp : ∀ o, 0 ≤ o → o < n → perm w.right σ o .Cur .Freeable)
+    (hs : valid_block w.right σ) (hp : Mem.Owns w.right σ n)
     (hS : S σ) :
     ∃ u : World, Into S (mark (Mem.alloc w.left 0 n).2 :: X) w u ∧ (Mem.alloc w.left 0 n).1 = u.left ∧
       w.right = u.right ∧ u.maps (Mem.alloc w.left 0 n).2 σ := by
@@ -35,8 +35,8 @@ theorem partner {n : Int} {σ : Block} (hv : ∀ c d, w.map c ≠ some (σ, d))
       rw [Int.add_zero]
       refine Mem.perm_implies _ _ _ _ _ _ ?_ (.perm_F_any p)
       cases k with
-      | Cur => exact hp o h₁ h₂
-      | Max => exact Mem.perm_cur_max _ _ _ _ (hp o h₁ h₂))
+      | Cur => exact hp.own o h₁ h₂
+      | Max => exact Mem.perm_cur_max _ _ _ _ (hp.own o h₁ h₂))
     (Int.dvd_zero _) (fun b d _ _ _ hb => absurd hb (hv b d))
   have hf : ¬ valid_block w.left c := Mem.fresh_block_alloc _ _ _ _ _ ha
   have hr : Renaming j := by
@@ -172,16 +172,11 @@ theorem parting (h : Into S X w u) (hS : ∀ b, S b → valid_block w.right b) (
       · exact .inl ⟨part_some.mpr ⟨hd, hb⟩, trivial⟩
     rcases hZ.cover c hc with ⟨a, ha, hr⟩ | h
     · cases hr with
-      | done hb =>
+      | event => exact .inl ⟨_, ha, .event⟩
+      | bytes hb hk h₁ h₂ =>
         rcases key hb with ⟨hb, _⟩ | hs
-        · exact .inl ⟨_, ha, .done hb⟩
+        · exact .inl ⟨_, ha, .bytes hb hk h₁ h₂⟩
         · exact .inr ⟨_, _, _, _, rfl, hE _ hs⟩
-      | same hr => cases hr with
-        | event => exact .inl ⟨_, ha, .same .event⟩
-        | bytes hb =>
-          rcases key hb with ⟨hb, _⟩ | hs
-          · exact .inl ⟨_, ha, .same (.bytes hb)⟩
-          · exact .inr ⟨_, _, _, _, rfl, hE _ hs⟩
     · exact .inr h
   · exact fun b b' hb hu => part_some.mpr ⟨fun hd => hb (hD b hd), hu⟩
 

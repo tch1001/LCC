@@ -119,6 +119,7 @@ theorem Linked.visits {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {
         Run (Popped s) (fun i => choices (i + (trace T (pre ++ [.State rs m])).length)) y
           (loaded bias (trace T post)) t ∧ Returned (Variable V bias) n depth s t := by
   obtain ⟨b,good,hm⟩ := h.begins entry hd.limit hs (full := false) nofun
+  obtain ⟨_,exit⟩ := exitResult_at exit
   refine ⟨b,?_⟩
   intro choices pre rs m post hsts
   subst hsts

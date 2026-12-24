@@ -1,20 +1,33 @@
 /-
   Unedited C files from their raw text to the expanded Asm and to linked
-  images. `translateText` and `translateImage` are the functions of the
-  theorems about all runs. They run neither the text nor the target.
+  images. `translateRaw` and `translateImageRaw` are the functions of the
+  theorems about all runs, `translateCodeRaw` and `translateCodeImageRaw`
+  those for programs without a static bound on the stack, such as recursive
+  ones. They run neither the text nor the target. With a budget an image that
+  they refuse is given to `translateImageWith`, which runs the Asm once with
+  the console functions.
   `observe` then evaluates the text with the console functions, and by the
   theorems the Asm and the image have the same events and exit value. They go
   to `DIR/NAME.c.out`, if DIR is not `-`. The headers for stdio and stdlib
   are small test files, as in tests/PreprocessCorpus.lean. Best compiled with
   tests/lean-native.sh.
+  With SYSTEM_HEADERS=1 the headers and predefined macros are those of the
+  installed system instead.
   usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...
 -/
 import LCC.Driver.Integration.ObjectText
-import LCC.Driver.Preprocess
+import LCC.Driver.PreprocessEnv
 
 #print axioms LCC.Integration.Source.translateText_correct
 #print axioms LCC.Integration.Source.translateText_behaviors
 #print axioms LCC.Integration.Source.translateImage_correct
+#print axioms LCC.Integration.Source.translateCode_correct
+#print axioms LCC.Integration.Source.translateCodeImage_correct
+#print axioms LCC.Integration.Source.translateRaw_correct
+#print axioms LCC.Integration.Source.translateCodeRaw_correct
+#print axioms LCC.Integration.Source.translateImageRaw_correct
+#print axioms LCC.Integration.Source.translateCodeImageRaw_correct
+#print axioms LCC.Integration.Source.translateImageWith_correct
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)
@@ -41,30 +54,48 @@ def main (args : List String) : IO Unit := do
   let headers ← [("stdarg.h", runtime), ("stddef.h", runtime), ("stdio.h", fixtures),
       ("stdlib.h", fixtures)].mapM fun (name, dir) => do
     return ("<" ++ name ++ ">", ← IO.FS.readFile (dir ++ "/" ++ name))
-  let env : Cparser.Preprocess.Env :=
+  let system := (← IO.getEnv "SYSTEM_HEADERS").isSome
+  let small : Cparser.Preprocess.Env :=
     { headers, predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1),
         ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1), ("WAVE_LEVEL", 4)]
-      aliases := [("__COMPCERT_WCHAR_TYPE__", "int"), ("WAVE_NAME", "sol")] }
+      aliases := [("__COMPCERT_WCHAR_TYPE__", "int"), ("WAVE_NAME", "sol")]
+      fuel := 1000000 }
   for (path, images) in units files do
     let name := (path.splitOn "/").getLast!
     let source ← IO.FS.readFile path
-    let flags : Clflags :=
+    let flags : Clflags := if system then
+        { option_std := "c11", stdlib_path := ((System.FilePath.mk runtime).parent.getD ".").toString
+          prepro_options := ["-DWAVE_LEVEL=4", "-DWAVE_NAME=sol"].reverse
+          option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
+          option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
+      else
       { use_standard_headers := false, option_std := "c11"
         prepro_options := ["-nostdinc", "-I" ++ fixtures, "-I" ++ runtime, "-DWAVE_LEVEL=4",
           "-DWAVE_NAME=sol"].reverse
         option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
         option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
     let temps := flags.option_fstruct_passing
+    let env ← if system then Driver.Preprocess.environment Configuration.defaultConfig flags path source
+      else pure small
     let cmd :: gcc := Frontend.preprocess_command Configuration.defaultConfig flags path
       | throw (IO.userError "empty preprocessing command")
     let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
-    match Source.translateText { flags } env path source candidate temps with
-    | none => say s!"{name} refused"
-    | some _ =>
-      say s!"{name} accepted"
+    -- Without a static bound on the stack the theorem has a second case.
+    let bounded := (Source.translateRaw { flags } env path source candidate temps).isSome
+    if !bounded && (Source.translateCodeRaw { flags } env path source candidate temps).isNone then
+      say s!"{name} refused"
+    else
+      say s!"{name} {if bounded then "accepted" else "accepted without a bound on the stack"}"
       for image in images do
-        let ok := (Source.translateImage { flags } env path source candidate (← IO.FS.readBinFile image) temps).isSome
-        say s!"{name} {image} {if ok then "accepted" else "refused"}"
+        let exe ← IO.FS.readBinFile image
+        let ok := if bounded then (Source.translateImageRaw { flags } env path source candidate exe temps).isSome
+          else (Source.translateCodeImageRaw { flags } env path source candidate exe temps).isSome
+        let budget := budget.toNat!
+        if ok then say s!"{name} {image} accepted"
+        else if budget == 0 then say s!"{name} {image} refused"
+        else match Source.translateImageWith console { flags } env path source candidate exe budget temps with
+          | some (_, depth) => say s!"{name} {image} accepted after a run, {depth} bytes of stack"
+          | none => say s!"{name} {image} refused, with a run too"
       if dir != "-" then
         match Source.observe (Source.linked console.model temps) env path source budget.toNat! with
         | none => say s!"{name} has no value within the budget"

@@ -31,11 +31,20 @@ def coveredFunction (f : Asm.Function) : Bool :=
   f.fn_sig.sig_cc.cc_vararg.isNone && f.fn_code.all covered &&
     decide (list_length_z (expandCode f.fn_code) ≤ POfs.max_unsigned)
 
-def coveredProgram (p : Asm.program) : Bool :=
+/-- Volatile accesses are only covered if they are ordinary ones. -/
+def calmProgram (p : Asm.program) : Bool :=
+  (p.prog_defs.all fun
+    | (_, .Gvar v) => !v.gvar_volatile
+    | _ => true) ||
   p.prog_defs.all fun
+    | (_, .Gfun (.Internal f)) => f.fn_code.all fun i => !watched i
+    | _ => true
+
+def coveredProgram (p : Asm.program) : Bool :=
+  (p.prog_defs.all fun
     | (_, .Gfun (.Internal f)) => coveredFunction f
     | (_, .Gvar v) => decide (init_data_list_size v.gvar_init ≤ POfs.max_unsigned)
-    | _ => true
+    | _ => true) && calmProgram p
 
 /-- Effect of an expansion on the state of the emitter. -/
 def Emits (c : code) (m : EmitM Unit) : Prop :=
@@ -134,6 +143,18 @@ theorem emits_move {r s : ireg} {i : Instruction} : Emits (moveTo r s ++ [i])
   rw [if_pos h]
   exact emits_one _
 
+theorem emits_load {ch : MemoryChunk} {a : BuiltinArg preg} {am : addrmode} {r : preg} {i : Instruction}
+    (h : addressOf a = some am) (e : loadOf ch r am = some i) : Emits [i] (expand_builtin_vload ch [a] (.BR r)) := by
+  simp only [expand_builtin_vload, emits_address h, pure_bind]
+  unfold loadOf at e
+  split at e <;> cases e <;> exact emits_one _
+
+theorem emits_store {ch : MemoryChunk} {a : BuiltinArg preg} {am : addrmode} {r : preg} {i : Instruction}
+    (h : addressOf a = some am) (e : storeOf ch r am = some i) : Emits [i] (expand_builtin_vstore ch [a, .BA r]) := by
+  simp only [expand_builtin_vstore, emits_address h, pure_bind]
+  unfold storeOf at e
+  split at e <;> cases e <;> exact emits_one _
+
 theorem emits_inline [InternStringOracle] {ef : ExternalFunction} {args : List (BuiltinArg preg)}
     {res : BuiltinRes preg} {c : code} (h : inline ef args res = some c) :
     Emits c (expand_instruction (.Pbuiltin ef args res)) := by
@@ -178,6 +199,14 @@ theorem emits_inline [InternStringOracle] {ef : ExternalFunction} {args : List (
       cases h
       cases n
       exact emits_move
+  · split at h <;> try contradiction
+    next ha =>
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact emits_load ha hi
+  · split at h <;> try contradiction
+    next ha =>
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact emits_store ha hi
   · contradiction
 
 theorem emits_instruction [InternStringOracle] {i : Instruction} (h : covered i = true) :

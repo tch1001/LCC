@@ -53,18 +53,25 @@ theorem marks_nowhere {p : Asm.program} (h : wholeValues p = true) : marks p = R
       | true => cases this
   · rfl
 
+/-- No global variable is volatile. -/
+def Still (p : Mach.program) : Prop := ∀ b, Genv.block_is_volatile (Genv.globalenv p) b = false
+
+/-- The proof covers the instruction in this program. -/
+def Within (p : Mach.program) (i : Instruction) : Prop := covered i = true ∧ (watched i = true → Still p)
+
 /-- `xp` is the expansion of the assembly generated for `p`, and `H` marks its small copies. -/
 structure Linked (p : Mach.program) (H : Raw.Marks) (xp : Asm.program) : Prop where
   symbols : ∀ id, Genv.find_symbol (Genv.globalenv xp) id = Genv.find_symbol (Genv.globalenv p) id
   senv : Senv.equiv (Genv.to_senv (Genv.globalenv p)) (Genv.to_senv (Genv.globalenv xp))
   internal : ∀ b f, Genv.find_funct_ptr (Genv.globalenv p) b = some (.Internal f) →
     ∃ tf xf, transf_function f = .ok tf ∧ coveredFunction tf = true ∧ Image H b xf tf.fn_code ∧
-      Genv.find_funct_ptr (Genv.globalenv xp) b = some (.Internal xf)
+      Genv.find_funct_ptr (Genv.globalenv xp) b = some (.Internal xf) ∧ ∀ i ∈ tf.fn_code, watched i = true → Still p
   external : ∀ b ef, Genv.find_funct_ptr (Genv.globalenv p) b = some (.External ef) →
     Genv.find_funct_ptr (Genv.globalenv xp) b = some (.External ef)
   initial : ∀ m, Genv.init_mem p = some m → Genv.init_mem xp = some m
   narrow : ∀ m, Genv.init_mem p = some m → ∀ b x k pm, Mem.perm m b x k pm → x < POfs.max_unsigned
   main : xp.prog_main = p.prog_main
+  next : (Genv.globalenv xp).genv_next = (Genv.globalenv p).genv_next
 
 private theorem senv_trans {a b c : Senv.T} (h : Senv.equiv a b) (h' : Senv.equiv b c) : Senv.equiv a c :=
   ⟨fun id => (h'.1 id).trans (h.1 id), fun id => (h'.2.1 id).trans (h.2.1 id),
@@ -104,8 +111,21 @@ theorem narrow_memory {p : Asm.program} (cover : coveredProgram p = true) {m : M
   | Gvar v =>
     have := ((Genv.init_mem_characterization p (Genv.find_var_info_iff.mpr hg) h).2.1 _ _ _ hp).2.1
     obtain ⟨id, mem⟩ := Genv.find_def_inversion p hg
-    have := of_decide_eq_true (List.all_eq_true.mp cover _ mem)
+    have := of_decide_eq_true (List.all_eq_true.mp (Bool.and_eq_true_iff.mp cover).1 _ mem)
     omega
+
+theorem still {p : Asm.program} (h : p.prog_defs.all (fun
+    | (_, .Gvar v) => !v.gvar_volatile
+    | _ => true) = true) (b : Block) : Genv.block_is_volatile (Genv.globalenv p) b = false := by
+  cases hb : Genv.block_is_volatile (Genv.globalenv p) b with
+  | false => rfl
+  | true =>
+    unfold Genv.block_is_volatile at hb
+    split at hb <;> try contradiction
+    next v hv =>
+    obtain ⟨id, hm⟩ := Genv.find_def_inversion _ (Genv.find_var_info_iff.mp hv)
+    have := List.all_eq_true.mp h _ hm
+    simp only [hb, Bool.not_true, Bool.false_eq_true] at this
 
 /-- **The compiler's output is linked to its Mach program.** -/
 theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false) {hooks : DebugHooks}
@@ -118,7 +138,8 @@ theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false)
   refine ⟨fun id => ?_, senv_trans (Asmgenproof.senv_preserved p tp mg) (Genv.senv_match R Eq tp tp xp mx), ?_, ?_,
     fun m h => Genv.init_mem_match R Eq tp mx (Genv.init_mem_match (fun _ f tf => Asmgen.transf_fundef f = .ok tf) Eq p mg h),
     fun m h => narrow_memory cover (Genv.init_mem_match (fun _ f tf => Asmgen.transf_fundef f = .ok tf) Eq p mg h),
-    mx.2.1.trans (match_program_main mg)⟩
+    mx.2.1.trans (match_program_main mg), (Genv.globalenvs_match _ _ _ _ _ mx).mge_next.trans
+      (Genv.globalenvs_match _ _ _ _ _ mg).mge_next⟩
   · exact ((Genv.senv_match R Eq tp tp xp mx).1 id).trans (Asmgenproof.symbols_preserved p tp mg id)
   · intro b f h
     obtain ⟨tf', ht, e⟩ := Asmgenproof.functions_translated p tp mg h
@@ -129,10 +150,16 @@ theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false)
       cases e
       obtain ⟨_, xf', hx, ⟨id, e'⟩, _⟩ := Genv.find_funct_ptr_match R Eq tp mx ht
       obtain ⟨i, mem⟩ := Genv.find_funct_ptr_inversion tp ht
-      have cov : coveredFunction tf = true := List.all_eq_true.mp cover _ mem
+      have cov : coveredFunction tf = true := List.all_eq_true.mp (Bool.and_eq_true_iff.mp cover).1 _ mem
+      have calm : ∀ i ∈ tf.fn_code, watched i = true → Still p := by
+        intro i hi hw b
+        rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp cover).2 with calm | calm
+        · exact ((Asmgenproof.senv_preserved p tp mg).2.2 b).symm.trans (still calm b)
+        · have := List.all_eq_true.mp (List.all_eq_true.mp calm _ mem) i hi
+          simp [hw] at this
       rw [Asmexpand.expand_fundef, expand_covered quiet cov] at e'
       cases e'
-      exact ⟨tf, _, rfl, cov, marks_image ht rfl, hx⟩
+      exact ⟨tf, _, rfl, cov, marks_image ht rfl, hx, calm⟩
   · intro b ef h
     obtain ⟨tf', ht, e⟩ := Asmgenproof.functions_translated p tp mg h
     cases e
@@ -249,7 +276,8 @@ structure Frame (stk : Block) (j : Meminj) (m tm : Mem) (f : Mach.Function) (b :
   aligned : δ % 16 = 0
   low : 0 ≤ δ
   layout : frameOk f.fn_stacksize f.fn_retaddr_ofs f.fn_link_ofs = true
-  own : ∀ x, 0 ≤ x → x < f.fn_stacksize → Mem.perm m b x .Cur .Freeable
+  alone : ∀ b₁ d x, j b₁ = some (stk, d) → δ ≤ x + d → x + d < δ + f.fn_stacksize → Mem.perm m b₁ x .Max .Nonempty →
+    b₁ = b
   gap : f.fn_stacksize % 16 ≠ 0 → (∀ x, top - 8 ≤ x → x < top → Spare j m tm stk x) ∧ Holds tm stk (top - 8) ra
 
 section
@@ -261,7 +289,7 @@ inductive Stack : List Mach.Stackframe → Int → Prop where
   | push {s fb f tf b c ac ra δ q} (below : Stack s q)
       (fn : Genv.find_funct_ptr (Genv.globalenv p) fb = some (.Internal f))
       (trf : transf_function f = .ok tf) (frame : Frame stk j m tm f b δ q (Mach.parent_ra s))
-      (tr : transl_code f c false = .ok ac ∧ ∀ i ∈ ac, covered i = true)
+      (tr : transl_code f c false = .ok ac ∧ ∀ i ∈ ac, Within p i)
       (resume : ∃ xf, ∀ t : regset, t .PC = .Vptr fb ra → At H (Genv.globalenv xp) xf fb t ac ∧
         Image H fb xf tf.fn_code) :
       Stack (.Stackframe fb (.Vptr b POfs.zero) (.Vptr fb ra) c :: s) δ
@@ -283,7 +311,9 @@ theorem Frame.keep {f : Mach.Function} {b : Block} {δ top : Int} {ra : Val} (h 
     (keep : Kept stk lo j j' m m' tm tm') (le : lo ≤ δ) : Frame stk j' m' tm' f b δ top ra := by
   have := h.size
   refine ⟨keep.incr _ _ _ h.map, h.extent, h.aligned, h.low, h.layout,
-    fun x h₁ h₂ => keep.own _ _ _ h.map le (h.own x h₁ h₂), fun odd => ?_⟩
+    fun b₁ d x hj h₁ h₂ hp =>
+      have r := keep.less b₁ d x hj (by omega) hp
+      h.alone b₁ d x r.1 h₁ h₂ r.2, fun odd => ?_⟩
   obtain ⟨spare, holds⟩ := h.gap odd
   exact ⟨fun x h₁ h₂ => (keep.spare x (by omega) (spare x h₁ h₂)).1,
     holds.keep fun i h₁ h₂ => (keep.spare i (by omega) (spare i h₁ (by omega))).2⟩

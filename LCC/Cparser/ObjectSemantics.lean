@@ -23,6 +23,7 @@ import LCC.Cfrontend.Cop
 import LCC.Common.Events
 
 namespace LCC.Cparser.CSemantics.Objects
+open Ctypes (intsize signedness)
 open Ctypes (access_mode type_is_volatile)
 open Scalars (Target select holds holdsList kindType literal)
 
@@ -72,9 +73,12 @@ def events (X : Log) : Trace := X.filterMap fun
 
 /-! ## Loads and stores -/
 
-/-- What an expression denotes: an object or function, or a value. -/
+/-- What an expression denotes: an object or function, a bit-field, or a
+    value. A bit-field has a carrier of size `sz` at an address, and there
+    `width` bits from `pos` on, as in `Ctypes.bitfield`. -/
 inductive Item where
   | place (b : Block) (o : Ptrofs)
+  | bits (b : Block) (o : Ptrofs) (sz : intsize) (sg : signedness) (pos width : Int)
   | value (v : Val)
 
 /-- A result, the memory after it and the accesses made for it. -/
@@ -91,10 +95,40 @@ abbrev Oracle := Block → Ctypes.type → List Val → Mem → Option (Out Val)
 def span (k : Touch) (b : Block) (o : Ptrofs) (n : Int) : Log :=
   [.bytes k b (POfs.unsigned o) (POfs.unsigned o + n)]
 
+/-- The type of a bit-field: a narrow one is signed, because `int` has its
+    values. As in `Ctypes.type_member`. -/
+def memberType (sz : intsize) (sg : signedness) (width : Int) : Ctypes.type :=
+  .Tint sz (if width < Ctypes.bitsize_intsize sz then .Signed else sg) Ctypes.noattr
+
+/-- The bits lie in the carrier. -/
+def fits (sz : intsize) (pos width : Int) : Bool :=
+  decide (0 ≤ pos) && decide (0 < width) && decide (width ≤ Ctypes.bitsize_intsize sz) &&
+    decide (pos + width ≤ Cop.bitsize_carrier sz)
+
+/-- The accesses of a type to a carrier. -/
+def carrierSpan (k : Touch) (b : Block) (o : Ptrofs) (sz : intsize) : Log :=
+  span k b o (size_chunk (Cop.chunk_for_carrier sz))
+
+/-- The bits of the carrier `n` from `pos` on become those of `p`, as in
+    `Cop.store_bitfield`. -/
+def insertBits (pos width : Int) (n p : Int32) : Int32 :=
+  let mask := I32.shl (I32.repr ((2 : Int) ^ width.toNat - 1)) (I32.repr pos)
+  I32.or (I32.shl (I32.zero_ext width.toNat p) (I32.repr pos)) (I32.and n (I32.not mask))
+
+/-- The contents of a carrier. -/
+def carrier (m : Mem) (b : Block) (o : Ptrofs) (sz : intsize) : Option Int32 :=
+  match Mem.loadv (Cop.chunk_for_carrier sz) m (.Vptr b o) with
+  | some (.Vint c) => some c
+  | _ => none
+
 /-- The value in an object. An array or function gives its address, and so
     does a structure, whose bytes are read by the assignment. -/
 def fetch (K : Composites) (t : Ctypes.type) (m : Mem) : Item → Option (Val × Log)
   | .value v => some (v, [])
+  | .bits b o sz sg pos width => do
+      guard (decide (t = memberType sz sg width) && fits sz pos width)
+      return (.Vint (Cop.bitfield_extract sz sg pos width (← carrier m b o sz)),
+        carrierSpan .read b o sz)
   | .place b o =>
       match access_mode t with
       | .By_value chunk => do
@@ -130,11 +164,58 @@ def assign (K : Composites) (t : Ctypes.type) (b : Block) (o : Ptrofs) (v : Val)
       | _ => none
   | _ => none
 
-/-- The value of an operand of type `t`. -/
-def rvalue (K : Composites) (t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) := do
+/-- The type to which an assignment to an item converts. The assignments that
+    come from initializers have the declared type of a bit-field in the tree. -/
+def Item.type (t : Ctypes.type) : Item → Ctypes.type
+  | .bits _ _ sz sg _ width => memberType sz sg width
+  | _ => t
+
+/-- Store into an object or bit-field. The result is the value of the
+    assignment. A bit-field takes the low bits, and its carrier must have been
+    written before, as in CompCert C. -/
+def store (K : Composites) (t : Ctypes.type) (i : Item) (v : Val) (m : Mem) : Option (Out Val) :=
+  match i with
+  | .place b o => do
+      let (_, m, Z) ← assign K t b o v m
+      return (v, m, Z)
+  | .bits b o sz sg pos width =>
+      match v with
+      | .Vint n => do
+          guard (fits sz pos width)
+          let c := insertBits (Cop.first_bit sz pos width) width (← carrier m b o sz) n
+          return (.Vint (Cop.bitfield_normalize sz sg width n),
+            ← Mem.storev (Cop.chunk_for_carrier sz) m (.Vptr b o) (.Vint c),
+            carrierSpan .read b o sz ++ carrierSpan .pending b o sz)
+      | _ => none
+  | .value _ => none
+
+/-- The bytes before the start of a block from `malloc`. Only `free` writes there. -/
+abbrev margin : Int := size_chunk Mptr
+
+/-- The use of a value of type `t`. After the end of its object C gives a
+    pointer no value, and comparisons have none, so the use conflicts with
+    `free`. The bytes of a structure are read anyway. -/
+def look (t : Ctypes.type) (v : Val) : Option Log :=
+  match access_mode t with
+  | .By_copy | .By_nothing => some []
+  | _ => match v with
+    | .Vundef => none
+    | .Vptr b _ => some [.bytes .read b (-margin) 0]
+    | _ => some []
+
+/-- The value in the object of an operand of type `t`. -/
+def load (K : Composites) (t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) := do
   let (i, m, X) ← r
   let (v, Y) ← fetch K t m i
   return (v, m, X ++ Y)
+
+/-- A value of type `t` for an operator. -/
+def use (t : Ctypes.type) (o : Out Val) : Option (Out Val) :=
+  (look t o.1).map fun Z => (o.1, o.2.1, o.2.2 ++ Z)
+
+/-- The value of an operand of type `t`. -/
+def rvalue (K : Composites) (t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) :=
+  (load K t r).bind (use t)
 
 /-! ## Operators
 
@@ -149,6 +230,7 @@ def pointer : Val → Option Item
 def member (K : Composites) (f : String) (t : Ctypes.type) (b : Block) (o : Ptrofs) : Option Item :=
   let at' (r : Res (Int × Ctypes.bitfield)) : Option Item := match r with
     | .ok (d, .Full) => some (.place b (POfs.add o (POfs.repr d)))
+    | .ok (d, .Bits sz sg pos width) => some (.bits b (POfs.add o (POfs.repr d)) sz sg pos width)
     | _ => none
   match t with
   | .Tstruct s _ => do at' (Ctypes.field_offset K.env (K.atom f) (← PTree.get s K.env).co_members)
@@ -165,7 +247,8 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
     Option (Out Item) :=
   match op with
   | .Oderef => do
-      let (v, m, X) ← rvalue K t r
+      -- An address is not used before the access to the object there.
+      let (v, m, X) ← load K t r
       return (← pointer v, m, X)
   | .Oaddrof => do
       let (.place b o, m, X) ← r | none
@@ -174,7 +257,7 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
       let (.place b o, m, X) ← r | none
       return (← member K f t b o, m, X)
   | .Oarrow f => do
-      let (.Vptr b o, m, X) ← rvalue K t r | none
+      let (.Vptr b o, m, X) ← load K t r | none
       let .Tpointer t _ := Ctypes.typeconv t | none
       return (← member K f t b o, m, X)
   | op =>
@@ -183,13 +266,14 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
           let (v, m, X) ← rvalue K t r
           return (.value (← Cop.sem_unary_operation u v t m), m, X)
       | .same => do
-          let (v, m, X) ← rvalue K t r
+          -- The operand has an arithmetic type. The value is not used here, as in a comma.
+          let (v, m, X) ← load K t r
           return (.value v, m, X)
       | .step d first => do
-          let (.place b o, m, X) ← r | none
-          let (old, Y) ← fetch K t m (.place b o)
+          let (i, m, X) ← r
+          let (old, Y) ← fetch K t m i
           let new ← stepped K d old t m
-          let (_, m, Z) ← assign K t b o new m
+          let (new, m, Z) ← store K t i new m
           guard (apart (effects X) Z)
           return (.value (if first then new else old), m, X ++ Y ++ Z)
       | .none => none
@@ -206,7 +290,7 @@ def evalBinary (K : Composites) (op : C.binary_operator) (s t : Ctypes.type)
     Option (Out Item) :=
   match op with
   | .Oindex => do
-      let (v, m, X) ← rvalue K s l
+      let (v, m, X) ← load K s l
       let (w, m, Y) ← rvalue K t (r m)
       guard (apart X Y)
       return (← pointer (← Cop.sem_binary_operation K.env .Oadd v s w t m), m, X ++ Y)
@@ -218,8 +302,9 @@ def evalBinary (K : Composites) (op : C.binary_operator) (s t : Ctypes.type)
           guard (apart X Y)
           return (.value (← Cop.sem_binary_operation K.env o v s w t m), m, X ++ Y)
       | .comma => do
-          let (_, m, X) ← rvalue K s l
-          let (w, m, Y) ← rvalue K t (r m)
+          -- The first value is dropped, the second one is used outside.
+          let (_, m, X) ← load K s l
+          let (w, m, Y) ← load K t (r m)
           return (.value w, m, settle X ++ Y)
       | .both => do
           let (v, m, X) ← rvalue K s l
@@ -230,27 +315,36 @@ def evalBinary (K : Composites) (op : C.binary_operator) (s t : Ctypes.type)
           if ← Cop.bool_val v s m then return (.value (Val.of_bool true), m, settle X)
           else evalSecond K t X (r m)
       | .assign => do
-          let (.place p o, m, X) ← l | none
+          let (i, m, X) ← l
           let (v, m, Y) ← rvalue K t (r m)
           guard (apart X Y)
-          let w ← Cop.sem_cast v t s m
-          let (_, m, Z) ← assign K s p o w m
+          let w ← Cop.sem_cast v t (i.type s) m
+          let (w, m, Z) ← store K s i w m
           guard (apart (effects (X ++ Y)) Z)
           return (.value w, m, X ++ Y ++ Z)
       | .update q => do
-          let (.place p o, m, X) ← l | none
+          let (i, m, X) ← l
           let (v, m, Y) ← rvalue K t (r m)
-          let (old, R) ← fetch K s m (.place p o)
+          let (old, R) ← fetch K s m i
           guard (apart (X ++ R) Y)
           let w ← Cop.sem_cast (← Cop.sem_binary_operation K.env q old s v t m) (← u) s m
-          let (_, m, Z) ← assign K s p o w m
+          let (w, m, Z) ← store K s i w m
           guard (apart (effects (X ++ Y)) Z)
           return (.value w, m, X ++ R ++ Y ++ Z)
       | .none => none
 
+def isBool : Ctypes.type → Bool
+  | .Tint .IBool _ _ => true
+  | _ => false
+
+/-- An operand of type `s` that is converted to `t`. Only a conversion to
+    `_Bool` uses the value. -/
+def operand (K : Composites) (s t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) :=
+  if isBool t then rvalue K s r else load K s r
+
 /-- The value of an operand of type `s`, converted to `t`. -/
 def converted (K : Composites) (s t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) := do
-  let (v, m, X) ← rvalue K s r
+  let (v, m, X) ← operand K s t r
   return (← Cop.sem_cast v s t m, m, X)
 
 /-- `c ? a : b` of type `u`, with a condition of type `q`. -/
@@ -263,7 +357,7 @@ def evalConditional (K : Composites) (q s t u : Ctypes.type) (c : Option (Out It
 /-- The arguments are a function of the types of the parameters. -/
 def evalCall (K : Composites) (φ : Oracle) (t : Ctypes.type) (f : Option (Out Item))
     (args : Mem → List Ctypes.type → Option (Out (List Val))) : Option (Out Item) := do
-  let (.Vptr b o, m, X) ← rvalue K t f | none
+  let (.Vptr b o, m, X) ← load K t f | none
   guard (o == POfs.zero)
   let .fun_case_f ts r cc := Cop.classify_fun t | none
   let (vs, m, Y) ← args m ts
@@ -375,14 +469,16 @@ end
 
 /-- The value of an expression. -/
 def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
-  rvalue Γ.names.toComposites (← Γ.type e) (eval Γ m e)
+  load Γ.names.toComposites (← Γ.type e) (eval Γ m e)
 
 /-- The value of an expression converted to a type. -/
 def valueAt (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do
   converted Γ.names.toComposites (← Γ.type e) t (eval Γ m e)
 
+/-- The truth value of an expression. -/
 def test (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Bool) := do
-  let (v, m, X) ← value Γ m e
-  return (← Cop.bool_val v (← Γ.type e) m, m, X)
+  let t ← Γ.type e
+  let (v, m, X) ← rvalue Γ.names.toComposites t (eval Γ m e)
+  return (← Cop.bool_val v t m, m, X)
 
 end LCC.Cparser.CSemantics.Objects

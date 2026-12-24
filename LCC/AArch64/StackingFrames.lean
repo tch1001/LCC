@@ -11,7 +11,7 @@ variable [abi : ABI]
 
 section Operational
 
-variable [ExternalCalls]
+variable [ExternalCalls] [Mach.Origin]
 
 /-- Correctness of the recursive callee-save store sequence. -/
 theorem save_callee_save_rec_correct
@@ -240,7 +240,7 @@ theorem simplify_store_destroyed (chunk : MemoryChunk) (addr : Addressing) :
 
 section Operational
 
-variable [ExternalCalls]
+variable [ExternalCalls] [Mach.Origin]
 
 /-- Correctness of frame allocation, link/return-address stores, and the
 callee-save prologue. -/
@@ -605,7 +605,7 @@ end Operational
 
 section Operational
 
-variable [ExternalCalls]
+variable [ExternalCalls] [Mach.Origin]
 
 /-- Correctness of the complete callee-save sequence emitted at function
 entry. -/
@@ -702,7 +702,7 @@ def agree_unused (f : Linear.Function) (j : Meminj)
 
 section Operational
 
-variable [ExternalCalls]
+variable [ExternalCalls] [Mach.Origin]
 
 /-- Correctness of the recursive callee-save reload sequence. -/
 theorem restore_callee_save_rec_correct
@@ -925,6 +925,8 @@ theorem function_epilogue_correct
 
 end Operational
 
+variable [Mach.Origin]
+
 /-! ## Call-stack invariants -/
 
 /-- The separating assertion describing all activation records represented by
@@ -1018,6 +1020,7 @@ theorem stack_contents_change_meminj {m : Mem} {j j' : Meminj}
                           (stack_contents j' cs cs') P) hswap'
                   | _ => exact h
 
+omit [Mach.Origin] in
 /-- The non-memory call-stack relation is monotone under injection growth. -/
 theorem match_stacks_change_meminj {tge : Mach.genv} {j j' : Meminj}
     (hincr : inject_incr j j') {cs cs' sg}
@@ -1030,6 +1033,7 @@ theorem match_stacks_change_meminj {tge : Mach.genv} {j j' : Meminj}
       exact .cons f sp ls c cs fb sp' ra c' cs' sg trf htail hfind
         htrans hcode (hincr sp sp' _ hinj) htyRa haglocs hargs ih
 
+omit [Mach.Origin] in
 /-- A matched stack can be viewed at any tail-call-compatible current
 signature. -/
 theorem match_stacks_change_sig {tge : Mach.genv} {sg₁ : Signature}
@@ -1054,7 +1058,7 @@ theorem match_stacks_type_sp {tge : Mach.genv} {j : Meminj}
     {sg : Signature} (hstack : match_stacks tge j cs cs' sg) :
     Val.has_type (Mach.parent_sp cs') Tptr := by
   cases hstack with
-  | empty => exact Val.Vnullptr_has_type
+  | empty => exact Mach.Origin.sp_type
   | cons =>
       simp only [Mach.parent_sp]
       exact Val.Vptr_has_type _ _
@@ -1065,11 +1069,12 @@ theorem match_stacks_type_retaddr {tge : Mach.genv} {j : Meminj}
     {sg : Signature} (hstack : match_stacks tge j cs cs' sg) :
     Val.has_type (Mach.parent_ra cs') Tptr := by
   cases hstack with
-  | empty => exact Val.Vnullptr_has_type
+  | empty => exact Mach.Origin.ra_type
   | cons _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ htyRa => exact htyRa
 
 /-! ## Syntactic properties of the translation -/
 
+omit [Mach.Origin] in
 omit abi in
 /-- Saving callee-save registers does not introduce labels. -/
 theorem find_label_save_callee_save (lbl : Mach.label) :
@@ -1085,6 +1090,7 @@ theorem find_label_save_callee_save (lbl : Mach.label) :
         Mach.is_label, Bool.false_eq_true, if_false]
       exact ih _ _
 
+omit [Mach.Origin] in
 omit abi in
 /-- Restoring callee-save registers does not introduce labels. -/
 theorem find_label_restore_callee_save (lbl : Mach.label) :
@@ -1100,6 +1106,7 @@ theorem find_label_restore_callee_save (lbl : Mach.label) :
         Mach.is_label, Bool.false_eq_true, if_false]
       exact ih _ _
 
+omit [Mach.Origin] in
 omit abi in
 /-- One-step unfolding equation for translated code. -/
 theorem transl_code_eq (fe : frame_env)
@@ -1108,6 +1115,7 @@ theorem transl_code_eq (fe : frame_env)
       Stacking.transl_instr fe i (Stacking.transl_code fe c) := by
   rfl
 
+omit [Mach.Origin] in
 omit abi in
 /-- Label lookup commutes with translation of Linear code. -/
 theorem find_label_transl_code (fe : frame_env)
@@ -1167,6 +1175,7 @@ theorem find_label_transl_code (fe : frame_env)
           simpa [Mach.find_label, Mach.is_label, Linear.find_label,
             Linear.is_label] using ih
 
+omit [Mach.Origin] in
 /-- A source label found in a successfully transformed function is found at
 the corresponding translated continuation in the target function. -/
 theorem transl_find_label {f : Linear.Function} {tf : Mach.Function}
@@ -1181,6 +1190,7 @@ theorem transl_find_label {f : Linear.Function} {tf : Mach.Function}
   rw [find_label_save_callee_save, find_label_transl_code, hfind]
   rfl
 
+omit [Mach.Origin] in
 omit abi in
 /-- A continuation returned by source label lookup is a suffix of the source
 code. -/
@@ -1199,6 +1209,7 @@ theorem find_label_tail {lbl : Linear.label} {c c' : Linear.code}
           simp only [hi, Bool.false_eq_true, if_false] at hfind
           exact (ih hfind).trans (List.suffix_cons i c)
 
+omit [Mach.Origin] in
 omit abi in
 /-- The continuation is a suffix of the callee-save save sequence. -/
 theorem is_tail_save_callee_save :
@@ -1212,6 +1223,7 @@ theorem is_tail_save_callee_save :
       simp only [Stacking.save_callee_save_rec]
       exact (ih _ _).trans (List.suffix_cons _ _)
 
+omit [Mach.Origin] in
 omit abi in
 /-- The continuation is a suffix of the callee-save restore sequence. -/
 theorem is_tail_restore_callee_save :
@@ -1225,6 +1237,7 @@ theorem is_tail_restore_callee_save :
       simp only [Stacking.restore_callee_save_rec]
       exact (ih _ _).trans (List.suffix_cons _ _)
 
+omit [Mach.Origin] in
 omit abi in
 /-- Translating one instruction only prepends instructions to its
 continuation. -/
@@ -1250,6 +1263,7 @@ theorem is_tail_transl_instr (fe : frame_env)
       simp only [Stacking.transl_instr]
       exact List.suffix_cons _ _
 
+omit [Mach.Origin] in
 omit abi in
 /-- Translation preserves the code-suffix relation. -/
 theorem is_tail_transl_code (fe : frame_env)
@@ -1262,6 +1276,7 @@ theorem is_tail_transl_code (fe : frame_env)
       rw [List.cons_append, transl_code_eq]
       exact ih.trans (is_tail_transl_instr fe i _)
 
+omit [Mach.Origin] in
 /-- A translated source suffix is a suffix of the complete transformed
 function body. -/
 theorem is_tail_transf_function {f : Linear.Function} {tf : Mach.Function}

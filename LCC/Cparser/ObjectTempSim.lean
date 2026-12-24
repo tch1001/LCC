@@ -22,7 +22,7 @@ structure Ext (w u : World) : Prop where
   incr : ∀ {b b' d}, w.map b = some (b', d) → u.map b = some (b', d)
   left : ∀ {b}, valid_block w.left b → valid_block u.left b
   right : ∀ {b}, valid_block w.right b → valid_block u.right b
-  keeps : ∀ {b ofs k p}, valid_block w.right b → perm w.right b ofs k p → perm u.right b ofs k p
+  keeps : ∀ {b n}, valid_block w.right b → Mem.Owns w.right b n → Mem.Owns u.right b n
 
 theorem Ext.refl (w : World) : Ext w w := ⟨fun h => h, fun h => h, fun h => h, fun _ h => h⟩
 
@@ -42,6 +42,7 @@ theorem Ext.rel {w u : World} (h : Ext w u) {v v' : Val} (hv : w.rel v v') : u.r
 theorem Ext.item {w u : World} (h : Ext w u) {i i' : Item} (hi : ItemRel w i i') : ItemRel u i i' := by
   cases hi with
   | place hb => exact .place (h.maps hb)
+  | bits hb => exact .bits (h.maps hb)
   | value hv => exact .value (h.rel hv)
 
 theorem Ext.list {w u : World} (h : Ext w u) {vs vs' : List Val} (hv : ListRel w vs vs') :
@@ -131,32 +132,42 @@ theorem Into.then (h : Into S X w u) (k : Into T Y u v) (hS : ∀ b, S b → U b
 
 /-! ## Logs -/
 
-/-- The same access. The right side may already count a write as complete. -/
+/-- A write that may already count as complete. -/
+inductive Under : Touch → Touch → Prop
+  | same (k : Touch) : Under k k
+  | done : Under .pending .write
+
+/-- The same access. The right side may already count a write as complete,
+    and it may have only a part of the access. -/
 inductive AccessSub (w : World) : Access → Access → Prop
-  | same {a a'} : AccessRel w a a' → AccessSub w a a'
-  | done {b b' lo hi} : w.maps b b' → AccessSub w (.bytes .pending b lo hi) (.bytes .write b' lo hi)
+  | event {e} : AccessSub w (.event e) (.event e)
+  | bytes {k k' b b' lo hi lo' hi'} : w.maps b b' → Under k k' → lo ≤ lo' → hi' ≤ hi →
+      AccessSub w (.bytes k b lo hi) (.bytes k' b' lo' hi')
+
+theorem AccessSub.same {a a' : Access} (h : AccessRel w a a') : AccessSub w a a' := by
+  cases h with
+  | event => exact .event
+  | bytes hb => exact .bytes hb (.same _) (Int.le_refl _) (Int.le_refl _)
 
 theorem AccessSub.mono (h : ∀ {b b'}, w.maps b b' → u.maps b b') {a a' : Access}
     (k : AccessSub w a a') : AccessSub u a a' := by
   cases k with
-  | same ha => exact .same (ha.mono h)
-  | done hb => exact .done (h hb)
+  | event => exact .event
+  | bytes hb hk h₁ h₂ => exact .bytes (h hb) hk h₁ h₂
 
-theorem AccessSub.clash {a a' b b' : Access} (h : AccessSub w a a') (k : AccessSub w b b') :
-    a'.clash b' = a.clash b := by
+theorem AccessSub.clash {a a' b b' : Access} (h : AccessSub w a a') (k : AccessSub w b b')
+    (hc : a'.clash b') : a.clash b := by
   cases h with
-  | same h => cases k with
-    | same k => exact h.clash k
-    | done k =>
-      cases h with
-      | event => rfl
-      | bytes h => simp only [Access.clash, World.maps_beq h k]; rfl
-  | done h => cases k with
-    | same k =>
-      cases k with
-      | event => rfl
-      | bytes k => simp only [Access.clash, World.maps_beq h k]; rfl
-    | done k => simp only [Access.clash, World.maps_beq h k]; rfl
+  | event => cases k with
+    | event => rfl
+    | bytes => exact hc
+  | bytes h hk h₁ h₂ => cases k with
+    | event => exact hc
+    | bytes k hk' h₃ h₄ =>
+      simp only [Access.clash, World.maps_beq h k, Bool.and_eq_true, decide_eq_true_eq] at hc ⊢
+      obtain ⟨⟨⟨hb, h₅⟩, h₆⟩, hr⟩ := hc
+      refine ⟨⟨⟨hb, by omega⟩, by omega⟩, ?_⟩
+      cases hk <;> cases hk' <;> first | exact hr | rfl
 
 /-- Every access on the right is one of the left side or goes to a block in
     `E`. The order of the accesses does not matter, that of the events does. -/
@@ -209,9 +220,7 @@ theorem both {a a' : Access} (ha : AccessSub w a a') (h : LogSub E w X X') : Log
     · exact (h.cover c hc).imp (fun ⟨b, hb, hr⟩ => ⟨b, .tail _ hb, hr⟩) id
   events := by
     have := h.events
-    cases ha with
-    | done => simpa [Objects.events] using this
-    | same ha => cases ha <;> simpa [Objects.events] using this
+    cases ha <;> simpa [Objects.events] using this
 
 theorem left {k : Touch} {b : Block} {lo hi : Int} (h : LogSub E w X X') :
     LogSub E w (.bytes k b lo hi :: X) X' where
@@ -263,10 +272,10 @@ theorem settle (h : LogSub E w X X') : LogSub E w (settle X) (settle X') where
     rcases h.cover d hd with ⟨a, ha, hr⟩ | ⟨k, b, lo, hi, rfl, hb⟩
     · refine .inl ⟨_, List.mem_map.mpr ⟨a, ha, rfl⟩, ?_⟩
       cases hr with
-      | done hb => exact .same (.bytes hb)
-      | same ha => cases ha with
-        | @bytes k b b' lo hi hb => cases k <;> exact .same (.bytes hb)
-        | event => exact .same .event
+      | event => exact .event
+      | @bytes k k' b b' lo hi lo' hi' hb hk h₁ h₂ => cases hk with
+        | done => exact .bytes hb (.same _) h₁ h₂
+        | same => cases k <;> exact .bytes hb (.same _) h₁ h₂
     · refine .inr ?_
       cases k <;> exact ⟨_, _, _, _, rfl, hb⟩
   events := by rw [events_settle, events_settle, h.events]
@@ -278,14 +287,14 @@ theorem complete (h : LogSub E w X X') : LogSub E w X (Objects.settle X') where
     rcases h.cover d hd with ⟨a, ha, hr⟩ | ⟨k, b, lo, hi, rfl, hb⟩
     · refine .inl ⟨a, ha, ?_⟩
       cases hr with
-      | done hb => exact .done hb
-      | same ha => cases ha with
-        | @bytes k b b' lo hi hb =>
+      | event => exact .event
+      | @bytes k k' b b' lo hi lo' hi' hb hk h₁ h₂ => cases hk with
+        | done => exact .bytes hb .done h₁ h₂
+        | same =>
           cases k
-          · exact .same (.bytes hb)
-          · exact .same (.bytes hb)
-          · exact .done hb
-        | event => exact .same .event
+          · exact .bytes hb (.same _) h₁ h₂
+          · exact .bytes hb (.same _) h₁ h₂
+          · exact .bytes hb .done h₁ h₂
     · refine .inr ?_
       cases k <;> exact ⟨_, _, _, _, rfl, hb⟩
   events := by rw [events_settle, h.events]
@@ -296,10 +305,10 @@ theorem effects (h : LogSub E w X X') : LogSub E w (effects X) (effects X') wher
     rcases h.cover c hc with ⟨a, ha, hr⟩ | h
     · refine .inl ⟨a, List.mem_filter.mpr ⟨ha, ?_⟩, hr⟩
       cases hr with
-      | done => cases hp
-      | same ha => cases ha with
-        | @bytes k => cases k <;> first | exact hp | cases hp
-        | event => cases hp
+      | event => cases hp
+      | @bytes k _ _ _ _ _ _ _ _ hk => cases hk with
+        | done => cases hp
+        | same => cases k <;> first | exact hp | cases hp
     · exact .inr h
   events := by rw [events_effects, events_effects]
 
@@ -321,7 +330,7 @@ theorem Covers.apart (h : Covers w X X') (k : Covers w Y Y') (ha : apart X Y) : 
   intro a' ha' b' hb'
   obtain ⟨a, ha₁, hr⟩ := h a' ha'
   obtain ⟨b, hb₁, hs⟩ := k b' hb'
-  rw [hr.clash hs]; exact ha a ha₁ b hb₁
+  exact Bool.eq_false_iff.mpr fun hc => Bool.eq_false_iff.mp (ha a ha₁ b hb₁) (hr.clash hs hc)
 
 theorem LogSub.apart (h : LogSub no w X X') (k : LogSub no w Y Y') (ha : apart X Y) :
     Objects.apart X' Y' := h.covers.apart k.covers ha
@@ -354,10 +363,8 @@ theorem LogSub.before (hw : w ≤ u) (hE : ∀ b, E b → ¬ valid_block w.right
       rw [before_eq, List.mem_filter]
       refine ⟨ha, ?_⟩
       cases hr with
-      | done hb => exact (seen_maps hw hb).symm.trans hs
-      | same ha => cases ha with
-        | event => rfl
-        | bytes hb => exact (seen_maps hw hb).symm.trans hs
+      | event => rfl
+      | bytes hb => exact (seen_maps hw hb).symm.trans hs
     · exact absurd (of_decide_eq_true hs) (hE b hb)
   events := by rw [events_before, events_before, h.events]
 
@@ -391,7 +398,7 @@ theorem LogSub.less {X' X'' : Log} (h : LogSub E w X X') (k : Less X' X'') : Log
     · exact h.cover c hc
     · refine (h.cover _ hp).imp (fun ⟨a, ha, hr⟩ => ⟨a, ha, ?_⟩) fun ⟨_, _, _, _, e, he⟩ => ⟨_, _, _, _, rfl, ?_⟩
       · cases hr with
-        | same hr => cases hr with | bytes hb => exact .done hb
+        | bytes hb _ h₁ h₂ => rename_i k _ hk; cases hk; exact .bytes hb .done h₁ h₂
       · cases e; exact he
   events := k.events.trans h.events
 
@@ -421,13 +428,21 @@ theorem SimT.trans {x : Option (Out α)} {y : Option (Out β)} (h : Into S X w u
   obtain ⟨o', h', v, hv, h₁, h₂, hl, hp⟩ := k o ho
   exact ⟨o', h', v, h.then hv hS hT (hX o ho) (.refl _), h₁, h₂, hl, hp⟩
 
-theorem rvalue_simT {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
-    SimT E S w World.rel (rvalue K t r) (rvalue K t r') := by
+theorem load_simT {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
+    SimT E S w World.rel (load K t r) (load K t r') := by
   refine h.bind ?_
   rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
   refine (fetch_fits hi).bind ?_
   rintro ⟨v, Y⟩ ⟨v', Y'⟩ ⟨hv, hY⟩
   exact SimT.finish hu (fun _ h => h) (by marks) (hX.append (.of hY)) hv
+
+theorem rvalue_simT {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
+    SimT E S w World.rel (rvalue K t r) (rvalue K t r') := by
+  refine (load_simT h).bind ?_
+  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+  unfold use
+  rw [Option.map_eq_bind, Option.map_eq_bind]
+  exact (look_fits hv).bind fun Z Z' hZ => SimT.finish hu (fun _ h => h) (by marks) (hX.append (.of hZ)) hv
 
 theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
     (h : SimT no S w ItemRel r r') :
@@ -435,20 +450,20 @@ theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
   have id : ∀ b, S b → S b := fun _ h => h
   unfold evalUnary
   split
-  · refine (rvalue_simT h).bind ?_
+  · refine (load_simT h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     exact (pointer_fits hv).bind fun _ _ hi => SimT.done hu hX hi
   · refine h.bind ?_
     rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
     cases hi with
     | place hb => exact SimT.done hu hX (.value (u.rel_ptr hb _))
-    | value => exact .none
+    | bits | value => exact .none
   · refine h.bind ?_
     rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
     cases hi with
     | place hb => exact (member_fits hb _ _ _).bind fun _ _ hi => SimT.done hu hX hi
-    | value => exact .none
-  · refine (rvalue_simT h).bind ?_
+    | bits | value => exact .none
+  · refine (load_simT h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     cases v with
     | Vptr b o =>
@@ -464,26 +479,23 @@ theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
       refine keep_fits (r := u.rel)
         (fun _ hr => Cop.sem_unary_operation_inject _ _ _ _ _ _ _ _ hr hv u.inj) ?_
       exact fun _ _ hr => SimT.done hu hX (.value hr)
-    · refine (rvalue_simT h).bind ?_
+    · refine (load_simT h).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
       exact SimT.done hu hX (.value hv)
     · refine h.bind ?_
       rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-      cases hi with
-      | value => exact .none
-      | place hb =>
-        refine (fetch_fits (.place hb)).bind ?_
-        rintro ⟨old, Y⟩ ⟨old', Y'⟩ ⟨ho, hY⟩
-        refine (stepped_fits ho _ _).bind fun new new' hn => ?_
-        refine (assign_sim hb _ hn).bind ?_
-        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₂, hu₂, rfl, rfl, hZ, _⟩
-        have hu₃ := Ext.of hu₂
-        refine guard_fits (fun h => (hX.ext hu₃).effects.apart (.of hZ) h) fun _ => ?_
-        refine SimT.done (hu.then (.of hu₂) id id (by marks) (by marks))
-          (((hX.append (.of hY)).ext hu₃).append (.of hZ)) (.value ?_)
-        split
-        · exact u.rel_mono hu₂ hn
-        · exact u.rel_mono hu₂ ho
+      refine (fetch_fits hi).bind ?_
+      rintro ⟨old, Y⟩ ⟨old', Y'⟩ ⟨ho, hY⟩
+      refine (stepped_fits ho _ _).bind fun new new' hn => ?_
+      refine (store_sim hi hn).bind ?_
+      rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₂, hu₂, rfl, rfl, hZ, hz⟩
+      have hu₃ := Ext.of hu₂
+      refine guard_fits (fun h => (hX.ext hu₃).effects.apart (.of hZ) h) fun _ => ?_
+      refine SimT.done (hu.then (.of hu₂) id id (by marks) (by marks))
+        (((hX.append (.of hY)).ext hu₃).append (.of hZ)) (.value ?_)
+      split
+      · exact hz
+      · exact u.rel_mono hu₂ ho
     · exact .none
 
 theorem evalSecond_simT {X' : Log} (hu : Into S X w u) (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b)
@@ -496,9 +508,16 @@ theorem evalSecond_simT {X' : Log} (hu : Into S X w u) (hS : ∀ b, S b → U b)
   refine SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).settle.append hY) (.value ?_)
   cases b <;> constructor
 
+theorem operand_simT {s t : Ctypes.type} {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
+    SimT E S w World.rel (operand K s t r) (operand K s t r') := by
+  unfold operand
+  split
+  · exact rvalue_simT h
+  · exact load_simT h
+
 theorem converted_simT {s t : Ctypes.type} {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
     SimT E S w World.rel (converted K s t r) (converted K s t r') := by
-  refine (rvalue_simT h).bind ?_
+  refine (operand_simT h).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
   exact (cast_fits hv _ _).bind fun _ _ hr => SimT.done hu hX hr
 
@@ -508,7 +527,7 @@ theorem evalBinary_simT (op : C.binary_operator) {s t : Ctypes.type} {q : Option
     SimT no U w ItemRel (evalBinary K op s t q l r) (evalBinary K op s t q l' r') := by
   unfold evalBinary
   split
-  · refine (rvalue_simT hl).bind ?_
+  · refine (load_simT hl).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     refine (rvalue_simT (hr u _ hu)).bind ?_
     rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
@@ -524,9 +543,9 @@ theorem evalBinary_simT (op : C.binary_operator) {s t : Ctypes.type} {q : Option
       refine guard_fits (fun h => (hX.ext hu₂.toExt).apart hY h) fun _ => ?_
       exact (binary_fits (hu₂.toExt.rel hv) hx _ _ _ _).bind fun _ _ hr =>
         SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).append hY) (.value hr)
-    · refine (rvalue_simT hl).bind ?_
+    · refine (load_simT hl).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
-      refine (rvalue_simT (hr u _ hu)).bind ?_
+      refine (load_simT (hr u _ hu)).bind ?_
       rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
       exact SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).settle.append hY)
         (.value hx)
@@ -546,43 +565,39 @@ theorem evalBinary_simT (op : C.binary_operator) {s t : Ctypes.type} {q : Option
       · exact SimT.finish hu hS (by marks) hX.settle (.value (.inject_int _))
     · refine hl.bind ?_
       rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-      cases hi with
-      | value => exact .none
-      | place hb =>
-        refine (rvalue_simT (hr u _ hu)).bind ?_
-        rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
-        have hX := hX.ext hu₂.toExt
-        refine guard_fits (fun h => hX.apart hY h) fun _ => ?_
-        refine (cast_fits hx _ _).bind fun z z' hz => ?_
-        refine (assign_sim (hu₂.toExt.maps hb) _ hz).bind ?_
-        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, _⟩
-        have hXY := (hX.append hY).ext (.of hu₃)
-        refine guard_fits (fun h => hXY.effects.apart (.of hZ) h) fun _ => ?_
-        exact SimT.done ((hu.then hu₂ hS hT (by marks) (by marks)).then (.of hu₃) (fun _ h => h)
-          (T := U) (fun _ h => h) (Marks.refl _) (by marks)) (hXY.append (.of hZ))
-          (.value (u₂.rel_mono hu₃ hz))
+      refine (rvalue_simT (hr u _ hu)).bind ?_
+      rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+      have hX := hX.ext hu₂.toExt
+      refine guard_fits (fun h => hX.apart hY h) fun _ => ?_
+      dsimp only
+      rw [hi.type]
+      refine (cast_fits hx _ _).bind fun z z' hz => ?_
+      refine (store_sim (hu₂.toExt.item hi) hz).bind ?_
+      rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, hz⟩
+      have hXY := (hX.append hY).ext (.of hu₃)
+      refine guard_fits (fun h => hXY.effects.apart (.of hZ) h) fun _ => ?_
+      exact SimT.done ((hu.then hu₂ hS hT (by marks) (by marks)).then (.of hu₃) (fun _ h => h)
+        (T := U) (fun _ h => h) (Marks.refl _) (by marks)) (hXY.append (.of hZ))
+        (.value hz)
     · refine hl.bind ?_
       rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-      cases hi with
-      | value => exact .none
-      | place hb =>
-        refine (rvalue_simT (hr u _ hu)).bind ?_
-        rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
-        have hX := hX.ext hu₂.toExt
-        have hb := hu₂.toExt.maps hb
-        refine (fetch_fits (.place hb)).bind ?_
-        rintro ⟨old, R⟩ ⟨old', R'⟩ ⟨ho, hR⟩
-        refine guard_fits (fun h => (hX.append (.of hR)).apart hY h) fun _ => ?_
-        refine (binary_fits ho hx _ _ _ _).bind fun a a' ha => ?_
-        refine Fits.step fun q _ => ?_
-        refine (cast_fits ha _ _).bind fun z z' hz => ?_
-        refine (assign_sim hb _ hz).bind ?_
-        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, _⟩
-        refine guard_fits (fun h => ((hX.append hY).ext (.of hu₃)).effects.apart (.of hZ) h) fun _ => ?_
-        exact SimT.done ((hu.then hu₂ hS hT (Z := X ++ R ++ Y) (by marks) (by marks)).then (.of hu₃)
-          (fun _ h => h) (T := U) (fun _ h => h) (by marks) (by marks))
-          ((((hX.append (.of hR)).append hY).ext (.of hu₃)).append (.of hZ))
-          (.value (u₂.rel_mono hu₃ hz))
+      refine (rvalue_simT (hr u _ hu)).bind ?_
+      rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+      have hX := hX.ext hu₂.toExt
+      have hi := hu₂.toExt.item hi
+      refine (fetch_fits hi).bind ?_
+      rintro ⟨old, R⟩ ⟨old', R'⟩ ⟨ho, hR⟩
+      refine guard_fits (fun h => (hX.append (.of hR)).apart hY h) fun _ => ?_
+      refine (binary_fits ho hx _ _ _ _).bind fun a a' ha => ?_
+      refine Fits.step fun q _ => ?_
+      refine (cast_fits ha _ _).bind fun z z' hz => ?_
+      refine (store_sim hi hz).bind ?_
+      rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, hz⟩
+      refine guard_fits (fun h => ((hX.append hY).ext (.of hu₃)).effects.apart (.of hZ) h) fun _ => ?_
+      exact SimT.done ((hu.then hu₂ hS hT (Z := X ++ R ++ Y) (by marks) (by marks)).then (.of hu₃)
+        (fun _ h => h) (T := U) (fun _ h => h) (by marks) (by marks))
+        ((((hX.append (.of hR)).append hY).ext (.of hu₃)).append (.of hZ))
+        (.value hz)
     · exact .none
 
 theorem evalConditional_simT {V : Block → Prop} {q s t u : Ctypes.type} {c c' : Option (Out Item)}
@@ -621,7 +636,7 @@ theorem evalCall_simT {φ ψ : Oracle} (hφ : OracleT w φ ψ) {t : Ctypes.type}
     (hf : SimT no S w ItemRel f f') (ha : ∀ ts, NextT no S T w ListRel (as · ts) (as' · ts))
     (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b) :
     SimT no U w ItemRel (evalCall K φ t f as) (evalCall K ψ t f' as') := by
-  refine (rvalue_simT hf).bind ?_
+  refine (load_simT hf).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
   cases v with
   | Vptr b o =>

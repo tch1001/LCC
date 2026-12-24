@@ -12,7 +12,7 @@
   so have `malloc` and `free`.
   Steps in internal functions are those of the closed semantics.
 -/
-import LCC.X86.AsmexpandProof.Machine
+import LCC.X86.AsmexpandProof.Exit
 
 namespace LCC.AsmexpandProof
 
@@ -320,10 +320,11 @@ def tick (F : Meaning) (ge : genv) : Asm.State → Option (Asm.State × Trace)
 def Step (F : Meaning) (ge : genv) (s : Asm.State) (t : Trace) (s' : Asm.State) : Prop :=
   tick F ge s = some (s',t)
 
-/-- Startup and termination are those of the closed semantics. -/
+/-- Startup is that of the closed semantics. The stack block is the first one
+    after the globals. -/
 def semantics (F : Meaning) (p : Asm.program) : Smallstep.Semantics :=
   Smallstep.Semantics.ofGenv (Step F) (fun s => start p = some s)
-    (fun s r => exitResult s = some r) (Genv.globalenv p)
+    (fun s r => exitAt (Genv.globalenv p).genv_next s = some r) (Genv.globalenv p)
 
 theorem arrived_iff {ge : genv} {rs : regset} {ef : ExternalFunction} :
     arrived ge rs = some ef ↔ ∃ b, rs .PC = .Vptr b POfs.zero ∧ Genv.find_funct_ptr ge b = some (.External ef) := by

@@ -168,8 +168,7 @@ Not covered:
 - Those two units copy a structure with padding. The expansion copies eight bytes at a time through
   a register. If one of them is indeterminate, CompCert's loads make the whole word undefined, and
   the machine check fails. The Csem part covers such units.
-- Bit-fields, volatile objects, compound literals and builtin functions. Structures as parameters
-  and results.
+- Volatile globals, and volatile parameters and members (see below).
 
 ## 2026-12-24 · Functions of the environment: events in every evaluation order
 
@@ -242,8 +241,9 @@ too. `Agrees.library` needs `Honest L`: where CompCert has a value for a builtin
 same. It holds for every library with the builtins of lane elab (`Honest.builtins`) and for the
 console functions alone (`honest_console`). `console` is both together.
 
-- `__builtin_fabs` and `__builtin_expect` are refused, as C2C makes an operator or a plain operand out
-  of them. `__builtin_memcpy_aligned` and `__builtin_sel` are refused as well.
+- C2C makes an operator out of a call of `__builtin_fabs`. The proof takes the meaning that CompCert gives
+  to the function (`Agrees.absolute`), so there is no new premise. `__builtin_expect`,
+  `__builtin_memcpy_aligned` and `__builtin_sel` are refused.
 - The instructions for `clz`, `ctz` and `bswap` have no semantics in CompCert's Asm, so such units are
   covered up to the Asm before the expansion.
 
@@ -274,9 +274,7 @@ This is a semantic proof, no longer a validation by running. The parts:
 - `ExpandedCompiler.backward` (`LCC/Driver/ExpandedCompiler.lean`): the compiler from Csyntax to the
   expanded Asm, as a backward simulation from `Csem`, for all evaluation orders.
 
-Accepted by the static check: 01-07 09 10 12-18 20 23-27 30-36 38-40 42-46 48 50 52 55 56 and more,
-with bounds from 16 to 768 bytes. Refused: 08 28 60 (recursion has no static bound), 29 (copies of
-structures are a builtin), 41 47 (`__builtin_sqrt`). `openCheck` still covers these by a run.
+Refused: 08 28 60 (recursion has no static bound, see below). `openCheck` still covers these by a run.
 
 The compiler's helper functions such as `__compcert_i64_utod` are calls in the expanded program. Their
 meaning is the one that CompCert gives them by name (`Open.assist` in `External.lean`).
@@ -295,7 +293,49 @@ goes on until a step needs more stack, and only the start of a function does (`u
 
 Csem copies a structure argument when the function starts, like the typed semantics (`bind_vars` in
 `C2CObjectFrame.lean`). The typed log of a call shows the bytes of the argument, so conflicts with other
-operands are refused. 11, 53, 77 and 78 pass `compileWide` and the run of `compileWideExpanded` now. Their
-expansion has copies of structures, which `staticCheck` and `codeCheck` refuse.
+operands are refused.
+
+### Copies of structures, square roots, byte swaps
+
+`inline` (`Static/Builtin.lean`) lists the builtins whose expansion is proved. They are the ones of
+`Asmexpand.expand_builtin_inline`: copies of any size, `__builtin_sqrt`, `__builtin_bswap32`, `__builtin_bswap64`,
+and the accesses to volatile objects. The operand of a copy may be on the stack, in a register or a
+global. A small copy moves up to eight bytes at a time through a register. If one of them was never
+written, CompCert's loads make the whole word undefined, and the ordinary semantics of the expanded code
+would lose the other bytes. So the result is stated for `Raw.semantics F H`
+(`LCC/X86/AsmexpandProof/Raw.lean`): `H` marks the load and store pairs that belong to copies, and a marked
+pair copies the bytes as they are. `compileStaticRaw` and `compileCodeRaw` return the marks. Without
+marks this is the ordinary semantics, and `compileStatic` and `compileCode` ask for that.
+
+Not covered by the static proof: `clz`, `ctz`, `bswap16`, copies of 0 bytes, `membar`.
+
+## 2026-12-24 · Volatile objects that are not globals
+
+CompCert makes an access to a volatile object an event if the block belongs to a volatile global
+variable. For every other object it is an ordinary load or store. `Realizes.Still` says that the program
+has no such global (`quietProgram`, checked once for a unit). Then all theorems hold for volatile local
+objects, members reached through volatile types and pointers to them.
+
+C2C keeps the qualifier in the types and the typed semantics has no qualifiers. `calm t` is the type
+without it, and `C2CObjectCalm.lean` shows that no operator, conversion or size depends on it. What
+remains refused: parameters of a volatile type or pointers to one, as the types of functions are compared
+exactly, and structures with volatile members, as the composites are. A volatile global has no unique
+behaviour, since the environment chooses the values that are read.
+
+## 2026-12-24 · Bit-fields
+
+A place in the rules of `C2CObjectExpr.lean` now has the bits that it denotes at its address
+(`Mode.LV f`). `Fetch` and `Store` describe `load_bitfield` and `store_bitfield`: both read the whole
+carrier, and a store writes all of it. So two bit-fields with a common carrier count as the same bytes for
+the order of evaluation. `s.a = s.b = 1` and `s.a + s.b++` have no typed value, though C allows them. The
+result is unique under this condition, and the condition is not necessary.
+
+A store into a carrier that was never written has no behaviour in CompCert C. So a unit that starts with
+`struct s x; x.a = 1;` is accepted, and the theorems say nothing about its run. Bit-fields of static
+objects have values.
+
+The type of `x.a` in the tree must be the one that C2C gives to the member (`memberTyped`). It differs
+only in the assignments that come from the initializer of a local object, which have no value anyway for
+a fresh object. Such units are refused.
 
 Tests: `tests/integration/ObjectStatic.lean`.

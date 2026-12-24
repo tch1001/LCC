@@ -68,7 +68,7 @@ private theorem undefined_bytes (j : Meminj) (n : Nat) (l : List Memval) (h : l.
 
 /-- Entry of a function. The frame is taken from the free bytes below the
     stack pointer, on whose top is the return address. -/
-theorem At.enter {f : Mach.Function} {b : Block} {psp pra : Val} {m₁ m₂ m₃ : Mem}
+theorem At.enter [Mode] {f : Mach.Function} {b : Block} {psp pra : Val} {m₁ m₂ m₃ : Mem}
     (loc : At H ge xf fb rs (.Pallocframe f.fn_stacksize f.fn_retaddr_ofs f.fn_link_ofs :: k))
     (ok : frameOk f.fn_stacksize f.fn_retaddr_ofs f.fn_link_ofs = true)
     (shared : Shared bound stk N j m tm) (small : N ≤ POfs.max_unsigned)
@@ -89,7 +89,7 @@ theorem At.enter {f : Mach.Function} {b : Block} {psp pra : Val} {m₁ m₂ m₃
   have ladj : extent f.fn_stacksize = adjustment f.fn_stacksize + 8 := rfl
   have l0 : 0 ≤ POfs.unsigned f.fn_link_ofs := (I64.unsigned_range _).1
   obtain ⟨δ, hδ⟩ : ∃ δ, δ = q - extent f.fn_stacksize := ⟨_, rfl⟩
-  obtain ⟨j', sh₁, incr, at_b, sp₁, perm₁⟩ := shared.alloc alloc (δ := δ) (by omega) (by omega) small
+  obtain ⟨j', sh₁, incr, at_b, sp₁, less₁⟩ := shared.alloc alloc (δ := δ) (by omega) (by omega) small
     (fun x h₁ h₂ => free x (by omega) (by omega)) (by omega) (by omega)
   have own₁ : ∀ x, 0 ≤ x → x < f.fn_stacksize → Mem.perm m₁ b x .Cur .Freeable :=
     fun x h₁ h₂ => Mem.perm_alloc_2 _ _ _ _ _ alloc _ _ ⟨h₁, h₂⟩
@@ -123,12 +123,18 @@ theorem At.enter {f : Mach.Function} {b : Block} {psp pra : Val} {m₁ m₂ m₃
   refine ⟨t, tm', j', δ, steps, next, ?_, ?_, other, sh₃, ?_, ?_, ?_⟩
   · rw [tsp, base_at, hδ]
   · rw [tax, caller_at]
-  · refine ⟨at_b, by omega, by omega, by omega, ok, fun x h₁ h₂ => ?_, fun odd => ⟨fun x h₁ h₂ => ?_, held₂⟩⟩
-    · exact (kept 0).own b δ x at_b (by omega) (own₁ x h₁ h₂)
+  · refine ⟨at_b, by omega, by omega, by omega, ok, fun b₁ d x hj h₁ h₂ hp => ?_, fun odd => ⟨fun x h₁ h₂ => ?_, held₂⟩⟩
+    · refine Classical.byContradiction fun ne => ?_
+      have r := (kept 0).less b₁ d x hj (by omega) hp
+      rcases sh₁.inj.mi_no_overlap b₁ stk d b stk δ x (x + d - δ) ne r.1 at_b r.2
+        (Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ (own₁ (x + d - δ) (by omega) (by omega)) (by constructor))) with h | h
+      · exact h rfl
+      · omega
     · exact Kept.all kept x (sp₁ x (.inr (by omega)) (free x (by omega) h₂))
   · refine ⟨incr, fun x le hx => ?_, fun b' d x hj le hp => ?_⟩
     · exact (kept 0).spare x (by omega) (sp₁ x (.inr (by omega)) hx)
-    · exact (kept 0).own b' d x (incr _ _ _ hj) (by omega) (perm₁ _ _ _ _ hp)
+    · have r := (kept 0).less b' d x hj (by omega) hp
+      exact less₁ b' d x r.1 (by omega) r.2
   · exact fun x h₁ h₂ => Kept.all kept x (sp₁ x (.inl h₂) (free x h₁ (by omega)))
 
 /-! ## Exit -/
@@ -157,7 +163,7 @@ theorem At.ret {v : Val} (loc : At H ge xf fb rs (.Pret :: k)) (sp : rs (.IR RSP
 /-! ## Calls -/
 
 /-- A call pushes the address of the next instruction. -/
-theorem push_call {dst : Val} {o : Ptrofs} (shared : Shared bound stk N j m tm) (small : N ≤ POfs.max_unsigned)
+theorem push_call [Mode] {dst : Val} {o : Ptrofs} (shared : Shared bound stk N j m tm) (small : N ≤ POfs.max_unsigned)
     (sp : rs (.IR RSP) = .Vptr stk (POfs.repr q)) (al : q % 8 = 0) (room : 8 ≤ q) (hi : q ≤ N)
     (pc : rs .PC = .Vptr fb o) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x) :
     ∃ t tm', pushReturn dst rs tm = .Next t tm' ∧ t .PC = dst ∧ t (.IR RSP) = .Vptr stk (POfs.repr (q - 8)) ∧

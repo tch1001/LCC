@@ -24,14 +24,14 @@ def definition (afterName : Tokens) : Option Macro := do
   | [] => return .object []
   | " " :: ts =>
     let body := trimmed ts
-    guard (body.all ordinaryToken)
+    guard (pieces [] body).isSome
     return .object body
   | "(" :: ts =>
     let (formals, suffix) := ts.span (· != ")")
     let ")" :: body := suffix | none
     let params ← parameters (compact formals)
     let body := trimmed body
-    guard (form params body != .unsupported)
+    guard (pieces params body).isSome
     return .function params body
   | _ => none
 
@@ -83,7 +83,9 @@ def condition (ts : Tokens) : Option Condition := do
   return (false, .expression ts)
 
 inductive Directive where
-  | text (ts : Tokens)
+  /-- Lines without a directive between them. -/
+  | text (lines : List Tokens)
+  | null
   | define (name : String) (value : Macro)
   | undef (name : String)
   | includeFile (name : String)
@@ -91,10 +93,12 @@ inductive Directive where
   | elif (test : Condition)
   | otherwise
   | finish
+  /-- `#error`, and a directive without a meaning here. It has to be skipped. -/
   | error
   deriving Repr, DecidableEq
 
-def control (keyword : String) (args : Tokens) : Option Directive := do
+/-- The directives that a skipped group ignores. -/
+def simple (keyword : String) (args : Tokens) : Option Directive := do
   match keyword, compact args with
   | "define", _ =>
     let name :: afterName := trimLeft args | none
@@ -102,25 +106,87 @@ def control (keyword : String) (args : Tokens) : Option Directive := do
     return .define name (← definition afterName)
   | "undef", [name] => guard (macroName name); return .undef name
   | "include", _ => return .includeFile (← header args)
-  | "ifdef", [name] => guard (macroName name); return .start (false, .defined name)
-  | "ifndef", [name] => guard (macroName name); return .start (true, .defined name)
-  | "if", ts => return .start (← condition ts)
-  | "elif", ts => return .elif (← condition ts)
-  | "else", [] => return .otherwise
-  | "endif", [] => return .finish
-  | "error", _ => return .error
   | _, _ => none
+
+def control (keyword : String) (args : Tokens) : Option Directive := do
+  if ["ifdef", "ifndef", "if", "elif", "else", "endif"].contains keyword then
+    match keyword, compact args with
+    | "ifdef", [name] => guard (macroName name); return .start (false, .defined name)
+    | "ifndef", [name] => guard (macroName name); return .start (true, .defined name)
+    | "if", ts => return .start (← condition ts)
+    | "elif", ts => return .elif (← condition ts)
+    | "else", [] => return .otherwise
+    | "endif", [] => return .finish
+    | _, _ => none
+  else return (simple keyword args).getD .error
 
 def line (ts : Tokens) : Option Directive :=
   match trimLeft ts with
   | "#" :: rest | "%:" :: rest =>
     match trimLeft rest with
-    | [] => some (.text [])
+    | [] => some .null
     | key :: args => control key args
-  | _ => some (.text (trimmed ts))
+  | _ => some (.text [trimmed ts])
+
+/-- Lines of text that follow each other are one text, since a macro call
+    can go on in the next line. A directive ends the text. -/
+def merge : List Directive → List Directive
+  | [] => []
+  | d :: ds => match d, merge ds with
+    | .text a, .text b :: ds => .text (a ++ b) :: ds
+    | d, ds => d :: ds
 
 def lines (ts : Tokens) : Option (List Directive) :=
-  (ts.splitOn "\n").mapM line
+  ((ts.splitOn "\n").mapM line).map merge
+
+/-- The tokens of some lines. The end of a line is white space. -/
+def joined : List Tokens → Tokens
+  | [] => []
+  | l :: ls => l ++ " " :: joined ls
+
+/-- The number of open parentheses after a line. -/
+def nesting (depth : Nat) (ts : Tokens) : Nat :=
+  ts.foldl (fun n t => if t == "(" then n + 1 else if t == ")" then n - 1 else n) depth
+
+/-- Cut the lines where no parenthesis is open and the next line does not
+    open one. Most calls are inside of such a part. -/
+def parts (depth : Nat) : List Tokens → List Tokens
+  | [] => []
+  | l :: ls =>
+    let depth := nesting depth l
+    match parts depth ls with
+    | [] => [l ++ [" "]]
+    | p :: ps =>
+      if depth != 0 || (ls.find? (· != [])).any (·.head? == some "(") then (l ++ " " :: p) :: ps
+      else (l ++ [" "]) :: p :: ps
+
+/-- Do the parts begin with a parenthesis? -/
+def opens : List Tokens → Bool
+  | [] => false
+  | p :: ps => match trimLeft p with
+    | [] => opens ps
+    | t :: _ => t == "("
+
+/-- Expand each part on its own, if no call goes over its end. -/
+def expandParts (fuel : Nat) (defs : Macros) : List Tokens → Option Marked
+  | [] => some []
+  | p :: ps =>
+    if opens ps then none
+    else (rescan defs fuel (mark [] p)).bind fun v => (expandParts fuel defs ps).map (v ++ ·)
+
+/-- Does the text end in the name of a function-like macro? The call could go
+    on after the directive that ends the text. -/
+def pending (defs : Macros) (out : Marked) : Bool :=
+  match Marked.trimLeft out.reverse with
+  | [] => false
+  | (t, off) :: _ => !off.sure.contains t && match defs.lookup t with
+    | some (.function ..) => true
+    | _ => false
+
+/-- Expand the lines of a text in parts, and all at once if this fails. -/
+def expandLines (fuel : Nat) (defs : Macros) (ls : List Tokens) : Option Tokens :=
+  ((expandParts fuel defs (parts 0 ls)).or (rescan defs fuel (mark [] (joined ls)))).bind fun v =>
+    if pending defs v then none else some (spell v)
 
 def definedValue (defs : Macros) (name : String) : String :=
   if (defs.lookup name).isSome then "1" else "0"
@@ -151,7 +217,7 @@ def evalTest (fuel : Nat) (defs : Macros) : Test → Option Bool
     let resolved ← resolveDefined defs ts
     let out ← expand defs [] fuel resolved
     let n ← Expression.eval fuel (compact out)
-    return n != 0
+    return n.value != 0
 
 def evaluate (fuel : Nat) (defs : Macros) (test : Condition) : Option Bool :=
   (evalTest fuel defs test.2).map (fun b => test.1 != b)
@@ -197,10 +263,12 @@ def step (fuel : Nat) (s : State) (d : Directive) : Option (State × Action) := 
   | _ =>
     if !active s.stack then return (s, .emit [])
     match d with
-    | .text ts => return (s, .emit (compact (← expand s.defs [] fuel ts)))
+    | .text ls => return (s, .emit (compact (← expandLines fuel s.defs ls)))
+    | .null => return (s, .emit [])
     | .define name value =>
-      guard (s.defs.lookup name).isNone
-      return ({s with defs := (name, value) :: s.defs}, .emit [])
+      match s.defs.lookup name with
+      | none => return ({s with defs := (name, value) :: s.defs}, .emit [])
+      | some old => guard (old.same value); return (s, .emit [])
     | .undef name =>
       return ({s with defs := s.defs.filter (·.1 != name)}, .emit [])
     | .includeFile name => return (s, .includeFile name)

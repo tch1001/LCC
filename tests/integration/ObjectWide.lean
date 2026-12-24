@@ -68,6 +68,11 @@ private def body (s : String) : String :=
   == some (3, "1.414\n")
 #guard expanded (body "return (int)__builtin_fsqrt(81.0);") == some (9, "")
 #guard undefined (body "return __builtin_clz(0u);")
+-- C2C replaces calls of `__builtin_fabs` by an operator.
+#guard prints (body "return (int)__builtin_fabs(-12.5) + (int)(2 * __builtin_fabs(1));") == some (14, "")
+#guard expanded (body "double x = -2.5; x = __builtin_fabs(x - 1) + __builtin_fabs(x); return (int)x;") == some (6, "")
+#guard undefined (body "double x; return (int)__builtin_fabs(x);")
+#guard prints ((include_str "../c/67_builtin_ops.c").replace "#include <stdio.h>" "int printf(const char *, ...);") == some (0, "swap 3412 67452301 efcdab8967452301\ncounts 39 63 63\nfloat 12.5 3.5 9.0\n")
 
 /-! The order of two lines is open, also when one call has more arguments. -/
 
@@ -80,6 +85,60 @@ private def body (s : String) : String :=
 
 /-! A defined function that takes variable arguments has no meaning. -/
 #guard unsupported "int f(int n, ...){ return n; } int main(void){ return f(1, 2); }"
+
+/-! Volatile objects that are not globals. The types of functions and the
+    members of structures must be the same with and without `volatile`. -/
+#guard expanded (body "volatile int v = 3; v++; printf(\"%d\", v); return v;") == some (4, "4")
+#guard undefined "int main(void){ volatile int v; return v; }"
+#guard unsupported "volatile int g; int main(void){ return g; }"
+#guard unsupported "int f(volatile int x){ return x; } int main(void){ return f(2); }"
+#guard unsupported "int f(volatile int *p){ return *p; } int main(void){ int x = 2; return f(&x); }"
+#guard unsupported "struct s { volatile int a; }; int main(void){ struct s x; x.a = 5; return x.a; }"
+
+/-! Bit-fields. The values are those of gcc. -/
+#guard expanded "struct S{unsigned a:3; int b:5; unsigned c:1; unsigned d:20;} g={5,-7,1,1000};
+  int main(void){int s=g.a+g.b+g.c+g.d; g.a=g.a+4; s+=g.a; g.b=20; return (s+g.b)%100;}" == some (88, "")
+#guard expanded "struct S{signed char a:6; unsigned b:2; short e:9; _Bool d:1; long l;} g[2]={{1,2,3,1,7},{-32,3,-200,0,9}};
+  int f(struct S *p,int z){p->a+=p->b; p->d=z; int r=++p->a; r=r*10+p->a--; r=r*10+(p->b=7); r+=p->b--; r=r*10+(p->e*=3); return r+p->d+p->a+p->b+p->l;}
+  int main(void){int r=f(g,2); r=r*3+f(&g[1],0); return r&255;}" == some (8, "")
+#guard expanded "enum E{A,B,C,D}; enum F{P=-2,Q,R,T};
+  struct S{enum E x:2; enum F y:2; unsigned:3; unsigned z:32; unsigned:0; int w:32;} s;
+  int main(void){int r=0; s.x=D; s.y=P; s.z=-1; s.w=-5; r=s.x*10-s.y; if(s.z>0) r+=100; if(-1<s.x) r+=20; struct S t=s; t.x=B; s=t; r+=s.x+s.y+s.w; return r;}"
+  == some (146, "")
+#guard expanded "struct S{unsigned lo:16; unsigned hi:16;}; union B{unsigned u; struct S h; unsigned char b[4];};
+  int main(void){union B v; v.u=0x3f800000u; int r=v.h.lo+v.h.hi; v.h.lo=0xABCD; v.h.hi^=0xFFFF; r+=v.u>>8; for(int i=0;i<4;i++) r+=v.b[i]; return r&255;}"
+  == some (226, "")
+#guard expanded "int printf(const char *, ...); struct S1 { unsigned f0 : 13; unsigned : 6; unsigned f1 : 5; unsigned : 0; unsigned f2 : 8; };
+  struct S1 g = {1,2,3};
+  void print(struct S1 * p){ printf(\"f0 = %u, f1 = %u, f2 = %u\\n\", p->f0, p->f1, p->f2); }
+  int main(void){ struct S1 x=g; print(&g); x.f0 = 123; x.f1 = 4; x.f2 = 56; print(&x); return x.f1; }"
+  == some (4, "f0 = 1, f1 = 2, f2 = 3\nf0 = 123, f1 = 4, f2 = 56\n")
+-- A store reads the carrier, which CompCert C does not define in a new object.
+#guard undefined "struct S{unsigned a:3; unsigned b:4;}; int main(void){struct S x; x.a=5; return x.a;}"
+-- The fields of one carrier count as the same bytes, so this has no order.
+#guard undefined "struct S{unsigned a:3; unsigned b:4;} g; int main(void){g.a=g.b=5; return g.a;}"
+#guard undefined "struct S{unsigned a:3; unsigned b:4;} g; int main(void){return g.a + g.b++;}"
+-- The tree of an initializer has another type for the field than C2C.
+#guard unsupported "struct S{unsigned a:3; unsigned b:4;}; int main(void){struct S s={1,2}; return s.b;}"
+
+/-! Unary plus on narrow types, which C2C leaves out. -/
+#guard expanded "int printf(const char *, ...);
+  long g(long x, double y){ return x + (long)y; }
+  int f(unsigned char *p, short s, _Bool b){
+    long l = +*p; double d = +p[1]; int a[3] = {1, 2, 3};
+    l += +*p; l += (long)+s; d *= +b;
+    if (+b) l++;
+    switch (+*p) { case 200: l += 5; break; default: l = 0; }
+    l += a[+b] + *(a + +b) + (+*p > 100) + (+s < 0) + g(+*p, +p[1]) + (+*p << 2) + -+s + ~+*p + !+b + (d > 3 ? +*p : 1);
+    printf(\"%d %d %d %ld %.1f\\n\", +*p, +s, +b, l, d);
+    return +s;
+  }
+  int main(void){ unsigned char c[2] = {200, 7}; int r = f(c, -3, 1); unsigned short u = 65535; long l = +u; l += +(unsigned char)(l + 5);
+    printf(\"%ld\\n\", l); return +c[0] + r + (int)(l >> 12); }"
+  == some (213, "200 -3 1 1418 7.0\n65539\n")
+-- The range of an unsigned value matters. It is known for objects and casts.
+#guard unsupported "unsigned char f(void){ return 200; } int main(void){ return +f(); }"
+#guard expanded "char f(void){ return 100; } int main(void){ return +f(); }" == some (100, "")
 
 /-- The theorem for one file, as a source proof would use it. -/
 example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace} {q' q : Asm.program}

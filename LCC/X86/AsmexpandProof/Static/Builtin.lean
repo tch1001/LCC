@@ -53,6 +53,35 @@ def largeOk (n : Nat) (sa da : addrmode) : Bool :=
   decide ((n / 4 : Nat) ≤ I32.max_unsigned) && avoids RSI da && (Asmgen.normalize_addrmode_64 sa).2.isNone &&
     (Asmgen.normalize_addrmode_64 da).2.isNone
 
+/-! ## Accesses to volatile objects -/
+
+/-- The load of `chunk` into `r`. -/
+def loadOf : MemoryChunk → preg → addrmode → Option Instruction
+  | .Mbool, .IR r, a | .Mint8unsigned, .IR r, a => some (.Pmovzb_rm r a)
+  | .Mint8signed, .IR r, a => some (.Pmovsb_rm r a)
+  | .Mint16unsigned, .IR r, a => some (.Pmovzw_rm r a)
+  | .Mint16signed, .IR r, a => some (.Pmovsw_rm r a)
+  | .Mint32, .IR r, a => some (.Pmovl_rm r a)
+  | .Mint64, .IR r, a => some (.Pmovq_rm r a)
+  | .Mfloat32, .FR r, a => some (.Pmovss_fm r a)
+  | .Mfloat64, .FR r, a => some (.Pmovsd_fm r a)
+  | _, _, _ => none
+
+/-- The store of `chunk` from `r`. -/
+def storeOf : MemoryChunk → preg → addrmode → Option Instruction
+  | .Mbool, .IR r, a | .Mint8signed, .IR r, a | .Mint8unsigned, .IR r, a => some (.Pmovb_mr a r)
+  | .Mint16signed, .IR r, a | .Mint16unsigned, .IR r, a => some (.Pmovw_mr a r)
+  | .Mint32, .IR r, a => some (.Pmovl_mr a r)
+  | .Mint64, .IR r, a => some (.Pmovq_mr a r)
+  | .Mfloat32, .FR r, a => some (.Pmovss_mf a r)
+  | .Mfloat64, .FR r, a => some (.Pmovsd_mf a r)
+  | _, _, _ => none
+
+/-- They are ordinary accesses if no global variable is volatile. -/
+def watched : Instruction → Bool
+  | .Pbuiltin (.EF_vload _) _ _ | .Pbuiltin (.EF_vstore _) _ _ => true
+  | _ => false
+
 /-! ## All builtins -/
 
 /-- Copy the argument to the register of the result if it is another one. -/
@@ -82,6 +111,14 @@ def inline (ef : ExternalFunction) (args : List (BuiltinArg preg)) (res : Builti
     | some (.BI_standard .BI_i64_bswap) =>
       if name = "__builtin_bswap64" then some (moveTo r a ++ [.Pbswap64 r]) else none
     | _ => none
+  | .EF_vload chunk, [a], .BR r =>
+    match addressOf a with
+    | some am => (loadOf chunk r am).map fun i => [i]
+    | none => none
+  | .EF_vstore chunk, [a, .BA r], .BR_none =>
+    match addressOf a with
+    | some am => (storeOf chunk r am).map fun i => [i]
+    | none => none
   | _, _, _ => none
 
 /-- Builtins whose code consists of pieces. -/

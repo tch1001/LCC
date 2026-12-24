@@ -149,6 +149,16 @@ private theorem largeCopy_label (l : label) {n : Nat} {s d : BuiltinArg preg} {s
       rfl
     · cases h
 
+private theorem loadOf_label (l : label) {ch : MemoryChunk} {r : preg} {a : addrmode} {i : Instruction}
+    (h : loadOf ch r a = some i) : is_label l i = false := by
+  unfold loadOf at h
+  split at h <;> cases h <;> rfl
+
+private theorem storeOf_label (l : label) {ch : MemoryChunk} {r : preg} {a : addrmode} {i : Instruction}
+    (h : storeOf ch r a = some i) : is_label l i = false := by
+  unfold storeOf at h
+  split at h <;> cases h <;> rfl
+
 private theorem moveTo_label (l : label) {r s : ireg} : ∀ j ∈ moveTo r s, is_label l j = false := by
   intro j hj
   unfold moveTo at hj
@@ -192,6 +202,14 @@ theorem inline_label (l : label) {ef : ExternalFunction} {args : List (BuiltinAr
         · exact moveTo_label _ _ hj
         · cases List.mem_singleton.mp hj
           rfl
+    · split at e <;> try contradiction
+      obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp e
+      cases List.mem_singleton.mp hj
+      exact loadOf_label _ hi
+    · split at e <;> try contradiction
+      obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp e
+      cases List.mem_singleton.mp hj
+      exact storeOf_label _ hi
     · contradiction
 
 theorem group_label (l : label) (i : Instruction) (h : is_label l i = false) :

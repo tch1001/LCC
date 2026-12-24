@@ -10,8 +10,9 @@ inductive Parses : List Tokens → List Directive → Prop
   | nil : Parses [] []
   | cons : line ts = some d → Parses rest ds → Parses (ts :: rest) (d :: ds)
 
+/-- The directives of a source, and the text between them. -/
 def Reads (source : String) (ds : List Directive) : Prop :=
-  ∃ ts, Tokenizes source ts ∧ Parses (ts.splitOn "\n") ds
+  ∃ ts ls, Tokenizes source ts ∧ Parses (ts.splitOn "\n") ls ∧ ds = merge ls
 
 theorem parses_sound (h : input.mapM line = some ds) : Parses input ds := by
   induction input generalizing ds with
@@ -25,7 +26,8 @@ theorem parses_sound (h : input.mapM line = some ds) : Parses input ds := by
 
 theorem readSource_sound (h : readSource source = some ds) : Reads source ds := by
   obtain ⟨ts, tokenize, parse⟩ := Option.bind_eq_some_iff.mp h
-  exact ⟨ts, tokens_sound tokenize, parses_sound parse⟩
+  obtain ⟨ls, each, rfl⟩ := Option.map_eq_some_iff.mp parse
+  exact ⟨ts, ls, tokens_sound tokenize, parses_sound each, rfl⟩
 
 /-- Big-step file semantics. Every included source needs its own complete
     derivation with an empty conditional stack on entry and exit. Macro

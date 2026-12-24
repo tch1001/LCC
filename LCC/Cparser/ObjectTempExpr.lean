@@ -22,8 +22,10 @@ structure CtxT (w : World) (Γ Γ' : Ctx) : Prop where
   find : ∀ i b, Γ.find i = some b → ∃ b', Γ'.find i = some b' ∧ w.maps b b'
   room : ∀ i s, Γ.slots.lookup i = some s → Room w s
   valid : ∀ i s, Γ'.slots.lookup i = some s → valid_block w.right s.1
-  own : ∀ i s, Γ'.slots.lookup i = some s → ∀ o, 0 ≤ o → o < s.2 → perm w.right s.1 o .Cur .Freeable
+  own : ∀ i s, Γ'.slots.lookup i = some s → Mem.Owns w.right s.1 s.2
   once : ∀ i j s t, Γ'.slots.lookup i = some s → Γ'.slots.lookup j = some t → s.1 = t.1 → i = j
+  solo : ∀ i j b, Γ.find i = some b → Γ.find j = some b → i = j
+  strings : ∀ c i b, Γ.layout.literal c = some b → Γ.find i ≠ some b
 
 theorem CtxT.mono (h : Ext w u) (k : CtxT w Γ Γ') : CtxT u Γ Γ' where
   names := k.names
@@ -31,10 +33,12 @@ theorem CtxT.mono (h : Ext w u) (k : CtxT w Γ Γ') : CtxT u Γ Γ' where
   call := k.call.mono h
   find i b e := let ⟨b', h', hb⟩ := k.find i b e; ⟨b', h', h.maps hb⟩
   room i s e := let ⟨b', hb, hp⟩ := k.room i s e
-    ⟨b', h.maps hb, fun o h₁ h₂ => h.keeps (Mem.valid_block_inject_2 hb w.inj) (hp o h₁ h₂)⟩
+    ⟨b', h.maps hb, h.keeps (Mem.valid_block_inject_2 hb w.inj) hp⟩
   valid i s e := h.right (k.valid i s e)
-  own i s e o h₁ h₂ := h.keeps (k.valid i s e) (k.own i s e o h₁ h₂)
+  own i s e := h.keeps (k.valid i s e) (k.own i s e)
   once := k.once
+  solo := k.solo
+  strings := k.strings
 
 theorem CtxT.type (h : CtxT w Γ Γ') (e : C.exp) : Γ'.type e = Γ.type e := by
   simp only [Ctx.type, h.names]
@@ -124,11 +128,11 @@ theorem fill_simT {σ : Block} (hφ : OracleT w φ ψ) {f f' : Option (Out Item)
     (hargs : ∀ p ts r cc, Cop.classify_fun t = .fun_case_f (p :: ts) r cc → ∀ m,
       args' m (p :: ts) = evalMore (some (.Vptr σ POfs.zero, m, [])) fun m => as' m ts)
     (hs : access_mode s = .By_copy) (hv : ∀ c d, w.map c ≠ some (σ, d)) (hσ : valid_block w.right σ)
-    (hp : ∀ o, 0 ≤ o → o < K.size s → perm w.right σ o .Cur .Freeable)
+    (hp : Mem.Owns w.right σ (K.size s))
     (hS' : ¬ S σ) (hT' : ¬ T σ) (hU : U σ) :
     SimT no U w (Stored σ s) (fill K φ t s f as) (evalCall K ψ t f' args') := by
   have id : ∀ b, U b → U b := fun _ h => h
-  refine (rvalue_simT hf).bind ?_
+  refine (load_simT hf).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv'⟩
   cases v with
   | Vptr b o =>
@@ -159,7 +163,7 @@ theorem fill_simT {σ : Block} (hφ : OracleT w φ ψ) {f f' : Option (Out Item)
           | some x => rw [← h]; exact (hi.incr (b := c) (b' := x.1) (d := x.2) h₁).symm
         exact hv c d (key hu hS' hσ (key hu₂ hT' (hu.right hσ) hc))
       obtain ⟨u₃, hu₃, h₁, h₂, h₃⟩ := partner (S := U) (X := []) (n := K.size s) hv₂ (hw₂.right hσ)
-        (fun o h₁ h₂ => hw₂.keeps hσ (hp o h₁ h₂)) hU
+        (hw₂.keeps hσ hp) hU
       revert h₁ h₃ hu₃
       generalize Mem.alloc u₂.left 0 (K.size s) = q
       obtain ⟨m, c⟩ := q
@@ -271,7 +275,7 @@ theorem reading_pass : ∀ {a : C.exp} (k : Nat), reading a → pass N base k a 
 /-- The member of an object. -/
 def Item.member (K : Composites) (f : String) (t : Ctypes.type) : Item → Option Item
   | .place b o => Objects.member K f t b o
-  | .value _ => none
+  | _ => none
 
 /-- A fixed object is found without a change. -/
 theorem fixed_fits (hΓ : CtxT w Γ Γ') : ∀ {a : C.exp}, fixed a → ∃ r r' : Option Item,
@@ -295,7 +299,7 @@ theorem fixed_fits (hΓ : CtxT w Γ Γ') : ∀ {a : C.exp}, fixed a → ∃ r r'
         | some t => cases r with
           | none => rfl
           | some i => cases i with
-            | value => rfl
+            | value | bits => rfl
             | place b o =>
               simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
               cases Objects.member Γ.names.toComposites f t b o <;> rfl
@@ -305,14 +309,14 @@ theorem fixed_fits (hΓ : CtxT w Γ Γ') : ∀ {a : C.exp}, fixed a → ∃ r r'
         | some t => cases r' with
           | none => rfl
           | some i => cases i with
-            | value => rfl
+            | value | bits => rfl
             | place b o =>
               simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
               cases Objects.member Γ.names.toComposites f t b o <;> rfl
       · refine Fits.step fun t _ => hf.bind fun _ _ hi => ?_
         cases hi with
         | place hb => exact member_fits hb _ _ _
-        | value => exact .none
+        | bits | value => exact .none
 
 theorem further_types (Γ : Ctx) (t : Ctypes.type) (as : List C.exp) :
     Γ.further t as = match Cop.classify_fun t with
@@ -370,7 +374,7 @@ theorem Result.sim {e : C.exp} (hΓ : CtxT w Γ Γ') (h : Result base k w Γ Γ'
     rfl, rfl, ?_, .value (u.rel_ptr hb _)⟩
   · simp only [Objects.eval, Ctx.type, mk_etyp, hc', ← hΓ.names, show c.etyp = _ from hc, ht,
       Names.type, site, hσ]
-    simp only [evalBinary, Scalars.binary, rvalue, Option.bind_eq_bind, Option.bind_some, fetch,
+    simp only [evalBinary, Scalars.binary, load, Option.bind_eq_bind, Option.bind_some, fetch,
       Option.pure_def, hs]
     rfl
   · rw [List.append_nil]
@@ -386,8 +390,8 @@ theorem effect_simT {e : C.exp} (hΓ : CtxT w Γ Γ') (h : Passed base k w Γ Γ
     (ht : Γ.names.type e.etyp = some t) :
     ∃ t', Γ'.type (effect Γ.names e (pass Γ.names base k e)) = some t' ∧
       SimT no (Sites Γ' base k (temps Γ.names e).length) w Any
-        (rvalue Γ.names.toComposites t (eval Γ w.left e))
-        (rvalue Γ.names.toComposites t'
+        (load Γ.names.toComposites t (eval Γ w.left e))
+        (load Γ.names.toComposites t'
           (Objects.eval Γ' w.right (effect Γ.names e (pass Γ.names base k e)))) := by
   by_cases hr : isResult Γ.names e
   · obtain ⟨ct, i, σ, r, c, hp, hc, ht', hσ, he, hr'⟩ := h.2 hr
@@ -405,16 +409,16 @@ theorem effect_simT {e : C.exp} (hΓ : CtxT w Γ Γ') (h : Passed base k w Γ Γ
     exact (hX.more _ _ _ _).append .nil
   · simp only [effect, hr, Bool.false_eq_true, if_false]
     refine ⟨t, by simp only [Ctx.type, pass_etyp, ← hΓ.names, ht], ?_⟩
-    exact (rvalue_simT h.1).mono fun _ _ ⟨u, h₁, h₂, h₃, h₄, _⟩ => ⟨u, h₁, h₂, h₃, h₄, trivial⟩
+    exact (load_simT h.1).mono fun _ _ ⟨u, h₁, h₂, h₃, h₄, _⟩ => ⟨u, h₁, h₂, h₃, h₄, trivial⟩
 
 theorem comma_simT {s' t : Ctypes.type} {q q' : Option Ctypes.type} {l l' : Option (Out Item)}
-    {r r' : Mem → Option (Out Item)} (hl : SimT no S w Any (rvalue K s l) (rvalue K s' l'))
+    {r r' : Mem → Option (Out Item)} (hl : SimT no S w Any (load K s l) (load K s' l'))
     (hr : NextT no S T w ItemRel r r') (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b) :
     SimT no U w ItemRel (evalBinary K .Ocomma s t q l r) (evalBinary K .Ocomma s' t q' l' r') := by
   simp only [evalBinary, Scalars.binary]
   refine hl.bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, _⟩
-  refine (rvalue_simT (hr u _ hu)).bind ?_
+  refine (load_simT (hr u _ hu)).bind ?_
   rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
   exact SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).settle.append hY)
     (.value hx)
@@ -425,7 +429,7 @@ theorem comma_eval {c e : C.exp} {t' : Ctypes.type} {u t : C.typ} {v x : Val} {m
     (h₂ : Objects.eval Γ m₁ e = some (.value x, m₂, Y)) :
     Objects.eval Γ m (.mk (.EBinop .Ocomma c e u) t) =
       some (.value x, m₂, settle (X ++ []) ++ (Y ++ [])) := by
-  simp only [Objects.eval, Ctx.type, hc, ht, Names.type, evalBinary, Scalars.binary, rvalue, h₁, h₂,
+  simp only [Objects.eval, Ctx.type, hc, ht, Names.type, evalBinary, Scalars.binary, load, h₁, h₂,
     fetch, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
 
 /-- `x = f()` stores the value of the object after the call. -/
@@ -449,37 +453,37 @@ theorem assignment_simT {late : Bool} {a a' b : C.exp} {s t' : Ctypes.type} {u :
   obtain ⟨_, rfl, hj⟩ := Option.map_eq_some_iff.mp hl
   cases hj
   obtain ⟨j', rfl, hj⟩ := hf j rfl
-  cases hj with
-  | value => cases ho
-  | @place p p' o hpp =>
   obtain ⟨⟨v, _, Y⟩, hv, ho⟩ := Option.bind_eq_some_iff.mp ho
-  obtain ⟨⟨_, _, Y₁⟩, hj, hv⟩ := Option.bind_eq_some_iff.mp hv
-  rw [he] at hj
-  obtain ⟨c₀, _, X, rfl, hh⟩ := content_some hj
-  cases hh; cases hv
+  obtain ⟨_, hk, hv⟩ := Option.bind_eq_some_iff.mp hv
+  rw [he] at hk
+  obtain ⟨⟨_, _, Y₁⟩, hk, hl⟩ := Option.bind_eq_some_iff.mp hk
+  obtain ⟨c₀, _, X, rfl, hh⟩ := content_some hk
+  cases hh; cases hl
   obtain ⟨⟨_, _, X'⟩, hc', u₁, hu, rfl, rfl, hX, hm, hcopy, v', rfl⟩ := hr' _ rfl
+  rw [use_copy hcopy] at hv; cases hv
   obtain ⟨_, _, ho⟩ := Option.bind_eq_some_iff.mp ho
   obtain ⟨z, hz, ho⟩ := Option.bind_eq_some_iff.mp ho
   obtain ⟨⟨_, _, Z⟩, hZ, ho⟩ := Option.bind_eq_some_iff.mp ho
   obtain ⟨_, _, ho⟩ := Option.bind_eq_some_iff.mp ho
   cases ho
   obtain ⟨z', hz', hzz⟩ := cast_fits (u₁.rel_ptr hm POfs.zero) _ _ _ hz
-  obtain ⟨⟨_, _, Z'⟩, hZ', u₂, hu₂, rfl, rfl, hZZ, _⟩ := assign_sim (hu.toExt.maps hpp) o hzz _ hZ
+  rw [← hj.type] at hz'
+  obtain ⟨⟨x', _, Z'⟩, hZ', u₂, hu₂, rfl, rfl, hZZ, hxx⟩ := store_sim (hu.toExt.item hj) hzz _ hZ
   have hs : Γ.names.type a'.etyp = some s := by rw [ha']; exact hs
   have inner : Objects.eval Γ' u₁.right
       (.mk (.EBinop .Oassign a' (.mk (.EVar (site base i)) b.etyp) u) t) =
-      some (.value z', u₂.right, span .read σ POfs.zero (Γ.names.toComposites.size tb) ++ Z') := by
+      some (.value x', u₂.right, span .read σ POfs.zero (Γ.names.toComposites.size tb) ++ Z') := by
     simp only [Objects.eval, hs, ← hΓ.names, Ctx.type, mk_etyp, hct, hra, site, hσ,
-      evalBinary, Scalars.binary, rvalue, Option.map_some, Option.bind_eq_bind, Option.bind_some,
+      evalBinary, Scalars.binary, rvalue, load, use_copy hcopy, Option.map_some, Option.bind_eq_bind, Option.bind_some,
       fetch_copy hcopy, List.nil_append, Option.pure_def, apart, List.all_nil, hz', hZ', guard, if_true]
     rfl
   have outer : Objects.eval Γ' w.right (assignment Γ.names late a b a' (pass Γ.names base k b) u t) =
-      some (.value z', u₂.right, settle (X' ++ []) ++
+      some (.value x', u₂.right, settle (X' ++ []) ++
         ((span .read σ POfs.zero (Γ.names.toComposites.size tb) ++ Z') ++ [])) := by
     simp only [assignment, hr, ha, Bool.true_or, Bool.and_self, hp]
     exact comma_eval hc (by simpa only [mk_etyp, ← hΓ.names] using ht) hc' inner
   refine ⟨_, outer, u₂, (hu.weaken (fun _ h => h) (by marks)).trans (.of hu₂), rfl, rfl, ?_,
-    .value (u₁.rel_mono hu₂ hzz)⟩
+    .value hxx⟩
   simp only [List.append_nil, List.nil_append, ← List.append_assoc]
   exact ((hX.complete.append (.span hm ..)).ext (.of hu₂)).append (.of hZZ)
 
@@ -503,15 +507,14 @@ theorem late_simT {late : Bool} {a a' b : C.exp} {s t' : Ctypes.type} {u : C.typ
   obtain ⟨ct, i, σ, r, c, hp, hc, hct, hσ, he, hr'⟩ := hb w₁ X₀ hw₁
   have : tb = ct := Option.some.inj (htb.symm.trans hct)
   subst this
-  cases hj with
-  | value => cases ho
-  | @place p p' o hpp =>
   obtain ⟨⟨v, _, Y⟩, hv, ho⟩ := Option.bind_eq_some_iff.mp ho
-  obtain ⟨⟨_, _, Y₁⟩, hj, hv⟩ := Option.bind_eq_some_iff.mp hv
-  rw [he] at hj
-  obtain ⟨c₀, _, X, rfl, hh⟩ := content_some hj
-  cases hh; cases hv
+  obtain ⟨_, hk, hv⟩ := Option.bind_eq_some_iff.mp hv
+  rw [he] at hk
+  obtain ⟨⟨_, _, Y₁⟩, hk, hl⟩ := Option.bind_eq_some_iff.mp hk
+  obtain ⟨c₀, _, X, rfl, hh⟩ := content_some hk
+  cases hh; cases hl
   obtain ⟨⟨_, _, X'⟩, hc', u₁, hu, rfl, rfl, hX, hm, hcopy, v', rfl⟩ := hr' _ rfl
+  rw [use_copy hcopy] at hv; cases hv
   obtain ⟨_, hg, ho⟩ := Option.bind_eq_some_iff.mp ho
   obtain ⟨z, hz, ho⟩ := Option.bind_eq_some_iff.mp ho
   obtain ⟨⟨_, _, Z⟩, hZ, ho⟩ := Option.bind_eq_some_iff.mp ho
@@ -526,10 +529,10 @@ theorem late_simT {late : Bool} {a a' b : C.exp} {s t' : Ctypes.type} {u : C.typ
     exact fun x hx => (this x hx).1
   have hap' := (hX₀.ext hu.toExt).apart hX hap
   rw [hsame] at hc'
-  obtain ⟨-, -, hfr, hde, -⟩ := eval_local hφ c _ _ _ _ hc'
-  obtain ⟨-, hreads, hlate⟩ := eval_later hread hl₀' (hfr _ (Pos.le_refl _)) hde hap'
+  obtain ⟨-, hreads, hlate⟩ := eval_later hread hl₀' (After.frame (eval_local hφ c) hc' (Pos.le_refl _)) (After.dead (eval_local hφ c) hc') hap'
   obtain ⟨z', hz', hzz⟩ := cast_fits (u₁.rel_ptr hm POfs.zero) _ _ _ hz
-  obtain ⟨⟨_, _, Z'⟩, hZ', u₂, hu₂, rfl, rfl, hZZ, _⟩ := assign_sim (hu.toExt.maps hpp) o hzz _ hZ
+  rw [← hj.type] at hz'
+  obtain ⟨⟨x', _, Z'⟩, hZ', u₂, hu₂, rfl, rfl, hZZ, hxx⟩ := store_sim (hu.toExt.item hj) hzz _ hZ
   have hs : Γ.names.type a'.etyp = some s := by rw [ha']; exact hs
   have clear : ∀ {A B : Log}, A.all isRead → B.all isRead → apart A B := by
     intro A B hA hB
@@ -550,21 +553,21 @@ theorem late_simT {late : Bool} {a a' b : C.exp} {s t' : Ctypes.type} {u : C.typ
     | bytes k => cases k <;> first | (cases h₁; done) | simp
   have inner : Objects.eval Γ' u₁.right
       (.mk (.EBinop .Oassign a' (.mk (.EVar (site base i)) b.etyp) u) t) =
-      some (.value z', u₂.right, X₀' ++ span .read σ POfs.zero (Γ.names.toComposites.size tb) ++ Z') := by
+      some (.value x', u₂.right, X₀' ++ span .read σ POfs.zero (Γ.names.toComposites.size tb) ++ Z') := by
     simp only [Objects.eval, hs, ← hΓ.names, Ctx.type, mk_etyp, hct, hlate, site, hσ,
-      evalBinary, Scalars.binary, rvalue, Option.bind_eq_bind, Option.bind_some,
+      evalBinary, Scalars.binary, rvalue, load, use_copy hcopy, Option.bind_eq_bind, Option.bind_some,
       fetch_copy hcopy, List.nil_append, Option.pure_def, clear hreads (span_reads _ _ _), hz', hZ', guard, if_true,
       quietly (show (X₀' ++ span .read σ POfs.zero (Γ.names.toComposites.size tb)).all isRead by
         rw [List.all_append, hreads]; rfl), show ∀ Z, apart [] Z = true from fun _ => rfl]
   have outer : Objects.eval Γ' w.right (assignment Γ.names late a b a' (pass Γ.names base k b) u t) =
-      some (.value z', u₂.right, settle (X' ++ []) ++
+      some (.value x', u₂.right, settle (X' ++ []) ++
         ((X₀' ++ span .read σ POfs.zero (Γ.names.toComposites.size tb) ++ Z') ++ [])) := by
     have : (isResult Γ.names b && (fixed a || (late && computed a))) = true := by
-      rcases ha with h | ⟨h, h'⟩ <;> simp [hr, h, *]
+      rcases ha with h | ⟨h, h'⟩ <;> simp [*]
     simp only [assignment, this, hp]
     exact comma_eval hc (by simpa only [mk_etyp, ← hΓ.names] using ht) hc' inner
   refine ⟨_, outer, u₂, (((hw₁.weaken (fun _ h => h.elim) (.refl _)).then hu (fun _ h => h) (fun _ h => h)
-    (by marks) (by marks))).trans (.of hu₂), rfl, rfl, ?_, .value (u₁.rel_mono hu₂ hzz)⟩
+    (by marks) (by marks))).trans (.of hu₂), rfl, rfl, ?_, .value hxx⟩
   have total := ((hX₀.ext (hu.toExt.trans (.of hu₂))).append
     ((hX.complete.append (.span hm .read POfs.zero (Γ.names.toComposites.size tb))).ext (.of hu₂))).append
       (LogSub.of (E := no) hZZ)
@@ -666,11 +669,11 @@ theorem withResult_simT {ct : Ctypes.type} {i : Nat} {σ : Block} {ty : C.typ} {
   simp only [withResult, Objects.eval, hft, hus, Option.bind_eq_bind, Option.bind_some, ← hΓ.names,
     List.append_nil]
   refine fill_simT hΓ.call hf ha hS hT ?_ hcopy hv (hΓ.valid _ _ hσ)
-    (fun o h₁ h₂ => hΓ.own _ _ hσ o h₁ h₂) hS' hT' hU o ho
+    (hΓ.own _ _ hσ) hS' hT' hU o ho
   intro p ts' r' cc' hc' m
   rw [hc] at hc'; cases hc'
   simp only [Objects.evalArgs, Ctx.type, mk_etyp, ← hΓ.names, Names.type, hct, Objects.eval, site, hfind,
-    evalUnary, converted, rvalue, fetch, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+    evalUnary, converted, operand, isBool, load_value, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
   rfl
 
 end LCC.Cparser.CSemantics.Objects.Temp

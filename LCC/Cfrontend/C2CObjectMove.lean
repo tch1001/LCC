@@ -2,8 +2,8 @@
   A call in a running program. The typed semantics runs it from a memory
   of its own, with its own block numbers. The program calls the function at
   another moment: other parts of the expression may have run already, and
-  dead blocks have other numbers. The bytes that the function reads are the
-  same. So there is a typed run from the program's memory, and the effect
+  the blocks that they made have other numbers. The bytes that the function
+  reads are the same. So there is a typed run from the program's memory, and the effect
   of the call on the cells is the one that the rules give.
 -/
 import LCC.Cfrontend.C2CObjectOrder
@@ -182,6 +182,62 @@ theorem call_rel (hX : X.Natural) (hp : Flat code') (h : Global Λ' code' w Λ c
   obtain ⟨b', hb, hf'⟩ := h.code b f hf
   exact ⟨b', hb, by simp [hf']⟩
 
+/-! ## Blocks that a computation does not know -/
+
+theorem forall2_left {α β} {P : α → β → Prop} {xs : List α} {ys : List β}
+    (h : ListForall2 P xs ys) : ∀ x ∈ xs, ∃ y ∈ ys, P x y := by
+  induction h with
+  | nil => simp
+  | cons h _ ih =>
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨_, List.mem_cons_self .., h⟩
+    · obtain ⟨y, hy, hp⟩ := ih x hx
+      exact ⟨y, List.mem_cons_of_mem _ hy, hp⟩
+
+/-- The bytes that a computation with the log `X` touches. -/
+abbrev Touches (X : Log) (b : Block) (o : Int) : Prop := Reads X b o ∨ Writes X b o
+
+/-- `After.moved` with the contents of the blocks that `c` creates. -/
+theorem moved_fresh {α β : Type} {c : Mem → Option (Out α)} {c' : Mem → Option (Out β)} {calm : Calm}
+    (hc : Cparser.CSemantics.Objects.Local c calm) {r : World → α → β → Prop} {w : World} {m m₁ : Mem} {a : α} {X : Log}
+    (h : c m = some (a, m₁, X)) (hw : Mem.Agree (Touches X) m w.left) (hs : Sim w r (c w.left) (c' w.right)) :
+    ∃ a' X' u, w ≤ u ∧ c' w.right = some (a', u.right, X') ∧
+      Mem.Agree (fun b o => Touches X b o ∨ ¬ valid_block m b) m₁ u.left ∧ LogRel u X X' ∧ r u a a' := by
+  obtain ⟨m₂, h₂, ha⟩ := hc.fresh h hw fun _ _ h => h
+  obtain ⟨⟨a', m', X'⟩, h', u, hu, rfl, rfl, hl, hr⟩ := hs _ h₂
+  exact ⟨a', X', u, hu, h', ha, hl, hr⟩
+
+/-- A block that was created after `u` cannot be found in memory, except
+    through bytes that `X` has written. So a computation without a conflict
+    with `X` does not know it. -/
+theorem unseen_of {α β : Type} {c : Mem → Option (Out α)} {c' : Mem → Option (Out β)} {calm : Calm}
+    (hc : Cparser.CSemantics.Objects.Local c calm) {r : World → α → β → Prop} {u : World} {m₁ m₂ : Mem} {a : α} {X Y : Log}
+    (hp : Past u.left m₁ X) (h : c m₁ = some (a, m₂, Y)) (hap : apart X Y)
+    (hs : ∀ z : World, u ≤ z → Sim z r (c z.left) (c' z.right)) : Unseen u.left m₁ Y := by
+  have old : ∀ {b x}, u.map b = some x → valid_block u.left b := fun {b x} h =>
+    Mem.valid_block_inject_1 (delta := x.2) h u.inj
+  let z : World := ⟨u.map, Mem.mask (Touches Y) m₁, u.right, u.ren, Mem.mask_inject u.ren
+    (fun b b' o k p hb h => by simpa using Mem.perm_inject hb u.inj ((hp.grows.perm_iff (old hb)).mp h))
+    (fun b b' o hb h hY => by
+      change memval_inject _ (contents m₁ b o) _
+      rw [hp.same b o (old hb) fun hw => hY.elim ((apart_bytes hap).1 hw).1 ((apart_bytes hap).1 hw).2]
+      simpa [contents] using u.inj.mi_inj.mi_memval _ _ _ _ hb ((hp.grows.perm_iff (old hb)).mp h))
+    (fun b hb => u.inj.mi_freeblocks b (mt hp.grows.valid hb))
+    (fun b b' d h => Mem.valid_block_inject_2 h u.inj)
+    (fun b b' o k p hb h => by
+      have := u.inj.mi_perm_inv _ _ _ _ _ _ hb (by simpa using h)
+      exact this.imp (hp.grows.perm_iff (old hb)).mpr (mt (hp.grows.perm_iff (old hb)).mp))⟩
+  have hz : u ≤ z := ⟨fun h => h, fun h k => by rw [h] at k; contradiction, hp.grows.valid, fun h => h, fun _ h => h⟩
+  obtain ⟨_, _, v, hv, _, _, hlog, _⟩ := moved_fresh (w := z) hc h (Mem.mask_agree _ _) (hs z hz)
+  intro b o hn hb
+  have key : ∀ {k lo hi}, .bytes k b lo hi ∉ Y := by
+    intro k lo hi ha
+    obtain ⟨_, _, h⟩ := forall2_left hlog _ ha
+    cases h with
+    | bytes h => exact (hv.fresh (u.inj.mi_freeblocks b hn) h).1 hb
+  exact ⟨fun ⟨_, _, h, _⟩ => key h, fun ⟨_, _, _, _, h, _⟩ => key h⟩
+
 /-! ## The call at another moment -/
 
 theorem memval_trans {f g h : Val.Meminj} {x y z : Memval}
@@ -227,9 +283,9 @@ theorem known_of {c : Block} {x : Block × Int} (h : u.map c = some x) : known u
 
 /-- The world of a call: the bytes that the typed run reads, and a tidy
     copy of the program's memory. -/
-theorem call_world (hr : Realizes w j σ m) (hu : w ≤ u) (hk : Keeps w.left u.left)
-    (hσ : ∀ c i, valid_block w.left c → Reads Z c i → σ c i = contents u.left c i) :
-    ∃ w₁ : World, w₁.map = known u j ∧ w₁.left = Mem.mask (Reads Z) u.left ∧ w₁.right = clean m := by
+theorem call_world (hr : Realizes M w j σ m) (hM : Grows u.left M)
+    (hσ : ∀ c i, valid_block u.left c → Touches Z c i → σ c i = contents u.left c i) :
+    ∃ w₁ : World, w₁.map = known u j ∧ w₁.left = Mem.mask (Touches Z) u.left ∧ w₁.right = clean m := by
   have ren : Renaming (known u j) :=
     ⟨fun h => hr.ren.delta (known_some h).2, fun h k => hr.ren.inj (known_some h).2 (known_some k).2⟩
   have valid : ∀ {b b' d}, known u j b = some (b', d) → valid_block m b' :=
@@ -237,16 +293,14 @@ theorem call_world (hr : Realizes w j σ m) (hu : w ≤ u) (hk : Keeps w.left u.
   refine ⟨⟨known u j, _, clean m, ren, Mem.mask_inject ren ?_ ?_ ?_ (fun b b' d h => valid h) ?_⟩,
     rfl, rfl, rfl⟩
   · intro b b' o k p hb hp
-    exact hr.perm (known_some hb).2 (hk.perm.mp hp)
+    exact hr.perm (known_some hb).2 (hM.perm hp)
   · intro b b' o hb hp hZ
-    have hp₀ := hk.perm.mp hp
-    have hv := Mem.perm_valid_block _ _ _ _ _ hp₀
-    have hjb := (known_some hb).2
-    have hwb := hr.old hjb hv
-    have h₁ := hr.read hwb hp₀
+    have hv := Mem.perm_valid_block _ _ _ _ _ hp
+    obtain ⟨⟨⟨c, d⟩, hub⟩, hjb⟩ := known_some hb
+    have h₁ := hr.read hjb (hM.perm hp)
     rw [hσ b o hv hZ] at h₁
     obtain ⟨z, h₂⟩ : ∃ z, memval_inject u.map (contents u.left b o) z :=
-      ⟨_, u.inj.mi_inj.mi_memval _ _ _ _ (hu.incr hwb) hp⟩
+      ⟨_, u.inj.mi_inj.mi_memval _ _ _ _ hub hp⟩
     change memval_inject _ (contents u.left b o) (contents (clean m) b' o)
     rw [clean_contents]
     refine inject_tidyByte valid ?_
@@ -271,14 +325,13 @@ theorem call_world (hr : Realizes w j σ m) (hu : w ≤ u) (hk : Keeps w.left u.
     have := u.inj.mi_freeblocks b hb
     simp [known, this]
   · intro b b' o k p hb hp
-    have hjb := (known_some hb).2
-    by_cases hv : valid_block w.left b
-    · exact (hr.inv (hr.old hjb hv) hp).imp hk.perm.mpr (mt hk.perm.mp)
-    · exact .inr fun hp => hv (Mem.perm_valid_block _ _ _ _ _ (hk.perm.mp hp))
+    obtain ⟨⟨x, hub⟩, hjb⟩ := known_some hb
+    have hv := Mem.valid_block_inject_1 (delta := x.2) hub u.inj
+    exact (hr.inv hjb hp).imp (hM.perm_iff hv).mp (mt (hM.perm_iff hv).mpr)
 
 /-- The values of the arguments as the typed run from the program's memory
     gets them. -/
-theorem tidy_args (hr : Realizes w j σ m) (ha : ListRel u vs vs₀) (hv : Val.inject_list j vs vs') :
+theorem tidy_args (hr : Realizes M w j σ m) (ha : ListRel u vs vs₀) (hv : Val.inject_list j vs vs') :
     ∃ vs₂, ListForall2 (Val.inject (known u j)) vs vs₂ ∧ ListForall2 (Val.inject (idOn m)) vs₂ vs' := by
   induction ha generalizing vs' with
   | nil => cases hv; exact ⟨[], .nil, .nil⟩
@@ -296,24 +349,24 @@ theorem tidy_args (hr : Realizes w j σ m) (ha : ListRel u vs vs₀) (hv : Val.i
 
 /-- The call from the program's memory, and what its result says about the
     cells of the caller. -/
-theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
+theorem call_moved (hr : Realizes M w j σ m) (hX : X.Natural) {calm : Calm} (hX' : X.Local calm) (hsame : calm.same = true)
     (hp : Flat code') (hu : w ≤ u)
-    (hk : Keeps w.left u.left) (hg : Global Λ' code' w Λ code) (ha : ListRel u vs vs₀)
+    (hL : Grows u.left L₁) (hM₁ : Grows L₁ M) {k₀ : Int} (hg : Global Λ' code' w Λ code) (ha : ListRel u vs vs₀)
     (hv : Val.inject_list j vs vs') (hb : j b = some (b', 0))
     (hc : callWith X N Λ code n b t vs u.left = some (v, L₁, Z))
-    (hσ : ∀ c i, valid_block w.left c → Reads Z c i → σ c i = contents u.left c i) :
+    (hσ : ∀ c i, valid_block u.left c → Touches Z c i → σ c i = contents u.left c i) :
     ∃ vs₂ v₂ M₁ Z', ListRel (own m) vs₂ vs' ∧
       callWith X N Λ' code' n b' t vs₂ (own m).left = some (v₂, M₁, Z') ∧ events Z' = events Z ∧
       ∀ (z : World) (v₃ : Val), own m ≤ z → z.left = M₁ → z.rel v₂ v₃ →
-        (∀ c o, Wr w.left u.left L₁ Z c o → ¬ valid_block w.left c → j c = none) →
+        (∀ c, Wr u.left L₁ Z c k₀ → j c = none) →
         ∃ j', inject_incr j j' ∧
-          (∀ c x, j c = none → j' c = some x → ∀ o, Wr w.left u.left L₁ Z c o) ∧
+          (∀ c x, j c = none → j' c = some x → Wr u.left L₁ Z c k₀) ∧
           Val.inject j' v v₃ ∧
-          Realizes w j' (merge (Wr w.left u.left L₁ Z) (contents L₁) σ) z.right := by
-  obtain ⟨w₁, hw₁, hl₁, hr₁⟩ := call_world hr hu hk hσ
+          Realizes M w j' (merge (Wr u.left L₁ Z) (contents L₁) σ) z.right := by
+  obtain ⟨w₁, hw₁, hl₁, hr₁⟩ := call_world hr (hL.trans hM₁) hσ
   obtain ⟨vs₂, hvs, hvs'⟩ := tidy_args hr ha hv
-  have hφ : LocalOracle (callWith X N Λ code n) := callWith_local hX' (hg.flat hp) n
-  have hψ : LocalOracle (callWith X N Λ' code' n) := callWith_local hX' hp n
+  have hφ : LocalOracle (callWith X N Λ code n) calm := callWith_local hX' (hg.flat hp) n
+  have hψ : LocalOracle (callWith X N Λ' code' n) calm := callWith_local hX' hp n
   -- names of the unit are known in the world of the call
   have hglobal : ∀ {c c'}, w.maps c c' → w₁.maps c c' := by
     intro c c' h
@@ -344,19 +397,15 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
   -- the typed run from the tidy copy
   have hsim := call_rel (N := N) hX hp hg₁ n w₁ w₁.le_refl b b' hb₁ t vs vs₂ (by
     unfold ListRel CSemantics.Objects.World.rel; rw [hw₁]; exact hvs)
-  obtain ⟨v₂, Z', u₁, hle, hM, hagree, hlog, hrel⟩ := (hφ b t vs).moved hc
+  obtain ⟨v₂, Z', u₁, hle, hM, hagree, hlog, hrel⟩ := moved_fresh (hφ b t vs) hc
     (by rw [hl₁]; exact Mem.mask_agree _ _) hsim
   rw [hr₁] at hM
   refine ⟨vs₂, v₂, u₁.right, Z', hvs', hM, hlog.events, fun z v₃ hz hzl hv₃ hroom => ?_⟩
   -- the typed runs change only what they log
-  obtain ⟨_, _, hframe, hdead, _⟩ := hφ b t vs _ _ _ _ hc
-  obtain ⟨_, _, hframe', _, _⟩ := hψ b' t vs₂ _ _ _ _ hM
-  have hframe' := hframe' m.nextblock (Pos.le_refl _)
-  have hk₁ : Keeps w.left L₁ := by
-    have hf := hframe _ (Pos.le_refl _)
-    refine ⟨Pos.le_trans hk.next hf.next, fun c hc => ?_, hk.dead.trans hdead hf⟩
-    rw [hf.access c (Pos.lt_le_trans hc hk.next)]
-    exact hk.access c hc
+  obtain ⟨_, _, hframe', hkeep, _⟩ := hψ b' t vs₂ _ _ _ _ hM
+  have hframe' := (hframe' m.nextblock (Pos.le_refl _)).frame (hkeep hsame) (Pos.le_refl _)
+  have alive : ∀ {m : Mem} {c o}, Mem.perm m c o .Cur .Readable → Mem.perm m c o .Max .Nonempty := fun h =>
+    Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ h (by constructor))
   have hvalid : ∀ {c}, valid_block u₁.left c ↔ valid_block L₁ c := hagree.valid_iff
   have hfresh : ∀ {c d o}, w₁.map c = none → u₁.map c = some (d, o) →
       ¬ valid_block u.left c ∧ valid_block L₁ c ∧ ¬ valid_block m d := by
@@ -381,10 +430,29 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
     cases u₁.ren.delta h₁
     exact ⟨d, h₁, h₂, hfresh (hunknown h) h₁⟩
   have hown : ∀ {c}, valid_block m c → z.map c = some (c, 0) := fun h => hz.incr (if_pos h)
-  have hWr : ∀ {c}, ¬ valid_block u.left c → valid_block L₁ c → ∀ o, Wr w.left u.left L₁ Z c o :=
+  have hWr : ∀ {c}, ¬ valid_block u.left c → valid_block L₁ c → ∀ o, Wr u.left L₁ Z c o :=
     fun h k _ => .inr ⟨h, k⟩
-  have hbase : ∀ {c}, valid_block w.left c → valid_block u.left c := fun h =>
-    Pos.lt_le_trans h hk.next
+  have hbase : ∀ {c}, valid_block w.left c → valid_block u.left c := fun h => hu.left h
+  -- a block that the typed run knew before the call
+  have hknown : ∀ {c d o}, u₁.map c = some (d, o) → valid_block m d ∨ valid_block u.left c →
+      j c = some (d, 0) ∧ valid_block u.left c := by
+    intro c d o h hd
+    cases u₁.ren.delta h
+    cases hw : w₁.map c with
+    | none => exact (hd.elim (hfresh hw h).2.2 (hfresh hw h).1).elim
+    | some y =>
+      obtain ⟨y, q⟩ := y
+      have := hle.incr hw
+      rw [h] at this; cases this
+      have hv := Mem.valid_block_inject_1 hw w₁.inj
+      rw [hl₁] at hv
+      rw [hw₁] at hw
+      exact ⟨(known_some hw).2, hv⟩
+  have hold : ∀ {c}, valid_block m c → ∀ {o k p}, Mem.perm z.left c o k p ↔ Mem.perm m c o k p := by
+    intro c hc o k p
+    rw [hzl]
+    unfold Mem.perm
+    rw [hframe'.access c hc]; exact Iff.rfl
   have link : ∀ {c d e o₁ o₂}, u₁.map c = some (d, o₁) → z.map d = some (e, o₂) →
       o₁ = 0 ∧ j' c = some (e, o₂) := by
     intro c d e o₁ o₂ h k
@@ -396,7 +464,7 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
       cases hw : w₁.map c with
       | none =>
         obtain ⟨h₁, h₂, _⟩ := hfresh hw h
-        rw [hroom c 0 (hWr h₁ h₂ 0) fun hv => h₁ (hbase hv)] at hjc
+        rw [hroom c (hWr h₁ h₂ k₀)] at hjc
         contradiction
       | some y =>
         obtain ⟨y, q⟩ := y
@@ -410,10 +478,22 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
         exact hj'₁ h₂
   have hincr : inject_incr j j' := fun _ _ _ h => hj'₁ h
   have hzr : ∀ {c}, valid_block m c → valid_block z.right c := fun h => hz.right h
-  refine ⟨j', hincr, fun c x h k o => ?_, val_trans link hrel hv₃, ?_⟩
+  have hperm : ∀ {c e o k p}, j' c = some (e, 0) → Mem.perm M c o k p → Mem.perm z.right e o k p := by
+    intro c e o k p h hp
+    cases hjc : j c with
+    | some x =>
+      rw [hj'₁ hjc] at h; cases h
+      have hv := hr.valid hjc
+      simpa using Mem.perm_inject (hown hv) z.inj ((hold hv).mpr (hr.perm hjc hp))
+    | none =>
+      obtain ⟨d, h₁, h₂, hn, hv, _⟩ := hnew hjc h
+      have hp₁ := Mem.perm_inject h₁ u₁.inj ((hagree.perm_iff (.inr hn)).mpr ((hM₁.perm_iff hv).mp hp))
+      rw [← hzl, Int.add_zero] at hp₁
+      simpa using Mem.perm_inject h₂ z.inj hp₁
+  refine ⟨j', hincr, fun c x h k => ?_, val_trans link hrel hv₃, ?_⟩
   · obtain ⟨d, _, _, h₁, h₂, _⟩ := hnew (e := x.1) (o := x.2) h k
-    exact hWr h₁ h₂ o
-  refine ⟨⟨?_, ?_⟩, ?_, ?_, ?_, fun h => hzr (hr.right h), ?_, ?_, ?_⟩
+    exact hWr h₁ h₂ k₀
+  refine ⟨⟨?_, ?_⟩, ?_, ?_, ?_, fun h => hzr (hr.right h), ?_, ?_, ?_, ?_⟩
   · intro c e o h
     cases hjc : j c with
     | none => obtain ⟨d, _, k, _⟩ := hnew hjc h; exact z.ren.delta k
@@ -451,58 +531,79 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
     | some x => rw [hj'₁ hjc] at h; cases h; exact hzr (hr.valid hjc)
     | none => obtain ⟨d, _, hd, _⟩ := hnew hjc h; exact Mem.valid_block_inject_2 hd z.inj
   · exact fun hv hp => hz.keeps (hr.right hv) (hr.keeps hv hp)
-  · intro c c' o k p hc hp
-    have hjc := hr.incr _ _ _ hc
+  · exact hperm
+  · intro c e o k p h hp
+    cases hjc : j c with
+    | some x =>
+      rw [hj'₁ hjc] at h; cases h
+      have hv := hr.valid hjc
+      rcases z.inj.mi_perm_inv e o e 0 k p (hown hv) (by simpa using hp) with h | h
+      · exact hr.inv hjc ((hold hv).mp h)
+      · exact .inr fun hp => h ((hold hv).mpr (hr.perm hjc hp))
+    | none =>
+      obtain ⟨d, h₁, h₂, hn, hv, _⟩ := hnew hjc h
+      have hv₁ := hvalid.mpr hv
+      have left : ∀ {k p}, Mem.perm M c o k p ↔ Mem.perm u₁.left c o k p := by
+        intro k p; rw [hM₁.perm_iff hv, hagree.perm_iff (.inr hn)]
+      rcases z.inj.mi_perm_inv d o e 0 k p h₂ (by simpa using hp) with h | h
+      · rw [hzl] at h
+        rw [left, left]
+        exact u₁.inj.mi_perm_inv c o d 0 k p h₁ (by simpa using h)
+      · refine .inr fun hp => h ?_
+        rw [hzl]; simpa using Mem.perm_inject h₁ u₁.inj (left.mp hp)
+  · intro c e o h hp
+    cases hjc : j c with
+    | none =>
+      obtain ⟨d, h₁, h₂, hn, hv, _⟩ := hnew hjc h
+      have hp₁ : Mem.perm u₁.left c o .Cur .Readable := (hagree.perm_iff (.inr hn)).mpr ((hM₁.perm_iff hv).mp hp)
+      have hp₂ : Mem.perm z.left d o .Cur .Readable := by
+        rw [hzl]; simpa using Mem.perm_inject h₁ u₁.inj hp₁
+      have k₁ := u₁.inj.mi_inj.mi_memval _ _ _ _ h₁ hp₁
+      have k₂ := z.inj.mi_inj.mi_memval _ _ _ _ h₂ hp₂
+      rw [Int.add_zero, hagree.contents c o (alive ((hM₁.perm_iff hv).mp hp)) (.inr hn)] at k₁
+      rw [Int.add_zero, hzl] at k₂
+      rw [merge, if_pos (hWr hn hv o)]
+      exact memval_trans link k₁ k₂
+    | some x =>
+    rw [hj'₁ hjc] at h; cases h
     have hv := hr.valid hjc
-    have back : ∀ {k p}, perm z.left c' o k p → perm m c' o k p := by
-      intro k p hp
-      rw [hzl] at hp
-      unfold Mem.perm at hp ⊢
-      rwa [hframe'.access c' hv] at hp
-    have forth : ∀ {k p}, perm m c' o k p → perm z.left c' o k p := by
-      intro k p hp
-      rw [hzl]
-      unfold Mem.perm at hp ⊢
-      rwa [hframe'.access c' hv]
-    rcases z.inj.mi_perm_inv c' o c' 0 k p (hown hv) (by simpa using hp) with h | h
-    · exact hr.inv hc (back h)
-    · exact .inr fun hp => h (forth (hr.perm hjc hp))
-  · intro c c' o hc hp
-    have hjc := hr.incr _ _ _ hc
-    have hv := hr.valid hjc
-    have hvc := Mem.perm_valid_block _ _ _ _ _ hp
-    have hmc : u₁.map c = some (c', 0) := hle.incr (hglobal hc)
-    have hp₁ : perm u₁.left c o .Cur .Readable := hagree.perm_iff.mpr (hk₁.perm.mpr hp)
-    have hp₂ : perm z.left c' o .Cur .Readable := by
-      rw [hzl]; simpa using Mem.perm_inject hmc u₁.inj hp₁
+    have hp₂ : Mem.perm z.left e o .Cur .Readable := (hold hv).mpr (hr.perm hjc hp)
     have hz₂ := z.inj.mi_inj.mi_memval _ _ _ _ (hown hv) hp₂
     rw [Int.add_zero, hzl] at hz₂
     unfold merge
     split
     · rename_i hW
-      have hZ : Writes Z c o := by
-        rcases hW with ⟨_, h⟩ | ⟨h, _⟩
-        · exact h
-        · exact (h (hbase hvc)).elim
-      have h₁ := u₁.inj.mi_inj.mi_memval _ _ _ _ hmc hp₁
-      rw [Int.add_zero, hagree.contents c o (Pos.lt_le_trans hvc hk₁.next) (.inr hZ)] at h₁
-      exact memval_trans link h₁ hz₂
+      rcases hW with ⟨hvc, hZ⟩ | ⟨h, k⟩
+      · obtain ⟨k, lo, hi, hk, ha, hio⟩ := hZ
+        obtain ⟨a', _, h₁⟩ := forall2_left hlog _ ha
+        cases h₁ with
+        | bytes hmc =>
+          rename_i d
+          have := (hknown hmc (.inr hvc)).1
+          rw [hjc] at this; cases this
+          have hp₁ : Mem.perm u₁.left c o .Cur .Readable :=
+            (hagree.perm_iff (.inl (.inr ⟨k, lo, hi, hk, ha, hio⟩))).mpr ((hM₁.perm_iff (hL.valid hvc)).mp hp)
+          have h₁ := u₁.inj.mi_inj.mi_memval _ _ _ _ hmc hp₁
+          rw [Int.add_zero, hagree.contents c o (alive ((hM₁.perm_iff (hL.valid hvc)).mp hp)) (.inl (.inr ⟨k, lo, hi, hk, ha, hio⟩))] at h₁
+          exact memval_trans link h₁ hz₂
+      · rw [hroom c (hWr h k k₀)] at hjc; contradiction
     · rename_i hW
-      have hZ : ¬ Writes Z' c' o := by
-        rintro ⟨k, lo, hi, hk, ha, hr⟩
+      have hZ : ¬ Writes Z' e o := by
+        rintro ⟨k, lo, hi, hk, ha, hio⟩
         obtain ⟨a₀, ha₀, h₁⟩ := forall2_right hlog _ ha
         cases h₁ with
         | bytes h₁ =>
-          cases u₁.ren.inj h₁ hmc
-          exact hW (.inl ⟨hvc, k, lo, hi, hk, ha₀, hr⟩)
-      rw [hframe'.contents c' o hv hZ] at hz₂
-      have hz₂ : memval_inject z.map (tidyByte m (contents m c' o)) (contents z.right c' o) := by
+          obtain ⟨h₂, h₃⟩ := hknown h₁ (.inl hv)
+          cases hr.ren.inj h₂ hjc
+          exact hW (.inl ⟨h₃, k, lo, hi, hk, ha₀, hio⟩)
+      rw [hframe'.contents e o hv hZ] at hz₂
+      have hz₂ : memval_inject z.map (tidyByte m (contents m e o)) (contents z.right e o) := by
         rw [← clean_contents]; exact hz₂
-      have hs := hr.read hc hp
+      have hs := hr.read hjc hp
       revert hs hz₂
       generalize σ c o = x
-      generalize contents m c' o = y
-      generalize contents z.right c' o = y'
+      generalize contents m e o = y
+      generalize contents z.right e o = y'
       intro hz₂ hs
       cases hs with
       | undef => constructor

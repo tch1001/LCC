@@ -117,6 +117,30 @@ def compare_long (rs : Regset) (v1 v2 : Val) (m : Mem) :=
     (Val.maketotal (Val.cmplu (Mem.valid_pointer m) .Cge v1 v2))
     (Val.subl_overflow v1 v2)
 
+/-- The integer comparisons for compiled code: only the flag that is read is
+    computed. -/
+def compare_int_lazy (rs : Regset) (v1 v2 : Val) (m : Mem) : Regset
+  | .CR .CN => Val.negative (Val.sub v1 v2)
+  | .CR .CZ => Val.cmpu (Mem.valid_pointer m) .Ceq v1 v2
+  | .CR .CC => Val.cmpu (Mem.valid_pointer m) .Cge v1 v2
+  | .CR .CV => Val.sub_overflow v1 v2
+  | r => rs r
+
+@[csimp] theorem compare_int_eq_lazy : @compare_int = @compare_int_lazy := by
+  funext rs v1 v2 m r
+  rcases r with r | r | r | _ | _ <;> (try cases r) <;> rfl
+
+def compare_long_lazy (rs : Regset) (v1 v2 : Val) (m : Mem) : Regset
+  | .CR .CN => Val.negativel (Val.subl v1 v2)
+  | .CR .CZ => Val.maketotal (Val.cmplu (Mem.valid_pointer m) .Ceq v1 v2)
+  | .CR .CC => Val.maketotal (Val.cmplu (Mem.valid_pointer m) .Cge v1 v2)
+  | .CR .CV => Val.subl_overflow v1 v2
+  | r => rs r
+
+@[csimp] theorem compare_long_eq_lazy : @compare_long = @compare_long_lazy := by
+  funext rs v1 v2 m r
+  rcases r with r | r | r | _ | _ <;> (try cases r) <;> rfl
+
 def compare_float (rs : Regset) (v1 v2 : Val) :=
   match v1, v2 with
   | .Vfloat x, .Vfloat y => set_flags rs (Val.of_bool (Float.cmp .Clt x y))

@@ -25,14 +25,15 @@ structure World where
   inj : Mem.inject map left right
 
 /-- A later world has more blocks. The right side has no blocks with inner
-    lifetimes, so it keeps its permissions on old blocks. -/
+    lifetimes, so old objects of functions keep their permissions. Only
+    blocks from `malloc` lose them. -/
 structure World.Le (w u : World) : Prop where
   incr : ∀ {b b' d}, w.map b = some (b', d) → u.map b = some (b', d)
   fresh : ∀ {b b' d}, w.map b = none → u.map b = some (b', d) →
     ¬ valid_block w.left b ∧ ¬ valid_block w.right b'
   left : ∀ {b}, valid_block w.left b → valid_block u.left b
   right : ∀ {b}, valid_block w.right b → valid_block u.right b
-  keeps : ∀ {b ofs k p}, valid_block w.right b → perm w.right b ofs k p → perm u.right b ofs k p
+  keeps : ∀ {b n}, valid_block w.right b → Mem.Owns w.right b n → Mem.Owns u.right b n
 
 instance : LE World := ⟨World.Le⟩
 
@@ -202,12 +203,15 @@ theorem LogRel.events {w : World} {X X' : Log} (h : LogRel w X X') : events X' =
 /-- Renamed items. -/
 inductive ItemRel (w : World) : Item → Item → Prop
   | place {b b' o} : w.maps b b' → ItemRel w (.place b o) (.place b' o)
+  | bits {b b' o sz sg pos width} : w.maps b b' →
+      ItemRel w (.bits b o sz sg pos width) (.bits b' o sz sg pos width)
   | value {v v'} : w.rel v v' → ItemRel w (.value v) (.value v')
 
 theorem ItemRel.mono {w u : World} (h : w ≤ u) {i i' : Item} (hi : ItemRel w i i') :
     ItemRel u i i' := by
   cases hi with
   | place hb => exact .place (hb.mono h)
+  | bits hb => exact .bits (hb.mono h)
   | value hv => exact .value (w.rel_mono h hv)
 
 /-- Results in a world that follows `w`. -/
@@ -253,10 +257,27 @@ theorem guard_fits {γ δ} {s : γ → δ → Prop} {p q : Bool} (h : p → q)
 
 variable {K : Composites} {w : World} {t : Ctypes.type}
 
+theorem carrier_fits {b b' : Block} (hb : w.maps b b') (o : Ptrofs) (sz : Ctypes.intsize) :
+    Fits Eq (carrier w.left b o sz) (carrier w.right b' o sz) := by
+  intro c hc
+  unfold carrier at hc
+  split at hc
+  · rename_i h
+    cases hc
+    obtain ⟨v, hv, hr⟩ := Mem.loadv_inject w.inj h (w.rel_ptr hb o)
+    cases hr
+    exact ⟨_, by simp [carrier, hv], rfl⟩
+  · cases hc
+
 theorem fetch_fits {i i' : Item} (h : ItemRel w i i') :
     Fits (fun x y => w.rel x.1 y.1 ∧ LogRel w x.2 y.2) (fetch K t w.left i) (fetch K t w.right i') := by
   cases h with
   | value hv => exact .some ⟨hv, .nil⟩
+  | bits hb =>
+    refine guard_fits (fun h => h) fun _ => ?_
+    refine (carrier_fits hb _ _).bind ?_
+    rintro c _ rfl
+    exact .some ⟨.inject_int _, .span hb ..⟩
   | place hb =>
     unfold fetch
     dsimp only
@@ -277,11 +298,11 @@ theorem separate_rel {b b' c c' : Block} (hb : w.maps b b') (hc : w.maps c c') (
 /-- The world after a change of the contents of both memories. -/
 theorem World.write (w : World) {m m' : Mem} (h : Mem.inject w.map m m')
     (hl : m.nextblock = w.left.nextblock) (hr : m'.nextblock = w.right.nextblock)
-    (hp : ∀ b ofs k p, perm w.right b ofs k p → perm m' b ofs k p) :
+    (hp : ∀ b ofs k p, perm m' b ofs k p ↔ perm w.right b ofs k p) :
     ∃ u : World, w ≤ u ∧ u.map = w.map ∧ m = u.left ∧ m' = u.right :=
   ⟨⟨w.map, m, m', w.ren, h⟩, ⟨fun h => h, fun h k => by rw [h] at k; contradiction,
     fun h => by simpa [valid_block, hl] using h, fun h => by simpa [valid_block, hr] using h,
-    fun _ h => hp _ _ _ _ h⟩, rfl, rfl, rfl⟩
+    fun _ h => h.of_iff fun _ _ _ => hp _ _ _ _⟩, rfl, rfl, rfl⟩
 
 theorem assign_sim {b b' : Block} (hb : w.maps b b') (o : Ptrofs) {v v' : Val} (hv : w.rel v v') :
     Sim w Same (assign K t b o v w.left) (assign K t b' o v' w.right) := by
@@ -295,7 +316,8 @@ theorem assign_sim {b b' : Block} (hb : w.maps b b') (o : Ptrofs) {v v' : Val} (
       refine ⟨m', hm', w.write hi ?_ ?_ ?_⟩
       · exact Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm)
       · exact Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm')
-      · exact Mem.perm_store_1 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm')
+      · exact fun b o k p => ⟨Mem.perm_store_2 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm') b o k p,
+            Mem.perm_store_1 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm') b o k p⟩
     · rintro m m' ⟨u, hu, _, rfl, rfl⟩
       exact Sim.done hu (.span (hb.mono hu) ..) rfl
   · cases hv with
@@ -313,19 +335,69 @@ theorem assign_sim {b b' : Block} (hb : w.maps b b') (o : Ptrofs) {v v' : Val} (
         refine ⟨m', hm', w.write hi ?_ ?_ ?_⟩
         · exact Mem.nextblock_storebytes _ _ _ _ _ hm
         · exact Mem.nextblock_storebytes _ _ _ _ _ hm'
-        · exact Mem.perm_storebytes_1 _ _ _ _ _ hm'
+        · exact fun b o k p => ⟨Mem.perm_storebytes_2 _ _ _ _ _ hm' b o k p, Mem.perm_storebytes_1 _ _ _ _ _ hm' b o k p⟩
       · rintro m m' ⟨u, hu, _, rfl, rfl⟩
         exact Sim.done hu (.append (.span (hc.mono hu) ..) (.span (hb.mono hu) ..)) rfl
     | _ => exact .none
   · exact .none
 
-theorem rvalue_sim {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
-    Sim w World.rel (rvalue K t r) (rvalue K t r') := by
+theorem ItemRel.type {i i' : Item} (h : ItemRel w i i') (t : Ctypes.type) : i'.type t = i.type t := by
+  cases h <;> rfl
+
+theorem store_sim {i i' : Item} (hi : ItemRel w i i') {v v' : Val} (hv : w.rel v v') :
+    Sim w World.rel (store K t i v w.left) (store K t i' v' w.right) := by
+  cases hi with
+  | value => exact .none
+  | place hb =>
+    refine (assign_sim hb _ hv).bind ?_
+    rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u, hu, rfl, rfl, hZ, _⟩
+    exact Sim.done hu hZ (w.rel_mono hu hv)
+  | @bits b b' o sz _ _ _ hb =>
+    cases hv with
+    | inject_int n =>
+      refine guard_fits (fun h => h) fun _ => ?_
+      refine (carrier_fits hb _ _).bind ?_
+      rintro c _ rfl
+      refine keep_fits (r := fun m m' => ∃ u : World, w ≤ u ∧ u.map = w.map ∧ m = u.left ∧ m' = u.right)
+        (fun m hm => ?_) ?_
+      · obtain ⟨m', hm', hi⟩ := Mem.storev_mapped_inject w.inj hm (w.rel_ptr hb o) (.inject_int _)
+        refine ⟨m', hm', w.write hi ?_ ?_ ?_⟩
+        · exact Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm)
+        · exact Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm')
+        · exact fun b o k p => ⟨Mem.perm_store_2 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm') b o k p,
+            Mem.perm_store_1 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm') b o k p⟩
+      · rintro m m' ⟨u, hu, _, rfl, rfl⟩
+        exact Sim.done hu (.append (.span (hb.mono hu) ..) (.span (hb.mono hu) ..)) (.inject_int _)
+    | _ => exact .none
+
+theorem look_fits {v v' : Val} (h : w.rel v v') : Fits (LogRel w) (look t v) (look t v') := by
+  unfold look
+  split
+  · exact .some .nil
+  · exact .some .nil
+  · cases h with
+    | inject_ptr b o b' o' d hj he =>
+      obtain ⟨_, h, hb⟩ := w.ptr_rel (.inject_ptr b o b' o' d hj he)
+      cases h
+      exact .some (.cons (.bytes hb) .nil)
+    | val_inject_undef => exact .none
+    | _ => exact .some .nil
+
+theorem load_sim {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
+    Sim w World.rel (load K t r) (load K t r') := by
   refine h.bind ?_
   rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
   refine (fetch_fits hi).bind ?_
   rintro ⟨v, Y⟩ ⟨v', Y'⟩ ⟨hv, hY⟩
   exact Sim.done hu (hX.append hY) hv
+
+theorem rvalue_sim {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
+    Sim w World.rel (rvalue K t r) (rvalue K t r') := by
+  refine (load_sim h).bind ?_
+  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+  unfold use
+  rw [Option.map_eq_bind, Option.map_eq_bind]
+  exact (look_fits hv).bind fun Z Z' hZ => Sim.done hu (hX.append hZ) hv
 
 /-! ## Operators -/
 
@@ -357,10 +429,12 @@ theorem member_fits {b b' : Block} (h : w.maps b b') (f : String) (t : Ctypes.ty
   · refine Fits.step fun co _ => ?_
     dsimp only; split
     · exact .some (.place h)
+    · exact .some (.bits h)
     · exact .none
   · refine Fits.step fun co _ => ?_
     dsimp only; split
     · exact .some (.place h)
+    · exact .some (.bits h)
     · exact .none
   · exact .none
 
@@ -377,20 +451,20 @@ theorem evalUnary_sim (op : C.unary_operator) {r r' : Option (Out Item)} (h : Si
     Sim w ItemRel (evalUnary K op t r) (evalUnary K op t r') := by
   unfold evalUnary
   split
-  · refine (rvalue_sim h).bind ?_
+  · refine (load_sim h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     exact (pointer_fits hv).bind fun _ _ hi => Sim.done hu hX hi
   · refine h.bind ?_
     rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
     cases hi with
     | place hb => exact Sim.done hu hX (.value (u.rel_ptr hb _))
-    | value => exact .none
+    | bits | value => exact .none
   · refine h.bind ?_
     rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
     cases hi with
     | place hb => exact (member_fits hb _ _ _).bind fun _ _ hi => Sim.done hu hX hi
-    | value => exact .none
-  · refine (rvalue_sim h).bind ?_
+    | bits | value => exact .none
+  · refine (load_sim h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     cases v with
     | Vptr b o =>
@@ -406,24 +480,21 @@ theorem evalUnary_sim (op : C.unary_operator) {r r' : Option (Out Item)} (h : Si
       refine keep_fits (r := u.rel)
         (fun _ hr => Cop.sem_unary_operation_inject _ _ _ _ _ _ _ _ hr hv u.inj) ?_
       exact fun _ _ hr => Sim.done hu hX (.value hr)
-    · refine (rvalue_sim h).bind ?_
+    · refine (load_sim h).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
       exact Sim.done hu hX (.value hv)
     · refine h.bind ?_
       rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-      cases hi with
-      | value => exact .none
-      | place hb =>
-        refine (fetch_fits (.place hb)).bind ?_
-        rintro ⟨old, Y⟩ ⟨old', Y'⟩ ⟨ho, hY⟩
-        refine (stepped_fits ho _ _).bind fun new new' hn => ?_
-        refine (assign_sim hb _ hn).bind ?_
-        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₂, hu₂, rfl, rfl, hZ, _⟩
-        refine guard_fits (fun h => by rwa [(hX.mono hu₂).effects.apart hZ]) fun _ => ?_
-        refine Sim.done (w.le_trans hu hu₂) (((hX.append hY).mono hu₂).append hZ) (.value ?_)
-        split
-        · exact u.rel_mono hu₂ hn
-        · exact u.rel_mono hu₂ ho
+      refine (fetch_fits hi).bind ?_
+      rintro ⟨old, Y⟩ ⟨old', Y'⟩ ⟨ho, hY⟩
+      refine (stepped_fits ho _ _).bind fun new new' hn => ?_
+      refine (store_sim hi hn).bind ?_
+      rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₂, hu₂, rfl, rfl, hZ, hz⟩
+      refine guard_fits (fun h => by rwa [(hX.mono hu₂).effects.apart hZ]) fun _ => ?_
+      refine Sim.done (w.le_trans hu hu₂) (((hX.append hY).mono hu₂).append hZ) (.value ?_)
+      split
+      · exact hz
+      · exact u.rel_mono hu₂ ho
     · exact .none
 
 /-- An operand that is evaluated in a later world. -/
@@ -443,9 +514,16 @@ theorem evalSecond_sim {X X' : Log} (hX : LogRel w X X') {r r' : Option (Out Ite
   refine Sim.done hu ((hX.mono hu).settle.append hY) (.value ?_)
   cases b <;> constructor
 
+theorem operand_sim {s t : Ctypes.type} {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
+    Sim w World.rel (operand K s t r) (operand K s t r') := by
+  unfold operand
+  split
+  · exact rvalue_sim h
+  · exact load_sim h
+
 theorem converted_sim {s t : Ctypes.type} {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
     Sim w World.rel (converted K s t r) (converted K s t r') := by
-  refine (rvalue_sim h).bind ?_
+  refine (operand_sim h).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
   exact (cast_fits hv _ _).bind fun _ _ hr => Sim.done hu hX hr
 
@@ -455,7 +533,7 @@ theorem evalBinary_sim (op : C.binary_operator) {s t : Ctypes.type} {q : Option 
     Sim w ItemRel (evalBinary K op s t q l r) (evalBinary K op s t q l' r') := by
   unfold evalBinary
   split
-  · refine (rvalue_sim hl).bind ?_
+  · refine (load_sim hl).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     refine (rvalue_sim (hr u hu)).bind ?_
     rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
@@ -471,9 +549,9 @@ theorem evalBinary_sim (op : C.binary_operator) {s t : Ctypes.type} {q : Option 
       refine guard_fits (fun h => by rwa [(hX.mono hu₂).apart hY]) fun _ => ?_
       exact (binary_fits (u.rel_mono hu₂ hv) hx _ _ _ _).bind fun _ _ hr =>
         Sim.done (w.le_trans hu hu₂) ((hX.mono hu₂).append hY) (.value hr)
-    · refine (rvalue_sim hl).bind ?_
+    · refine (load_sim hl).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
-      refine (rvalue_sim (hr u hu)).bind ?_
+      refine (load_sim (hr u hu)).bind ?_
       rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
       exact Sim.done (w.le_trans hu hu₂) ((hX.mono hu₂).settle.append hY) (.value hx)
     · refine (rvalue_sim hl).bind ?_
@@ -492,40 +570,35 @@ theorem evalBinary_sim (op : C.binary_operator) {s t : Ctypes.type} {q : Option 
       · exact Sim.done hu hX.settle (.value (.inject_int _))
     · refine hl.bind ?_
       rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-      cases hi with
-      | value => exact .none
-      | place hb =>
-        refine (rvalue_sim (hr u hu)).bind ?_
-        rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
-        have hX := hX.mono hu₂
-        refine guard_fits (fun h => by rwa [hX.apart hY]) fun _ => ?_
-        refine (cast_fits hx _ _).bind fun z z' hz => ?_
-        refine (assign_sim (hb.mono hu₂) _ hz).bind ?_
-        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, _⟩
-        have hXY := (hX.append hY).mono hu₃
-        refine guard_fits (fun h => by rwa [hXY.effects.apart hZ]) fun _ => ?_
-        exact Sim.done (w.le_trans hu (u.le_trans hu₂ hu₃)) (hXY.append hZ)
-          (.value (u₂.rel_mono hu₃ hz))
+      refine (rvalue_sim (hr u hu)).bind ?_
+      rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+      have hX := hX.mono hu₂
+      refine guard_fits (fun h => by rwa [hX.apart hY]) fun _ => ?_
+      dsimp only
+      rw [hi.type]
+      refine (cast_fits hx _ _).bind fun z z' hz => ?_
+      refine (store_sim (hi.mono hu₂) hz).bind ?_
+      rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, hz⟩
+      have hXY := (hX.append hY).mono hu₃
+      refine guard_fits (fun h => by rwa [hXY.effects.apart hZ]) fun _ => ?_
+      exact Sim.done (w.le_trans hu (u.le_trans hu₂ hu₃)) (hXY.append hZ) (.value hz)
     · refine hl.bind ?_
       rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-      cases hi with
-      | value => exact .none
-      | place hb =>
-        refine (rvalue_sim (hr u hu)).bind ?_
-        rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
-        have hX := hX.mono hu₂
-        have hb := hb.mono hu₂
-        refine (fetch_fits (.place hb)).bind ?_
-        rintro ⟨old, R⟩ ⟨old', R'⟩ ⟨ho, hR⟩
-        refine guard_fits (fun h => by rwa [(hX.append hR).apart hY]) fun _ => ?_
-        refine (binary_fits ho hx _ _ _ _).bind fun a a' ha => ?_
-        refine Fits.step fun q _ => ?_
-        refine (cast_fits ha _ _).bind fun z z' hz => ?_
-        refine (assign_sim hb _ hz).bind ?_
-        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, _⟩
-        refine guard_fits (fun h => by rwa [((hX.append hY).mono hu₃).effects.apart hZ]) fun _ => ?_
-        exact Sim.done (w.le_trans hu (u.le_trans hu₂ hu₃))
-          ((((hX.append hR).append hY).mono hu₃).append hZ) (.value (u₂.rel_mono hu₃ hz))
+      refine (rvalue_sim (hr u hu)).bind ?_
+      rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+      have hX := hX.mono hu₂
+      have hi := hi.mono hu₂
+      refine (fetch_fits hi).bind ?_
+      rintro ⟨old, R⟩ ⟨old', R'⟩ ⟨ho, hR⟩
+      refine guard_fits (fun h => by rwa [(hX.append hR).apart hY]) fun _ => ?_
+      refine (binary_fits ho hx _ _ _ _).bind fun a a' ha => ?_
+      refine Fits.step fun q _ => ?_
+      refine (cast_fits ha _ _).bind fun z z' hz => ?_
+      refine (store_sim hi hz).bind ?_
+      rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, hz⟩
+      refine guard_fits (fun h => by rwa [((hX.append hY).mono hu₃).effects.apart hZ]) fun _ => ?_
+      exact Sim.done (w.le_trans hu (u.le_trans hu₂ hu₃))
+        ((((hX.append hR).append hY).mono hu₃).append hZ) (.value hz)
     · exact .none
 
 theorem evalConditional_sim {q s t u : Ctypes.type} {c c' : Option (Out Item)}
@@ -568,7 +641,7 @@ theorem evalCall_sim {φ ψ : Oracle} (hφ : OracleRel w φ ψ) {t : Ctypes.type
     {f f' : Option (Out Item)} {as as' : Mem → List Ctypes.type → Option (Out (List Val))}
     (hf : Sim w ItemRel f f') (ha : ∀ ts, Next w ListRel (as · ts) (as' · ts)) :
     Sim w ItemRel (evalCall K φ t f as) (evalCall K ψ t f' as') := by
-  refine (rvalue_sim hf).bind ?_
+  refine (load_sim hf).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
   cases v with
   | Vptr b o =>
@@ -611,12 +684,11 @@ theorem LayoutRel.mono {w u : World} (h : w ≤ u) {Λ Λ' : Layout} (k : Layout
 /-- Local objects with their sizes. The right side owns them all. -/
 def SlotRel (w : World) (s s' : Nat × Block × Int) : Prop :=
   s.1 = s'.1 ∧ w.maps s.2.1 s'.2.1 ∧ s.2.2 = s'.2.2 ∧
-    ∀ o, 0 ≤ o → o < s.2.2 → perm w.right s'.2.1 o .Cur .Freeable
+    Mem.Owns w.right s'.2.1 s.2.2
 
 theorem SlotRel.mono {w u : World} (h : w ≤ u) {s s' : Nat × Block × Int} (k : SlotRel w s s') :
     SlotRel u s s' :=
-  ⟨k.1, k.2.1.mono h, k.2.2.1, fun o h₁ h₂ =>
-    h.keeps (Mem.valid_block_inject_2 k.2.1 w.inj) (k.2.2.2 o h₁ h₂)⟩
+  ⟨k.1, k.2.1.mono h, k.2.2.1, h.keeps (Mem.valid_block_inject_2 k.2.1 w.inj) k.2.2.2⟩
 
 def SlotsRel (w : World) : List (Nat × Block × Int) → List (Nat × Block × Int) → Prop :=
   ListForall2 (SlotRel w)
@@ -748,7 +820,7 @@ end
 theorem value_sim (h : CtxRel w Γ Γ') (e : C.exp) :
     Sim w World.rel (value Γ w.left e) (value Γ' w.right e) := by
   simp only [value, h.names, h.type]
-  exact Fits.step fun _ _ => rvalue_sim (eval_sim e w Γ Γ' h)
+  exact Fits.step fun _ _ => load_sim (eval_sim e w Γ Γ' h)
 
 theorem valueAt_sim (h : CtxRel w Γ Γ') (t : Ctypes.type) (e : C.exp) :
     Sim w World.rel (valueAt Γ t w.left e) (valueAt Γ' t w.right e) := by
@@ -757,9 +829,9 @@ theorem valueAt_sim (h : CtxRel w Γ Γ') (t : Ctypes.type) (e : C.exp) :
 
 theorem test_sim (h : CtxRel w Γ Γ') (e : C.exp) :
     Sim w Same (test Γ w.left e) (test Γ' w.right e) := by
-  simp only [test, h.type]
-  refine (value_sim h e).bind ?_
+  simp only [test, h.names, h.type]
+  refine Fits.step fun _ _ => (rvalue_sim (eval_sim e w Γ Γ' h)).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
-  refine Fits.step fun _ _ => (truth_fits hv _).bind fun _ _ hb => Sim.done hu hX hb
+  exact (truth_fits hv _).bind fun _ _ hb => Sim.done hu hX hb
 
 end LCC.Cparser.CSemantics.Objects

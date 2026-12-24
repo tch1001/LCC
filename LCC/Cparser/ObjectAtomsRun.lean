@@ -113,7 +113,7 @@ end
 
 theorem recolor_value (m : Mem) (e : C.exp) : value Γ' m e = value Γ m e := by
   simp only [value, hΓ.type, recolor_eval hr hΓ]
-  cases Γ.type e <;> simp [recolor_rvalue hr hΓ.names.comps]
+  cases Γ.type e <;> simp [recolor_load hr hΓ.names.comps]
 
 theorem recolor_valueAt (t : Ctypes.type) (m : Mem) (e : C.exp) :
     valueAt Γ' (recolor σ t) m e = valueAt Γ t m e := by
@@ -121,8 +121,8 @@ theorem recolor_valueAt (t : Ctypes.type) (m : Mem) (e : C.exp) :
   cases Γ.type e <;> simp [recolor_converted hr hΓ.names.comps]
 
 theorem recolor_test (m : Mem) (e : C.exp) : test Γ' m e = test Γ m e := by
-  simp only [test, hΓ.type, recolor_value hr hΓ]
-  cases Γ.type e <;> simp [recolor_bool]
+  simp only [test, hΓ.type, recolor_eval hr hΓ]
+  cases Γ.type e <;> simp [recolor_rvalue hr hΓ.names.comps, recolor_bool]
 
 /-! ## Statements -/
 
@@ -382,6 +382,7 @@ structure Distinct (N : Names) : Prop where
   types : N.types = []
   zeros : N.zeros = []
   volatiles : N.volatiles = []
+  enums : N.enums = [] := by rfl
 
 theorem Distinct.rel {N N' : Names} (h : Distinct N) (h' : Distinct N') (ht : ∀ n, N'.tag n = σ (N.tag n)) :
     NamesRel σ N.atom N'.atom N N' where
@@ -390,9 +391,10 @@ theorem Distinct.rel {N N' : Names} (h : Distinct N) (h' : Distinct N') (ht : �
   types n := by rw [h.types, h'.types]; rfl
   zeros n := by rw [h.zeros, h'.zeros]
   volatiles := by rw [h.volatiles, h'.volatiles]
+  enums := by rw [h.enums, h'.enums]
 
 theorem Distinct.numbered {N : Names} (h : Distinct N) : Distinct { atom := N.atom } := by
-  refine ⟨fun {i j} e => ?_, h.atom, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun {i j} e => ?_, h.atom, rfl, rfl, rfl, rfl, rfl⟩
   have := congrArg Pos.toNat e
   rw [Pos.toNat_ofNat2 _ (by omega), Pos.toNat_ofNat2 _ (by omega)] at this
   omega
@@ -471,7 +473,7 @@ theorem Distinct.default : Distinct {} := by
           rw [ih k hr, Char.toNat_inj.mp hq]
     intro l k h
     exact this _ _ (by simpa only [List.reverse_reverse] using h)
-  refine ⟨fun {i j} e => ?_, fun {f g} e => ?_, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun {i j} e => ?_, fun {f g} e => ?_, rfl, rfl, rfl, rfl, rfl⟩
   · have := congrArg Pos.toNat e
     rw [Pos.toNat_ofNat2 _ (by omega), Pos.toNat_ofNat2 _ (by omega)] at this
     omega

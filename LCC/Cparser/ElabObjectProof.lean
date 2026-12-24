@@ -260,6 +260,7 @@ theorem names_atom {p N N'} (h : CSemantics.Objects.names p N = some N') : N'.at
         split at h₁ <;> cases h₁
         rfl
       · cases h₁
+      · cases h₁; rfl
       · split at h₁ <;> cases h₁
         rfl
       · cases h₁; rfl
@@ -507,7 +508,7 @@ theorem numbered_distinct (src : List definition) (p : C.program) :
   dsimp only
   split
   · rename_i nodup
-    refine ⟨fun {i j} h => ?_, CSemantics.Objects.Distinct.default.atom, rfl, rfl, rfl, rfl⟩
+    refine ⟨fun {i j} h => ?_, CSemantics.Objects.Distinct.default.atom, rfl, rfl, rfl, rfl, rfl⟩
     have bound := (le_foldl_max (knownTags src p) 0).2
     dsimp only at h
     cases hi : (knownTags src p).lookup i with

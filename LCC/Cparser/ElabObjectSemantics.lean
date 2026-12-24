@@ -8,14 +8,14 @@
   depends on the text is defined here: scopes, declared types, the types of
   expressions, conversions, null pointer constants and initializers.
 -/
-import LCC.Cparser.ElabObjectTypes
+import LCC.Cparser.ElabObjectPlan
 import LCC.Cparser.ObjectRun
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open Scalars (machineType literal number character)
-open CSemantics.Objects (Item Out Log Oracle Composites apart effects after rvalue converted
-  assign evalUnary evalBinary evalConditional evalCall evalMore)
+open Scalars (machineType literal number)
+open CSemantics.Objects (Item Out Log Oracle Composites apart effects after load rvalue converted
+  store evalUnary evalBinary evalConditional evalCall evalMore)
 
 /-- What an activation knows. `slots` has its local objects by position,
     each with its block and its size. `temps` says whether expressions can
@@ -103,6 +103,38 @@ def further (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty) (as : List express
 
 /-! ## Expressions -/
 
+/-- The part of the object `b` at a place. -/
+def Spot.item (o : Spot) (b : Block) : Item :=
+  match o.bits with
+  | .Full => .place b o.offset
+  | .Bits sz sg pos width => .bits b o.offset sz sg pos width
+
+/-- The type to which the value for a part is converted. For a bit-field it is
+    not the declared type. -/
+def Step.goal (s : Step) : Ty := (s.spot.item .xH).type s.type
+
+/-- The right side of an assignment: the value of an operand of type `s`,
+    converted to `t`. An initializer is one too. -/
+def assigned (K : Composites) (s t : Ty) (r : Option (Out Item)) : Option (Out Val) := do
+  let (v, m, X) ← rvalue K s r
+  return (← Cop.sem_cast v s t m, m, X)
+
+/-- The value of a constant for a part of the type `t`. -/
+def Source.constantAt (K : Composites) (t : Ty) (m : Mem) : Source → Option (Out Val)
+  | .expr _ => none
+  | .number n => assigned K int t (some (.value (Scalars.number .IInt n), m, []))
+  | .real => do
+      let v ← CSemantics.Objects.real ⟨false, "0", "0", "0"⟩ .FDouble
+      assigned K (.Tfloat .F64 Ctypes.noattr) t (some (.value v, m, []))
+  | .null => assigned K pointerToVoid t (nullItem K m)
+
+/-- The object after the accesses `ops` to `r`, an object of type `t` or a
+    pointer. The last one is the first. -/
+def evalAccesses (K : Composites) (t : Ty) (r : Option (Out Item)) :
+    List C.unary_operator → Option (Out Item)
+  | [] => r
+  | op :: ops => do evalUnary K op (← accessedType K.env t ops) (evalAccesses K t r ops)
+
 mutual
 /-- The object or value that an expression denotes, the memory after its
     side effects, and its accesses. The left operand goes first where C
@@ -111,8 +143,9 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
   | .CONSTANT (.CONST_INT s) => do
       let (n, k) ← literal s
       return (.value (number k n), m, [])
-  | .CONSTANT (.CONST_CHAR .EncNone [c]) => do
-      return (.value (number .IInt (← character c)), m, [])
+  | .CONSTANT (.CONST_CHAR enc cs) => do
+      let (n, k) ← charConstant enc cs
+      return (.value (number k n), m, [])
   | .CONSTANT (.CONST_FLOAT f) => do return (.value (← floating f).2, m, [])
   | .CONSTANT (.CONST_STRING .EncNone cs) => do
       return (.place (← Γ.literal (text cs)) POfs.zero, m, [])
@@ -122,7 +155,7 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
       | some (.constant n) => some (.value (number .IInt n), m, [])
       | _ => none
   | .EXPR_SIZEOF a => do
-      let t ← sized Γ.env (typeOf Γ.env ρ a)
+      let t ← sized Γ.env (typeOf ρ.env ρ a)
       return (.value (Vptrofs (POfs.repr (Ctypes.sizeof Γ.env t))), m, [])
   | .TYPE_SIZEOF n => do
       let t ← sized Γ.env (typeName ρ n)
@@ -146,10 +179,13 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
   | .INDEX a b => do
       evalBinary (layout Γ.env) .Oindex (← typeOf Γ.env ρ a) (← typeOf Γ.env ρ b) none
         (eval Γ ρ m a) fun m => eval Γ ρ m b
+  | .BUILTIN_OFFSETOF n ws => do return (.value (← constant ρ (.BUILTIN_OFFSETOF n ws)).2, m, [])
   | .MEMBEROF a f => do
-      evalUnary (layout Γ.env) (.Odot f) (← typeOf Γ.env ρ a) (eval Γ ρ m a)
+      let t ← typeOf Γ.env ρ a
+      evalAccesses (layout Γ.env) t (eval Γ ρ m a) (← accesses Γ.env false t f)
   | .MEMBEROFPTR a f => do
-      evalUnary (layout Γ.env) (.Oarrow f) (← typeOf Γ.env ρ a) (eval Γ ρ m a)
+      let t ← typeOf Γ.env ρ a
+      evalAccesses (layout Γ.env) t (eval Γ ρ m a) (← accesses Γ.env true t f)
   | .QUESTION c a b => do
       let s ← typeOf Γ.env ρ a
       let t ← typeOf Γ.env ρ b
@@ -160,6 +196,16 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
   | .CAST n (.SINGLE_INIT a) => do
       let (v, m, X) ← converted (layout Γ.env) (← typeOf Γ.env ρ a) (← typeName ρ n) (eval Γ ρ m a)
       return (.value v, m, X)
+  | .CAST n (.COMPOUND_INIT is) => do
+      -- A new object, unless expressions cannot make objects.
+      guard Γ.temps
+      let t ← typeOf Γ.env ρ (.CAST n (.COMPOUND_INIT is))
+      match h : plan ρ Γ.env true t {} (.COMPOUND_INIT is) with
+      | none => none
+      | some ss =>
+          let (m, b) := Mem.alloc m 0 (Ctypes.sizeof Γ.env t)
+          let (_, m, X) ← evalParts Γ ρ b (.COMPOUND_INIT is) ss (plan_within h) m
+          return (.place b POfs.zero, m, CSemantics.Objects.Temp.mark b :: CSemantics.Objects.settle X)
   | .CALL f as => do
       let t ← typeOf Γ.env ρ f
       match Γ.result t with
@@ -170,9 +216,13 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
       | none =>
           let us ← further Γ.env ρ t as
           evalCall (layout Γ.env) Γ.call t (eval Γ ρ m f) fun m ts => evalArgs Γ ρ m as (ts ++ us)
+  | .GENERIC a as =>
+      match _h : selection Γ.env ρ a as with
+      | some e => eval Γ ρ m e
+      | none => none
   | _ => none
-termination_by e => sizeOf e
-decreasing_by all_goals (simp_wf <;> omega)
+termination_by e => (sizeOf e, 0)
+decreasing_by all_goals (try have := selection_size _h); (simp_wf <;> omega)
 
 /-- Arguments are converted to the types of the parameters. -/
 def evalArgs (Γ : Ctx) (ρ : Scope) (m : Mem) :
@@ -182,13 +232,32 @@ def evalArgs (Γ : Ctx) (ρ : Scope) (m : Mem) :
       evalMore (converted (layout Γ.env) (← typeOf Γ.env ρ a) t (eval Γ ρ m a))
         fun m => evalArgs Γ ρ m as ts
   | _, _ => none
-termination_by es => sizeOf es
+termination_by es => (sizeOf es, 0)
 decreasing_by all_goals (simp_wf <;> omega)
+
+/-- Set the parts of the new object `b`, as `assignAll` does. The expressions
+    are parts of the initializer `i`. -/
+def evalParts (Γ : Ctx) (ρ : Scope) (b : Block) (i : init_expression) (ss : List Step)
+    (within : ∀ s ∈ ss, s.Within (sizeOf i)) (m : Mem) : Option (Out Unit) :=
+  match ss with
+  | [] => some ((), m, [])
+  | s :: ss => do
+      let (v, m, X) ← match _h : s.source with
+        | .expr e => do assigned (layout Γ.env) (← typeOf Γ.env ρ e) s.goal (eval Γ ρ m e)
+        | c => c.constantAt (layout Γ.env) s.goal m
+      let (_, m, Y) ← store (layout Γ.env) s.type (s.spot.item b) v m
+      guard (apart (effects X) Y)
+      after (X ++ Y) (evalParts Γ ρ b i ss (fun s hs => within s (List.mem_cons_of_mem _ hs)) m)
+termination_by (sizeOf i, ss.length)
+decreasing_by
+  · simp_wf; omega
+  · have := within s List.mem_cons_self _ _h
+    simp_wf; omega
 end
 
 /-- The value of an expression. -/
 def value (Γ : Ctx) (ρ : Scope) (m : Mem) (e : expression) : Option (Out Val) := do
-  rvalue (layout Γ.env) (← typeOf Γ.env ρ e) (eval Γ ρ m e)
+  load (layout Γ.env) (← typeOf Γ.env ρ e) (eval Γ ρ m e)
 
 /-- The value of an expression converted to a type. -/
 def valueAt (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) (e : expression) : Option (Out Val) := do
@@ -203,320 +272,49 @@ def test (Γ : Ctx) (ρ : Scope) (m : Mem) : Option expression → Option (Out B
 
 /-! ## Initializers -/
 
-/-- What a part of an object is set to. `real` is the constant 0.0. -/
-inductive Source where
-  | expr (e : expression)
-  | number (n : Int)
-  | real
-  | null
-
-/-- The initialization of a part of the type `type` at an offset. -/
-structure Step where
-  offset : Ptrofs
-  type : Ty
-  source : Source
-
-/-- The offset of an array element of type `t`. -/
-def element (ce : Ctypes.composite_env) (t : Ty) (o : Ptrofs) (i : Nat) : Ptrofs :=
-  POfs.add o (I64.mul (POfs.repr (Ctypes.sizeof ce t))
-    (Cop.ptrofs_of_int .Signed (I32.repr (i : Int))))
-
-/-- The offset of a field. -/
-def fieldAt (ce : Ctypes.composite_env) (t : Ty) (f : Ident) (o : Ptrofs) : Option Ptrofs := do
-  let ms ← fields ce t
-  let r ← match t with
-    | .Tstruct .. => ok (Ctypes.field_offset ce f ms)
-    | _ => ok (Ctypes.union_field_offset ce f ms)
-  match r with
-  | (d, .Full) => some (POfs.add o (POfs.repr d))
-  | _ => none
-
-/-- A part without an initializer becomes zero, a union through its first
-    member. With `fill`, so do the elements of an array. Without it they are
-    zero already, since the object has static storage. `d` bounds the nesting
-    of arrays and structures. -/
-def blank (ce : Ctypes.composite_env) (fill : Bool) : Nat → Ptrofs → Ty → Option (List Step)
-  | _, o, .Tint s i a => some [⟨o, .Tint s i a, .number 0⟩]
-  | _, o, .Tlong s a => some [⟨o, .Tlong s a, .number 0⟩]
-  | _, o, .Tfloat s a => some [⟨o, .Tfloat s a, .real⟩]
-  | _, o, .Tpointer t a => some [⟨o, .Tpointer t a, .null⟩]
-  | d+1, o, .Tarray t n _ =>
-      if fill then do
-        return (← (List.range n.toNat).mapM fun i => blank ce fill d (element ce t o i) t).flatten
-      else some []
-  | d+1, o, .Tstruct i a => do
-      let ms ← fields ce (.Tstruct i a)
-      return (← ms.mapM fun m => do
-        blank ce fill d (← fieldAt ce (.Tstruct i a) (Ctypes.name_member m) o)
-          (Ctypes.type_member m)).flatten
-  | d+1, o, .Tunion i a => do
-      let m ← (← fields ce (.Tunion i a)).head?
-      blank ce fill d (← fieldAt ce (.Tunion i a) (Ctypes.name_member m) o) (Ctypes.type_member m)
-  | _, _, _ => none
-
-/-- The characters of a string that initializes an array of `n` of them,
-    with zeros behind. -/
-def characters (cs : List char_code) (n : Nat) : List Int :=
-  (List.range n).map fun i => if i < cs.length then Int.ofNat (cs[i]! % 256) else 0
-
-/-- The type of the characters of an array, and their number. -/
-def charArray : Ty → Option (Ty × Nat)
-  | .Tarray (.Tint .I8 s a) n _ => some (.Tint .I8 s a, n.toNat)
-  | _ => none
-
-/-- A string literal for an array of characters. -/
-def stringFor (t : Ty) : expression → Option (List char_code)
-  | .CONSTANT (.CONST_STRING .EncNone cs) => do let _ ← charArray t; return cs
-  | _ => none
-
-def isUnion : Ty → Bool | .Tunion .. => true | _ => false
-
-/-- What the parts of an object are set to: nothing, a value, a character,
-    the characters of a string, the first elements or fields, or one member
-    of a union. -/
-inductive Init where
-  | blank
-  | expr (e : expression)
-  | code (c : Int)
-  | text (cs : List char_code)
-  | parts (is : List Init)
-  | member (k : Nat) (i : Init)
-
-/-- The initializer of an object of type `t` as those of its parts. The
-    parts of a value cannot be changed. -/
-def Init.split (t : Ty) : Init → Option Init
-  | .text cs => do return .parts ((characters cs (← charArray t).2).map .code)
-  | .expr _ | .code _ => none
-  | i => some i
-
-/-- The present initializer of the part `k`. -/
-def Init.part (k : Nat) : Init → Init
-  | .parts is => is[k]?.getD .blank
-  | .member j i => if j = k then i else .blank
-  | _ => .blank
-
-/-- Set the part `k`. The other members of a union are forgotten. -/
-def Init.set (i : Init) (union : Bool) (k : Nat) (x : Init) : Init :=
-  if union then .member k x
-  else
-    let is := match i with | .parts is => is | _ => []
-    .parts ((is ++ List.replicate (k + 1 - is.length) .blank).set k x)
-
-/-- The type of the element or member `k`. -/
-def partType (ce : Ctypes.composite_env) (t : Ty) (k : Nat) : Option Ty :=
-  match t with
-  | .Tarray u n _ => if (k : Int) < n then some u else none
-  | t => do return Ctypes.type_member (← (← fields ce t)[k]?)
-
-/-- The element or member that a designator selects. -/
-def designated (ρ : Scope) (ce : Ctypes.composite_env) (t : Ty) : initwhat → Option Nat
-  | .ATINDEX_INIT e => do
-      guard (isArray t)
-      let n ← integer (← constant ρ e)
-      guard (0 ≤ n)
-      return n.toNat
-  | .INFIELD_INIT f => do (← fields ce t).findIdx? fun m => Ctypes.name_member m == field f
-
-abbrev Items := List (List initwhat × init_expression)
-
-/-- The items that are left of `is`. -/
-abbrev Rest (is : Items) := {r : Items // sizeOf r ≤ sizeOf is}
-
-/-! The initializers in braces are given to the parts in order (6.7.9). A part
-that has parts itself, but no braces, takes as many of them as it needs. A
-designator selects the next part. `d` bounds the nesting of types. -/
-
-mutual
-/-- An object of type `t` takes the initializer `i`, and more if it needs
-    them. -/
-def consume (ρ : Scope) (ce : Ctypes.composite_env) (d : Nat) (t : Ty) (i : init_expression)
-    (is : Items) : Option (Init × Rest is) :=
-  match i with
-  | .NO_INIT => none
-  | .COMPOUND_INIT js => do return (← braces ρ ce d t js, ⟨is, Nat.le_refl _⟩)
-  | .SINGLE_INIT e =>
-      match stringFor t e with
-      | some cs => some (.text cs, ⟨is, Nat.le_refl _⟩)
-      | none =>
-          if !(isArray t || isStructure t) || isStructure t && typeOf ρ.env ρ e == some t then
-            some (.expr e, ⟨is, Nat.le_refl _⟩)
-          else match d with
-            | 0 => none
-            | d+1 => do
-                let (x, ⟨r, h⟩) ← consume ρ ce d (← partType ce t 0) (.SINGLE_INIT e) is
-                let (y, ⟨q, h'⟩) ← following ρ ce d t (Init.blank.set (isUnion t) 0 x) 0 r
-                return (y, ⟨q, Nat.le_trans h' h⟩)
-termination_by (sizeOf i + sizeOf is, 2 * d)
-decreasing_by all_goals (simp_wf <;> omega)
-
-/-- The parts after `k` take items up to the next designator. -/
-def following (ρ : Scope) (ce : Ctypes.composite_env) (d : Nat) (t : Ty) (y : Init) (k : Nat)
-    (is : Items) : Option (Init × Rest is) :=
-  match is with
-  | ([], i) :: is =>
-      match if isUnion t then none else partType ce t (k + 1) with
-      | none => some (y, ⟨([], i) :: is, Nat.le_refl _⟩)
-      | some u => do
-          let (x, ⟨r, h⟩) ← consume ρ ce d u i is
-          let (z, ⟨q, h'⟩) ← following ρ ce d t (y.set false (k + 1) x) (k + 1) r
-          return (z, ⟨q, by simp; omega⟩)
-  | is => some (y, ⟨is, Nat.le_refl _⟩)
-termination_by (sizeOf is, 2 * d)
-decreasing_by all_goals (simp_wf <;> omega)
-
-/-- Set the part `k`, or the part of it that the designators `ws` select, and
-    go on behind it. -/
-def place (ρ : Scope) (ce : Ctypes.composite_env) (d : Nat) (t : Ty) (y : Init) (k : Nat)
-    (ws : List initwhat) (i : init_expression) (is : Items) : Option (Init × Rest is) :=
-  match d with
-  | 0 => none
-  | d+1 => do
-      let y ← y.split t
-      let u ← partType ce t k
-      let (x, ⟨r, h⟩) ← match ws with
-        | [] => consume ρ ce d u i is
-        | w :: ws => place ρ ce d u (y.part k) (← designated ρ ce u w) ws i is
-      let (z, ⟨q, h'⟩) ← following ρ ce d t (y.set (isUnion t) k x) k r
-      return (z, ⟨q, Nat.le_trans h' h⟩)
-termination_by (1 + sizeOf i + sizeOf is + sizeOf ws, 2 * d)
-decreasing_by all_goals (simp_wf <;> omega)
-
-/-- An initializer in braces. -/
-def braces (ρ : Scope) (ce : Ctypes.composite_env) (d : Nat) (t : Ty) (js : Items) : Option Init :=
-  if isArray t || isStructure t then
-    match js with
-    | [([], .SINGLE_INIT e)] =>
-        match stringFor t e with
-        | some cs => some (.text cs)
-        | none => fill ρ ce d t .blank true [([], .SINGLE_INIT e)]
-    | js => fill ρ ce d t .blank true js
-  else match js with
-    | [([], .SINGLE_INIT e)] => some (.expr e)
-    | _ => none
-termination_by (sizeOf js, 2 * d + 1)
-decreasing_by all_goals (simp_wf <;> omega)
-
-/-- Only the first item needs no designator here, since `following` takes
-    the others. What it leaves is too much. -/
-def fill (ρ : Scope) (ce : Ctypes.composite_env) (d : Nat) (t : Ty) (y : Init) (first : Bool)
-    (js : Items) : Option Init :=
-  match js with
-  | [] => some y
-  | ([], i) :: is => do
-      guard first
-      let (z, ⟨r, _⟩) ← place ρ ce d t y 0 [] i is
-      fill ρ ce d t z false r
-  | (w :: ws, i) :: is => do
-      let (z, ⟨r, _⟩) ← place ρ ce d t y (← designated ρ ce t w) ws i is
-      fill ρ ce d t z false r
-termination_by (sizeOf js, 2 * d)
-decreasing_by all_goals (simp_wf <;> omega)
-end
-
-mutual
-/-- The assignments to the parts of an object, in the order of the parts. -/
-def Init.steps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (o : Ptrofs)
-    (i : Init) : Option (List Step) :=
-  match i with
-  | .blank => Objects.blank ce fill d o t
-  | .expr e => some [⟨o, t, .expr e⟩]
-  | .code c => some [⟨o, t, .number c⟩]
-  | .text cs => do
-      let (u, n) ← charArray t
-      return (characters cs n).zipIdx.map fun (c, i) => ⟨element ce u o i, u, .number c⟩
-  | .parts is =>
-      match d, t with
-      | d+1, .Tarray u n _ => elementSteps ce fill d u n.toNat o 0 is
-      | d+1, .Tstruct s a => do memberSteps ce fill d (.Tstruct s a) o (← fields ce (.Tstruct s a)) is
-      | _, _ => none
-  | .member k i =>
-      match d with
-      | 0 => none
-      | d+1 => do
-          let m ← (← fields ce t)[k]?
-          i.steps ce fill d (Ctypes.type_member m) (← fieldAt ce t (Ctypes.name_member m) o)
-termination_by (sizeOf i, 0)
-decreasing_by all_goals (simp_wf <;> omega)
-
-/-- Elements from number `k` on, of `n`. -/
-def elementSteps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (n : Nat) (o : Ptrofs)
-    (k : Nat) (is : List Init) : Option (List Step) :=
-  match is with
-  | [] =>
-      if fill then do
-        return (← (List.range (n - k)).mapM fun i =>
-          blank ce fill d (element ce t o (k + i)) t).flatten
-      else some []
-  | i :: is => do
-      guard (k < n)
-      return (← i.steps ce fill d t (element ce t o k)) ++ (← elementSteps ce fill d t n o (k + 1) is)
-termination_by (sizeOf is, 0)
-decreasing_by all_goals (simp_wf <;> omega)
-
-/-- The fields `ms` of a structure of type `t`. -/
-def memberSteps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (o : Ptrofs)
-    (ms : Ctypes.members) (is : List Init) : Option (List Step) :=
-  match ms, is with
-  | [], [] => some []
-  | m :: ms, [] => do
-      let p ← fieldAt ce t (Ctypes.name_member m) o
-      return (← blank ce fill d p (Ctypes.type_member m)) ++ (← memberSteps ce fill d t o ms [])
-  | m :: ms, i :: is => do
-      let p ← fieldAt ce t (Ctypes.name_member m) o
-      return (← i.steps ce fill d (Ctypes.type_member m) p) ++ (← memberSteps ce fill d t o ms is)
-  | _, _ => none
-termination_by (sizeOf is, sizeOf ms)
-decreasing_by all_goals (simp_wf <;> omega)
-end
-
-/-- An initializer as assignments to the parts of an object, in order. -/
-def plan (ρ : Scope) (ce : Ctypes.composite_env) (fill : Bool) (t : Ty) (o : Ptrofs) :
-    init_expression → Option (List Step)
-  | .NO_INIT => none
-  | .SINGLE_INIT e =>
-      match stringFor t e with
-      | some cs => (Init.text cs).steps ce fill 0 t o
-      | none => if isArray t then none else some [⟨o, t, .expr e⟩]
-  | .COMPOUND_INIT is => do
-      let d := Ctypes.rank_type ce t
-      (← braces ρ ce d t is).steps ce fill d t o
-
-/-- The number of elements that an initializer gives to an array of the type
-    `t` without a size. -/
-def measure (ρ : Scope) (t : Ty) (i : init_expression) : Option Int := do
-  let .Tarray u _ a := t | none
-  let t := .Tarray u (2 ^ 40) a
-  match i with
-  | .SINGLE_INIT e => return (← stringFor t e).length + 1
-  | .COMPOUND_INIT is =>
-      match ← braces ρ ρ.env (Ctypes.rank_type ρ.env t) t is with
-      | .text cs => return cs.length + 1
-      | .parts is => return is.length
-      | _ => none
-  | .NO_INIT => none
-
-/-- The type of a declarator with the initializer `i`. -/
-def initialized (ρ : Scope) (t : Ty) (c : Quals) (d : decl_type) (i : init_expression) :
-    Option (Ty × Quals) := do
-  let (u, _) ← declared ρ (some 0) t c d
-  declared ρ (measure ρ u i) t c d
-
 /-- The value for a part of the type `t`. -/
 def Source.valueAt (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) : Source → Option (Out Val)
-  | .expr e => Objects.valueAt Γ ρ t m e
-  | .number n => converted (layout Γ.env) int t (some (.value (Scalars.number .IInt n), m, []))
-  | .real => do
-      let v ← CSemantics.Objects.real ⟨false, "0", "0", "0"⟩ .FDouble
-      converted (layout Γ.env) (.Tfloat .F64 Ctypes.noattr) t (some (.value v, m, []))
-  | .null => converted (layout Γ.env) pointerToVoid t (nullItem (layout Γ.env) m)
+  | .expr e => do assigned (layout Γ.env) (← typeOf Γ.env ρ e) t (eval Γ ρ m e)
+  | c => c.constantAt (layout Γ.env) t m
 
-/-- Each part is assigned by a full expression. -/
+/-- Each part is assigned in turn. -/
 def assignAll (Γ : Ctx) (ρ : Scope) (b : Block) : List Step → Mem → Option (Out Unit)
   | [], m => some ((), m, [])
   | s :: ss, m => do
-      let (v, m, X) ← s.source.valueAt Γ ρ s.type m
-      let (_, m, Y) ← assign (layout Γ.env) s.type b s.offset v m
+      let (v, m, X) ← s.source.valueAt Γ ρ s.goal m
+      let (_, m, Y) ← store (layout Γ.env) s.type (s.spot.item b) v m
       guard (apart (effects X) Y)
       after (X ++ Y) (assignAll Γ ρ b ss m)
+
+theorem evalParts_eq (Γ : Ctx) (ρ : Scope) (b : Block) (i : init_expression) (ss : List Step)
+    (h : ∀ s ∈ ss, s.Within (sizeOf i)) (m : Mem) : evalParts Γ ρ b i ss h m = assignAll Γ ρ b ss m := by
+  induction ss generalizing m with
+  | nil => rw [evalParts]; rfl
+  | cons s ss ih =>
+      obtain ⟨o, t, _ | _ | _ | _⟩ := s <;>
+        simp only [evalParts, assignAll, Source.valueAt, ih, bind, Option.bind_assoc]
+
+theorem eval_generic {Γ : Ctx} {ρ : Scope} {a as e} (h : selection Γ.env ρ a as = some e) (m : Mem) :
+    eval Γ ρ m (.GENERIC a as) = eval Γ ρ m e := by
+  rw [eval]
+  split
+  · rename_i h'; cases h.symm.trans h'; rfl
+  · rename_i h'; cases h.symm.trans h'
+
+/-- A compound literal is a new object with the assignments of `plan`. -/
+theorem eval_literal (Γ : Ctx) (ρ : Scope) (m : Mem) (n) (is : Items) :
+    eval Γ ρ m (.CAST n (.COMPOUND_INIT is)) = (do
+      guard Γ.temps
+      let t ← typeOf Γ.env ρ (.CAST n (.COMPOUND_INIT is))
+      let ss ← plan ρ Γ.env true t {} (.COMPOUND_INIT is)
+      let (m, b) := Mem.alloc m 0 (Ctypes.sizeof Γ.env t)
+      let (_, m, X) ← assignAll Γ ρ b ss m
+      return (.place b POfs.zero, m, CSemantics.Objects.Temp.mark b :: CSemantics.Objects.settle X)) := by
+  rw [eval]
+  simp only [evalParts_eq, bind]
+  congr; funext _; congr; funext t
+  split
+  · rename_i h; rw [h]; rfl
+  · rename_i h; rw [h]; rfl
 
 end LCC.Cparser.ElabProof.Objects

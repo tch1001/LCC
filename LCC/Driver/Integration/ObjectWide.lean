@@ -24,8 +24,8 @@ end LCC
 namespace LCC.Integration
 
 open Cparser Cfrontend Driver.FrontendHook Diagnostics
-open Cparser.CSemantics (Objects.Model Objects.Behaves)
-open C2CProof.Objects (Agrees Honest Plain special special_of_known Variant interned variantsOf widened baseAtom wideUnit wideUnit_behaviors)
+open Cparser.CSemantics (Objects.Model Objects.Behaves Objects.Calm Objects.allocator Objects.heap_other)
+open C2CProof.Objects (Agrees Honest Plain special special_of_known Variant interned variantsOf widened baseAtom wideUnit wideUnit_behaviors AgreesAs)
 
 /-- The translation with the imports `xs`. Their atoms are new ones for the
     name of the declared function. -/
@@ -74,20 +74,21 @@ variable {opts : Pipeline.Options} {name text : String} {c : Capture}
     parameters. The results are the compiler's Asm for the unit with its
     imports, whose behaviour is proved, and its Asm for the unit itself.
     The second is the first with the imports taken back. With `temps`,
-    functions of the unit can return structures. -/
-def compileWide (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false) :
-    Option (Asm.program × Asm.program) :=
+    functions of the unit can return structures. Without `late` the external
+    functions need not be local. -/
+def compileWide (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false)
+    (late : Bool := true) : Option (Asm.program × Asm.program) :=
   let xs := importsOf c.tr
   let tr := withImports c.tr xs
-  if unitPasses temps opts name c && wideUnit c.tr.c2cState c.tr.cAst xs tr.csyntax then
+  if unitPasses temps opts name c late && wideUnit c.tr.c2cState c.tr.cAst xs tr.csyntax then
     match traceResult opts tr, traceResult opts c.tr with
     | .ok p', .ok p =>
       if restore (baseAtom c.tr.c2cState c.tr.cAst) xs p' = p then some (p', p) else none
     | _, _ => none
   else none
 
-theorem compileWide_iff {p' p : Asm.program} {temps : Bool} :
-    compileWide opts name c temps = some (p', p) ↔ unitPasses temps opts name c ∧
+theorem compileWide_iff {p' p : Asm.program} {temps late : Bool} :
+    compileWide opts name c temps late = some (p', p) ↔ unitPasses temps opts name c late ∧
       wideUnit c.tr.c2cState c.tr.cAst (importsOf c.tr) (withImports c.tr (importsOf c.tr)).csyntax ∧
       traceResult opts (withImports c.tr (importsOf c.tr)) = .ok p' ∧ traceResult opts c.tr = .ok p ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) p' = p := by
@@ -121,6 +122,20 @@ theorem traceResult_behaviors [ExternalCalls] {tr : Translation} {p : Asm.progra
   obtain ⟨b, hb⟩ := program_behaves_exists (Asm.semantics p)
   exact fun b' => ⟨only b', fun eq => by rw [eq, ← only b hb]; exact hb⟩
 
+/-- `compileWide_behaviors` for functions that need not be local. -/
+theorem compileWide_runs [ExternalCalls] (h : Execution opts name text c) {X : Objects.Model} {calm : Objects.Calm}
+    (hX : AgreesAs X calm) (hP : Plain X) {temps late : Bool} (hl : late = true → X.Local) {t : Trace} {r : Int32}
+    (run : UnitBehaves temps X c.typed t r)
+    {p' p : Asm.program} (compiled : compileWide opts name c temps late = some (p', p)) :
+    traceResult opts c.tr = .ok p ∧
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) p' = p ∧
+      (∀ b, ProgramBehaves (Csem.semantics (withImports c.tr (importsOf c.tr)).csyntax) b ↔
+        b = .Terminates t r) ∧
+      ∀ b, ProgramBehaves (Asm.semantics p') b ↔ b = .Terminates t r := by
+  obtain ⟨passes, unit, h₁, h₂, h₃⟩ := compileWide_iff.mp compiled
+  have csem := wideUnit_behaviors unit hX (.inr hP) (h.unit_runs passes hX.natural hl run)
+  exact ⟨h₂, h₃, csem, traceResult_behaviors h₁ csem⟩
+
 /-- **A unit with calls like `printf("%d", x)`.** With an import for each
     kind of such a call, Csem under every evaluation order and the Asm of
     the compiler have exactly the typed events and result. The compiler's
@@ -133,10 +148,8 @@ theorem compileWide_behaviors [ExternalCalls] (h : Execution opts name text c) {
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) p' = p ∧
       (∀ b, ProgramBehaves (Csem.semantics (withImports c.tr (importsOf c.tr)).csyntax) b ↔
         b = .Terminates t r) ∧
-      ∀ b, ProgramBehaves (Asm.semantics p') b ↔ b = .Terminates t r := by
-  obtain ⟨passes, unit, h₁, h₂, h₃⟩ := compileWide_iff.mp compiled
-  have csem := wideUnit_behaviors unit hX (.inr hP) (h.unit_linked passes hX.natural run)
-  exact ⟨h₂, h₃, csem, traceResult_behaviors h₁ csem⟩
+      ∀ b, ProgramBehaves (Asm.semantics p') b ↔ b = .Terminates t r :=
+  compileWide_runs h hX hP (fun _ => hX.local_) run compiled
 
 /-! ## Models that do not look at declared types -/
 
@@ -154,6 +167,14 @@ theorem special_known {name : String} (h : special name = false) (sg : Signature
   | none => rfl
   | some f => rw [special_of_known hf] at h; contradiction
 
+/-- `malloc` is not one of these functions. -/
+theorem plain_allocator {X : Objects.Model} (h : Plain X) : Plain (Objects.allocator X) := by
+  intro name sg sg' vs m hn hr
+  have hf : ¬ C2CProof.Objects.allocating name := fun ha => by simp [special, ha] at hn
+  rw [C2CProof.Objects.allocating_iff, not_or] at hf
+  simp only [Objects.allocator, beq_iff_eq, hf.2, if_false, Objects.heap_other hf.1 hf.2]
+  exact h name sg sg' vs m hn hr
+
 /-- Builtin functions do not matter here. -/
 theorem plain_builtins {L : CSemantics.Objects.Library}
     (h : ∀ name sg sg' as, special name = false → sg.sig_res = sg'.sig_res → L name sg as = L name sg' as) :
@@ -162,7 +183,7 @@ theorem plain_builtins {L : CSemantics.Objects.Library}
   have hc : CSemantics.Objects.builtinNames.contains name = false := by
     unfold special at hn
     simp only [Bool.or_eq_false_iff] at hn
-    exact hn.1.1
+    exact hn.1.1.2
   simp only [CSemantics.Objects.Library.builtins, special_known hn, hc]
   exact h name sg sg' as hn hr
 

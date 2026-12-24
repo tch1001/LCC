@@ -2,10 +2,29 @@
   Every derivation in the restricted semantics is executable given
   sufficient fuel. The bound depends on the derivation.
 -/
-import LCC.Cparser.Preprocess.ScanComplete
-import LCC.Cparser.Preprocess.MacroComplete
+import LCC.Cparser.Preprocess.Unique
 
 namespace LCC.Cparser.Preprocess
+
+theorem Parses.complete (h : Parses input ds) : input.mapM line = some ds := by
+  induction h with
+  | nil => rfl
+  | cons hd _ ih => simp [List.mapM_cons, hd, ih]
+
+theorem Reads.complete (h : Reads source ds) : readSource source = some ds := by
+  obtain ⟨ts, ls, lexical, parse, rfl⟩ := h
+  exact Option.bind_eq_some_iff.mpr ⟨ts, lexical.complete, by simp [lines, parse.complete]⟩
+
+theorem expandLines_complete (h : Rescans defs (mark [] (joined ls)) out) (done : pending defs out = false) :
+    Sufficient (fun fuel => expandLines fuel defs ls = some (spell out)) := by
+  obtain ⟨n, ok⟩ := h.complete
+  refine ⟨n, fun fuel bound => ?_⟩
+  cases first : expandParts fuel defs (parts 0 ls) with
+  | none => simp [expandLines, first, ok fuel bound, done]
+  | some v =>
+    have hv := expandParts_sound first
+    rw [parts_flatten] at hv
+    simp [expandLines, first, hv.unique h, done]
 
 theorem Truth.complete (h : Truth defs test b) :
     Sufficient (fun fuel => evalTest fuel defs test = some b) := by
@@ -37,13 +56,15 @@ theorem Step.complete (h : Step s d next act) :
   | skip inactive skipped =>
     refine ⟨0, fun _ _ => ?_⟩
     cases skipped <;> simp [step, inactive]
-  | text active expansion =>
-    obtain ⟨n, ok⟩ := expansion.complete
+  | text active expansion done =>
+    obtain ⟨n, ok⟩ := expandLines_complete expansion done
     refine ⟨n, fun fuel bound => ?_⟩
     simp [step, active, ok fuel bound]
   | define active fresh =>
-    exact ⟨0, fun _ _ => by simp [step, active, fresh, guard]⟩
-  | undef active | includeFile active => exact ⟨0, fun _ _ => by simp [step, active]⟩
+    exact ⟨0, fun _ _ => by simp [step, active, fresh]⟩
+  | again active found same =>
+    exact ⟨0, fun _ _ => by simp [step, active, found, same, guard]⟩
+  | undef active | includeFile active | null active => exact ⟨0, fun _ _ => by simp [step, active]⟩
   | start choice | elif choice =>
     obtain ⟨n, ok⟩ := choice.complete
     exact ⟨n, fun fuel bound => by simp [step, ok fuel bound]⟩

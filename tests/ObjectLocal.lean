@@ -16,20 +16,15 @@ open LCC LCC.Cparser LCC.Cparser.CSemantics.Objects
 #print axioms Mem.mask_inject
 #print axioms After.moved
 
-/-- The second operand has the same result in front of the first one, if that one makes no new block. -/
-example {α β : Type} {c : Mem → Option (Out α)} {d : Mem → Option (Out β)} (hc : Local c) (hd : Local d)
+#print axioms After.fresh
+
+/-- The second operand has the same result in front of the first one, if that one makes no new block.
+    It may give blocks back (`free`): the second operand does not touch these, and does not look at
+    their permissions. -/
+example {α β : Type} {c : Mem → Option (Out α)} {d : Mem → Option (Out β)} {calm : Calm}
+    (hc : Local c calm) (hd : Local d calm)
     {m m₁ m₂ : Mem} {a : α} {b : β} {X Y : Log} (h : c m = some (a, m₁, X)) (k : d m₁ = some (b, m₂, Y))
-    (hn : m₁.nextblock = m.nextblock) (hp : apart X Y) : ∃ m', d m = some (b, m', Y) := by
-  obtain ⟨-, -, f, -, -⟩ := hc _ _ _ _ h
-  have f := f _ (Pos.le_refl _)
-  have he : ∀ b, PMap.get b m.mem_access = PMap.get b m₁.mem_access := fun b => by
-    by_cases hb : Mem.valid_block m b
-    · exact (f.access b hb).symm
-    · funext o k
-      rw [m.nextblock_noaccess b o k hb, m₁.nextblock_noaccess b o k (by rw [hn]; exact hb)]
-  have ha : Mem.Agree (Reads Y) m₁ m := ⟨hn.symm, he, fun b o hb hr =>
-    (f.contents b o (by unfold Mem.valid_block at hb; rwa [hn] at hb) fun hw =>
-      ((apart_bytes hp).1 hw).1 hr).symm⟩
-  obtain ⟨m', h, _⟩ := (hd _ _ _ _ k).2.2.2.2 _ _ ha (fun _ _ h => h)
-    (fun _ _ h => absurd h Writes.nil)
-  exact ⟨m', h⟩
+    (hn : m₁.nextblock = m.nextblock) (hp : apart X Y) : ∃ m', d m = some (b, m', Y) ∧ Mem.Agree (Uses Y) m₂ m' := by
+  have ha : Mem.Agree (Uses Y) m m₁ := ((hc m a m₁ X h).2.2.1 _ (Pos.le_refl _)).agree hn fun b o hu hw =>
+    hu.elim ((apart_bytes hp).1 hw).1 ((apart_bytes hp).1 hw).2
+  exact (hd _ _ _ _ k).2.2.2.2.2 _ _ ha.symm fun _ _ h => h

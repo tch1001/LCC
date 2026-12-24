@@ -73,7 +73,7 @@ theorem span_reads (b : Block) (o : Ptrofs) (n : Int) : (span .read b o n).all i
 def LooksAfter {α : Type} (X : Log) (c : Mem → Option (Out α)) : Prop :=
   ∀ m a m₁ L, c m = some (a, m₁, L) → m₁ = m ∧ (∀ b o, Reads X b o → Reads L b o) ∧
     (X.all isRead → L.all isRead) ∧
-    ∀ F m', Held F m m' → (∀ b o, Reads L b o → F b o) → c m' = some (a, m', L)
+    ∀ F m', Held F m m' → (∀ b o, 0 ≤ o → Reads L b o → F b o) → c m' = some (a, m', L)
 
 abbrev Looks {α : Type} (c : Mem → Option (Out α)) : Prop := LooksAfter [] c
 
@@ -81,11 +81,11 @@ variable {α β : Type} {X Y : Log}
 
 theorem LooksAfter.none : LooksAfter X (fun _ => (Option.none : Option (Out α))) := fun _ _ _ _ h => nomatch h
 
-theorem LooksAfter.done {a : α} {L : Log} (hr : ∀ b o, Reads L b o ↔ Reads X b o)
+theorem LooksAfter.done {a : α} {L : Log} (hr : ∀ b o, Reads X b o → Reads L b o)
     (hl : X.all isRead → L.all isRead) : LooksAfter X (fun m => some (a, m, L)) := by
   intro m a' m₁ L' h
   cases h
-  exact ⟨rfl, fun b o => (hr b o).mpr, hl, fun _ _ _ _ => rfl⟩
+  exact ⟨rfl, hr, hl, fun _ _ _ _ => rfl⟩
 
 theorem LooksAfter.bind {c : Mem → Option (Out α)} (hc : Looks c) {k : Out α → Option (Out β)}
     (hk : ∀ a Y, LooksAfter (X ++ Y) (fun m => k (a, m, Y))) : LooksAfter X (fun m => (c m).bind k) := by
@@ -95,7 +95,7 @@ theorem LooksAfter.bind {c : Mem → Option (Out α)} (hc : Looks c) {k : Out α
   obtain ⟨rfl, r₂, hL, s₂⟩ := hk a Y _ b m₂ L h₂
   refine ⟨rfl, fun b o h => r₂ b o (Reads.append.mpr (.inl h)), fun hX => hL ?_, fun F m' hs hr => ?_⟩
   · rw [List.all_append, hX, hY rfl]; rfl
-  · exact Option.bind_eq_some_iff.mpr ⟨_, s₁ F m' hs fun b o h => hr b o (r₂ b o (Reads.append.mpr (.inr h))),
+  · exact Option.bind_eq_some_iff.mpr ⟨_, s₁ F m' hs fun b o ho h => hr b o ho (r₂ b o (Reads.append.mpr (.inr h))),
       s₂ F m' hs hr⟩
 
 theorem LooksAfter.step {f : Mem → Option α} (hf : ∀ m m', valid_pointer m' = valid_pointer m → f m' = f m)
@@ -124,6 +124,9 @@ theorem LooksAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
     unfold Objects.fetch at h₁
     split at h₁
     · cases h₁; rfl
+    · obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+      obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+      cases h₁; rfl
     · split at h₁
       · obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
         obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
@@ -138,24 +141,40 @@ theorem LooksAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
   unfold Objects.fetch at h₁ ⊢
   split at h₁
   · rfl
+  · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+    obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+    cases h₁
+    unfold carrier
+    rw [hs.loadv fun i h₁ h₂ => hr _ i (Int.le_trans (I64.unsigned_range_2 _).1 h₁) (r _ i (Reads.append.mpr (.inr (Reads.span.mpr ⟨rfl, h₁, h₂⟩))))]
   · split at h₁
     · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       cases h₁
-      rw [hs.loadv fun i h₁ h₂ => hr _ i (r _ i (Reads.append.mpr (.inr (Reads.span.mpr ⟨rfl, h₁, h₂⟩))))]
+      rw [hs.loadv fun i h₁ h₂ => hr _ i (Int.le_trans (I64.unsigned_range_2 _).1 h₁) (r _ i (Reads.append.mpr (.inr (Reads.span.mpr ⟨rfl, h₁, h₂⟩))))]
     · rfl
     · rfl
     · contradiction
 
 /-- The log of a finished computation, up to its order. -/
 macro "looks" : tactic => `(tactic| exact .done
-  (by intro b o; constructor <;> first | exact id | (simp only [Reads.append, Reads.settle, List.nil_append]; grind))
+  (by intro b o; first | exact id | (simp only [Reads.append, Reads.settle, List.nil_append]; grind))
   (by intro h; first | exact h | (simp only [List.all_append, List.nil_append, Bool.and_eq_true] at h ⊢; first | exact h | (simp only [settle_reads, h, List.all_append, Bool.and_self, and_self]))))
 
-theorem rvalue_looks {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Looks r) :
-    Looks (fun m => rvalue K t (r m)) :=
+theorem load_looks {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Looks r) :
+    Looks (fun m => load K t (r m)) :=
   LooksAfter.bind h fun _ _ => LooksAfter.fetch fun _ _ => by looks
+
+theorem rvalue_looks {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Looks r) :
+    Looks (fun m => rvalue K t (r m)) := by
+  refine LooksAfter.bind (load_looks h) fun _ _ => ?_
+  simp only [use_bind]
+  refine LooksAfter.fixed fun Z hZ => .done (fun _ _ h => Reads.append.mpr (.inl h)) fun h => ?_
+  rw [List.nil_append] at h
+  rw [List.all_append, h, Bool.true_and]
+  refine List.all_eq_true.mpr fun a ha => ?_
+  obtain ⟨_, _, rfl⟩ := look_reads hZ a ha
+  rfl
 
 /-! ## Expressions -/
 
@@ -178,16 +197,16 @@ theorem evalUnary_looks {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     (hop : ∀ d b, Scalars.unary op ≠ .step d b) (h : Looks r) : Looks (fun m => evalUnary K op t (r m)) := by
   unfold evalUnary
   split
-  · exact LooksAfter.bind (rvalue_looks h) fun _ _ => LooksAfter.fixed fun _ _ => by looks
+  · exact LooksAfter.bind (load_looks h) fun _ _ => LooksAfter.fixed fun _ _ => by looks
   · refine LooksAfter.bind h fun i _ => ?_
-    cases i
-    · looks
-    · exact .none
+    cases i with
+    | place => looks
+    | _ => exact .none
   · refine LooksAfter.bind h fun i _ => ?_
-    cases i
-    · exact LooksAfter.fixed fun _ _ => by looks
-    · exact .none
-  · refine LooksAfter.bind (rvalue_looks h) fun v _ => ?_
+    cases i with
+    | place => exact LooksAfter.fixed fun _ _ => by looks
+    | _ => exact .none
+  · refine LooksAfter.bind (load_looks h) fun v _ => ?_
     cases v with
     | Vptr b o =>
       dsimp only
@@ -197,7 +216,7 @@ theorem evalUnary_looks {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     | _ => exact .none
   · split
     · exact LooksAfter.bind (rvalue_looks h) fun _ _ => LooksAfter.step (fun _ _ => (unary_same · ..)) fun _ => by looks
-    · exact LooksAfter.bind (rvalue_looks h) fun _ _ => by looks
+    · exact LooksAfter.bind (load_looks h) fun _ _ => by looks
     · rename_i h; exact absurd h (hop _ _)
     · exact .none
 
@@ -211,13 +230,13 @@ theorem evalBinary_looks {op : C.binary_operator} {s t : Ctypes.type} {u : Optio
     (h : Looks l) (k : Looks r) : Looks (fun m => evalBinary K op s t u (l m) r) := by
   unfold evalBinary
   split
-  · refine LooksAfter.bind (rvalue_looks h) fun _ _ => LooksAfter.bind (rvalue_looks k) fun _ _ => ?_
+  · refine LooksAfter.bind (load_looks h) fun _ _ => LooksAfter.bind (rvalue_looks k) fun _ _ => ?_
     refine LooksAfter.fixed fun _ _ => LooksAfter.step (fun _ _ => (binary_same · ..)) fun _ => ?_
     exact LooksAfter.fixed fun _ _ => by looks
   · split
     · refine LooksAfter.bind (rvalue_looks h) fun _ _ => LooksAfter.bind (rvalue_looks k) fun _ _ => ?_
       exact LooksAfter.fixed fun _ _ => LooksAfter.step (fun _ _ => (binary_same · ..)) fun _ => by looks
-    · refine LooksAfter.bind (rvalue_looks h) fun _ _ => LooksAfter.bind (rvalue_looks k) fun _ _ => ?_
+    · refine LooksAfter.bind (load_looks h) fun _ _ => LooksAfter.bind (load_looks k) fun _ _ => ?_
       looks
     · refine LooksAfter.bind (rvalue_looks h) fun _ _ => LooksAfter.step (fun _ _ => (bool_same · ..)) fun b => ?_
       cases b
@@ -231,10 +250,17 @@ theorem evalBinary_looks {op : C.binary_operator} {s t : Ctypes.type} {u : Optio
     · rename_i h; exact absurd h (hu _)
     · exact .none
 
+theorem operand_looks {s t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Looks r) :
+    Looks (fun m => operand K s t (r m)) := by
+  unfold operand
+  split
+  · exact rvalue_looks h
+  · exact load_looks h
+
 theorem converted_looks {s t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Looks r) :
     Looks (fun m => converted K s t (r m)) := by
   unfold converted
-  exact LooksAfter.bind (rvalue_looks h) fun _ _ => LooksAfter.step (fun _ _ => (cast_same · ..)) fun _ => by looks
+  exact LooksAfter.bind (operand_looks h) fun _ _ => LooksAfter.step (fun _ _ => (cast_same · ..)) fun _ => by looks
 
 theorem evalConditional_looks {q s t u : Ctypes.type} {c a b : Mem → Option (Out Item)}
     (h : Looks c) (ha : Looks a) (hb : Looks b) : Looks (fun m => evalConditional K q s t u (c m) a b) := by
@@ -246,7 +272,7 @@ theorem evalConditional_looks {q s t u : Ctypes.type} {c a b : Mem → Option (O
 
 theorem eval_looks {Γ : Ctx} : ∀ e, reading e → Looks (eval Γ · e)
   | .mk (.EConst c) _, _ => by
-      cases c <;> simp only [eval] <;> first | exact .done (fun _ _ => .rfl) id | exact LooksAfter.fixed fun _ _ => by looks
+      cases c <;> simp only [eval] <;> first | exact .done (fun _ _ => id) id | exact LooksAfter.fixed fun _ _ => by looks
   | .mk (.ESizeof _) _, _ => by simp only [eval]; exact LooksAfter.fixed fun _ _ => by looks
   | .mk (.EAlignof _) _, _ => by simp only [eval]; exact LooksAfter.fixed fun _ _ => by looks
   | .mk (.EVar _) _, _ => by simp only [eval]; exact LooksAfter.fixed fun _ _ => by looks
@@ -276,6 +302,6 @@ theorem eval_later {Γ : Ctx} {a : C.exp} (ha : reading a) {i : Item} {m m₁ m�
     (h : eval Γ m a = some (i, m₁, X)) (hf : Mem.Frame m.nextblock (Writes Y) m m₂) (hd : Mem.Dead m m₂)
     (hXY : apart X Y) : m₁ = m ∧ X.all isRead ∧ eval Γ m₂ a = some (i, m₂, X) := by
   obtain ⟨rfl, -, hr, s⟩ := eval_looks a ha m i m₁ X h
-  exact ⟨rfl, hr rfl, s _ m₂ (.of_frame hf hd fun b o h => (apart_bytes hXY).2 h) fun _ _ h => h⟩
+  exact ⟨rfl, hr rfl, s _ m₂ (.of_frame hf hd fun b o h => (apart_bytes hXY).2 h) fun _ _ _ h => h⟩
 
 end LCC.Cparser.CSemantics.Objects
