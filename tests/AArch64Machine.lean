@@ -50,6 +50,9 @@ namespace LCC.AArch64
 #print axioms Executable.overflow_faults
 #print axioms Executable.executable_resize
 #print axioms Executable.executable_overflow
+#print axioms Executable.overflow_safe
+#print axioms Machine.Step.restrict
+#print axioms Follow.follow_behaves
 #print axioms Executable.overflow_run
 #print axioms Machine.exec_writes
 #print axioms Machine.exec_reads

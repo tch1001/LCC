@@ -195,7 +195,8 @@ theorem Steps.plus {n : Nat} {s s' : MState} {t : Trace} (h : Steps zones (n + 1
     are straight code: a call takes as many steps as there are words. -/
 def stubLibrary (zones : Zones) (r : Loading) : Library where
   entry := r.entry
-  run ef s t s' := r.image.stub ef ≠ [] ∧ t.length ≤ 1 ∧ Steps zones (r.image.stub ef).length s t s'
+  run ef s t s' := r.image.stub ef ≠ [] ∧ t.length ≤ 1 ∧ Steps zones (r.image.stub ef).length s t s' ∧
+    Stub zones s.mem s.pc (r.image.stub ef)
 
 theorem Steps.mono {n : Nat} {s s' : MState} {t : Trace} (h : Steps zones n s t s') (le : zones.Le zones') :
     Steps zones' n s t s' := by
@@ -220,7 +221,7 @@ theorem process_forward (r : Loading) (symbols : Senv.T) (start : MState) (le : 
     cases h with
     | instruction _ allowed h => exact plus_one (fun _ : Unit => ProcessStep zones) (.instruction allowed h)
     | library _ h =>
-      obtain ⟨ne, -, h⟩ := h
+      obtain ⟨ne, -, h, -⟩ := h
       match hl : r.image.stub _, ne, h with
       | _ :: l, _, h => exact h.plus
   exact ⟨s', run.imp fun _ _ _ h => ⟨h.mono le, h.ahead outside⟩, rfl⟩

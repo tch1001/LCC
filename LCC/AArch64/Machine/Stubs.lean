@@ -380,7 +380,7 @@ theorem stubs_faithful [Caller] {p : Asm.Program} {r : Loading} (hr : r.image.st
             Start A' zones (set_pair (loc_external_result (ef_sig (.EF_external name sg)))
               (sv.value (intArgs s sg.sig_args.length) n) (undef_caller_save_regs rs)) m₁ s' := by
         intro rt s' words served
-        refine ⟨A, s', fun _ _ h => h, ⟨by rw [hr]; exact ok, Nat.le_refl _, by rw [hr, words]; exact served.steps⟩,
+        refine ⟨A, s', fun _ _ h => h, ⟨by rw [hr]; exact ok, Nat.le_refl _, by rw [hr, words]; exact served.steps, by rw [hr]; exact code⟩,
           served.pc, served.keep, ?_⟩
         obtain ⟨mem, lay, -⟩ := st.mem.yield st.layout st.regs.sp hy (by decide) served.scratch
         have value := service_value call (intArgs s sg.sig_args.length) n
@@ -417,7 +417,7 @@ theorem stubs_faithful [Caller] {p : Asm.Program} {r : Loading} (hr : r.image.st
         rw [one]
         exact served
   · intro ef s s₁ s₂ t₁ t₂ h₁ h₂
-    exact h₁.2.2.determ h₂.2.2 h₁.2.1 h₂.2.1
+    exact h₁.2.2.1.determ h₂.2.2.1 h₁.2.1 h₂.2.1
   · intro ef s s' t h
     exact h.2.1
 

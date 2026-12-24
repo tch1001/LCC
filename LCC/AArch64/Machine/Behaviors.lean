@@ -56,6 +56,14 @@ theorem beginning {t : Trace} {b b' : ProgramBehavior} (h : behavior_improves b 
     · exact .inr ⟨t', u, wrong, e⟩
     · exact .inl ⟨.GoesWrong u, by rw [wrong, e]; rfl⟩
 
+theorem beginning_kept {t : Trace} {b b' : ProgramBehavior} (h : behavior_improves b b') (begins : behavior_prefix t b) :
+    behavior_prefix t b' := by
+  rcases h with rfl | ⟨t', rfl, b₁, rfl⟩
+  · exact begins
+  · obtain ⟨b₂, e⟩ := begins
+    cases b₂ <;> cases e
+    exact ⟨_, behavior_app_assoc _ _ _⟩
+
 theorem prefix_trans {t u : Trace} {b : ProgramBehavior} (h : behavior_prefix (t ** u) b) : behavior_prefix t b := by
   obtain ⟨b', rfl⟩ := h
   exact ⟨behavior_app u b', behavior_app_assoc _ _ _⟩
