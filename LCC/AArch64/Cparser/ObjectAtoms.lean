@@ -728,7 +728,7 @@ theorem NamesRel.add (g : C.globdecl) : OptRel (NamesRel σ a b) (N.add g) (N'.a
   | Gcompositedef su id x fs =>
       have hm := hN.members fs
       simp only [Names.add]
-      cases (guard (x.all aligning = true) : Option Unit) with
+      cases (guard ((x.all fun a => aligning a || aliasing a) = true) : Option Unit) with
       | none => exact .none
       | some =>
         revert hm
