@@ -12,6 +12,8 @@ open Asm Asmgen Smallstep
 
 attribute [local instance] undefinedOrigin
 
+variable [Caller]
+
 /-! ## The check -/
 
 /-- The calls in `code` fit in `total` bytes, of which the frame takes `frame`. -/

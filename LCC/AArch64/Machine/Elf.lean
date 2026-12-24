@@ -8,13 +8,18 @@
   registers zero, and an aligned stack pointer above the program. `zones` are
   the rights of the process: those of the segments, and the stack.
 
+  In front of the program there is start-up code, which calls `main` and
+  ends the process with its result.
+
   The file that `write` produced is read again and compared with the memory
-  of the loaded program, so `started_launch` does not depend on how it was
-  written.
+  of the loaded program, so the theorems (`started_launch`, `returned`) do not
+  depend on how it was written.
 -/
-import LCC.AArch64.Machine.Loader
+import LCC.AArch64.Machine.Ending
+import LCC.AArch64.Machine.Stubs
 
 namespace LCC.AArch64.Machine.Elf
+open Asm Smallstep SystemCalls
 
 structure Segment where
   address : Nat
@@ -97,7 +102,16 @@ def programHeader (type flags offset address stored size align : Nat) : List UIn
 /-- The address of the file in memory, and the size of its headers. -/
 def imageBase : Nat := 0x400000
 def headerSize : Nat := 64 + 3 * 56
-def codeStart : Nat := imageBase + headerSize
+/-- The start-up code, and the program. -/
+def entryPoint : Nat := imageBase + headerSize
+def codeStart : Nat := entryPoint + 24
+
+/-- `bl main; mov x8, #94; svc #0` at address `a` -/
+def startWords (a main : Address) : List Word :=
+  [(Inst.branch true (((main - a) >>> 2).setWidth 26)).encode, (move 8 94).encode, svc]
+
+/-- `main` returns to the second word. -/
+@[reducible] def caller : Caller := ⟨BitVec.ofNat 64 (entryPoint + 4)⟩
 
 /-- The bytes of memory from `a` on. -/
 def dump (mem : Memory) (a n : Nat) (f : ByteArray) : ByteArray :=
@@ -112,12 +126,13 @@ def assemble (r : Loading) : ByteArray :=
   let text := r.mid - imageBase
   let mem := r.start.mem
   let stored := withoutZeros mem r.data (r.limit - r.data)
-  let head := ident ++ bytes 8 0 ++ bytes 2 2 ++ bytes 2 183 ++ bytes 4 1 ++ bytes 8 r.start.pc.toNat ++ bytes 8 64 ++
+  let start := look (storeWords ∅ (BitVec.ofNat 64 entryPoint) (startWords (BitVec.ofNat 64 entryPoint) r.start.pc))
+  let head := ident ++ bytes 8 0 ++ bytes 2 2 ++ bytes 2 183 ++ bytes 4 1 ++ bytes 8 entryPoint ++ bytes 8 64 ++
     bytes 8 0 ++ bytes 4 0 ++ bytes 2 64 ++ bytes 2 56 ++ bytes 2 3 ++ bytes 2 64 ++ bytes 2 0 ++ bytes 2 0 ++
     programHeader 1 5 0 imageBase text text 0x10000 ++
     programHeader 1 6 text r.data stored (r.limit - r.data + 16) 0x10000 ++
     programHeader 0x6474e551 6 0 0 0 0 16
-  dump mem r.data stored (dump mem codeStart (r.mid - codeStart) ⟨head.toArray⟩)
+  dump mem r.data stored (dump mem codeStart (r.mid - codeStart) (dump start entryPoint (codeStart - entryPoint) ⟨head.toArray⟩))
 
 /-- Every address from `a` to `b` gets its byte from some segment. -/
 def covers (f : ByteArray) (segments : List Segment) (mem : Memory) (a b : Nat) : Bool :=
@@ -127,9 +142,18 @@ def covers (f : ByteArray) (segments : List Segment) (mem : Memory) (a b : Nat) 
 def grants (segments : List Segment) (bits : List Nat) (a b : Nat) : Bool :=
   segments.any fun s => bits.all s.flags.testBit && decide (s.address ≤ a) && decide (b ≤ s.address + s.size)
 
+/-- The start-up code is there, may run and cannot be changed. -/
+def checkStart (r : Loading) (f : ByteArray) (e : Executable) : Bool :=
+  let a := BitVec.ofNat 64 entryPoint
+  let mem := look (storeWords ∅ a (startWords a r.start.pc))
+  e.entry == entryPoint && holdsWords mem a (startWords a r.start.pc) && covers f e.segments mem entryPoint (entryPoint + 12) &&
+    grants e.segments [0] entryPoint (entryPoint + 12) &&
+    e.segments.all (fun g => !g.flags.testBit 1 || decide (entryPoint + 12 ≤ g.address) || decide (g.address + g.size ≤ entryPoint)) &&
+    target a (((r.start.pc - a) >>> 2).setWidth 26) == r.start.pc && r.start.pc != a + 4 && decide (entryPoint + 12 ≤ r.lo)
+
 def checkFile (r : Loading) (f : ByteArray) : Bool :=
   (parse f).any fun e =>
-    BitVec.ofNat 64 e.entry == r.start.pc && covers f e.segments r.start.mem r.lo r.mid &&
+    checkStart r f e && covers f e.segments r.start.mem r.lo r.mid &&
       covers f e.segments r.start.mem r.data r.limit && grants e.segments [0, 2] r.lo r.mid && grants e.segments [1, 2] r.data r.limit
 
 /-- The executable file of a loaded program. -/
@@ -162,17 +186,114 @@ theorem write_ok (h : write r = some f) : checkFile r f = true := by
   split at h <;> cases h
   assumption
 
-/-- The kernel starts the file in a state in which the program may start. -/
-theorem started_launch (h : write r = some f) (started : Started f size s) : Launch r size s := by
+theorem bytes_covered {mem : Memory} {a : Address} {n : Nat} (small : a.toNat + n < 2 ^ 64)
+    (h : ∀ x : Address, a.toNat ≤ x.toNat → x.toNat < a.toNat + n → s.mem x = mem x) {k size : Nat} (hk : k + size ≤ n) :
+    readBytes s.mem (a + BitVec.ofNat 64 k) size = readBytes mem (a + BitVec.ofNat 64 k) size := by
+  refine readBytes_congr fun j hj => ?_
+  have e : (a + BitVec.ofNat 64 k + BitVec.ofNat 64 j).toNat = a.toNat + k + j := by
+    simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
+    omega
+  exact h _ (by omega) (by omega)
+
+/-- The start-up code of the file in memory. -/
+theorem started_stub (h : write r = some f) (started : Started f size s) :
+    s.pc = BitVec.ofNat 64 entryPoint ∧ Stub (zones f size s.sp) s.mem s.pc (startWords s.pc r.start.pc) ∧
+      target s.pc (((r.start.pc - s.pc) >>> 2).setWidth 26) = r.start.pc ∧ r.start.pc ≠ s.pc + 4 ∧ entryPoint + 12 ≤ r.lo := by
   have ok := write_ok h
-  obtain ⟨⟨e, he, pc, segments⟩, registers, aligned⟩ := started
+  obtain ⟨⟨e, he, pc, segments⟩, -, -⟩ := started
   rw [checkFile, he] at ok
-  simp only [Option.any_some, Bool.and_eq_true, beq_iff_eq] at ok
-  obtain ⟨⟨⟨⟨entry, code⟩, data⟩, -⟩, writable⟩ := ok
-  obtain ⟨g, hg, le, -⟩ := grants_ok writable
+  simp only [Option.any_some, Bool.and_eq_true] at ok
+  have ok := ok.1.1.1.1
+  simp only [checkStart, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, decide_eq_true_eq, List.all_eq_true] at ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨entry, words⟩, covered⟩, runs⟩, apart⟩, reach⟩, ne⟩, le⟩ := ok
+  rw [entry] at pc
+  rw [pc]
+  have same := fun x : Address => covers_ok covered (fun g hg => (segments g hg).2) x
+  have start : (BitVec.ofNat 64 entryPoint).toNat = entryPoint := by decide
+  have low : entryPoint = 4194536 := by decide
+  have here : ∀ k, k < 12 → (BitVec.ofNat 64 entryPoint + BitVec.ofNat 64 k).toNat = entryPoint + k := by
+    intro k hk
+    rw [BitVec.toNat_add, start, BitVec.toNat_ofNat]
+    omega
+  refine ⟨rfl, ⟨fun k x hx => ?_, fun k hk => ?_, fun k hk => ?_, fun k hk => ?_⟩, reach, ne, le⟩
+  · have lt : k < 3 := (List.getElem?_eq_some_iff.mp hx).1
+    rw [bytes_covered (n := 12) (by rw [start]; omega) (fun x h₁ h₂ => same x (by omega) (by omega)) (by omega)]
+    exact holdsWords_ok words k x hx
+  · have lt : k < 3 := hk
+    rw [here _ (by omega)]
+    omega
+  · have lt : k < 12 := hk
+    have at_ := here k lt
+    rintro (⟨e', he', g, hg, flag, h₁, h₂⟩ | ⟨h₁, h₂⟩)
+    · cases he.symm.trans he'
+      have := apart g hg
+      simp only [flag, Bool.not_true, Bool.false_or, Bool.or_eq_true, decide_eq_true_eq] at this
+      omega
+    · obtain ⟨g, hg, upper, -⟩ := grants_ok runs
+      have := (segments g hg).1
+      omega
+  · have lt : k < 12 := hk
+    obtain ⟨g, hg, -, code⟩ := grants_ok runs
+    exact ⟨e, he, g, hg, code 0 (by simp) _ (by rw [here k lt]; omega) (by rw [here k lt]; omega)⟩
+
+/-- The kernel starts the file in a state from which one instruction leads to
+    a state in which the program may start. -/
+theorem started_launch (h : write r = some f) (started : Started f size s) :
+    ∃ s', ProcessStep (zones f size s.sp) s E0 s' ∧ s'.sp = s.sp ∧ s.pc ≠ caller.address ∧ s'.pc ≠ caller.address ∧
+      @Launch caller r size s' := by
+  obtain ⟨pc, stub, reach, ne, le⟩ := started_stub h started
+  have ok := write_ok h
+  obtain ⟨⟨e, he, -, segments⟩, -, aligned⟩ := started
+  rw [checkFile, he] at ok
+  simp only [Option.any_some, Bool.and_eq_true] at ok
+  obtain ⟨⟨⟨⟨-, code⟩, data⟩, -⟩, writable⟩ := ok
+  obtain ⟨g, hg, room, -⟩ := grants_ok writable
   have := (segments g hg).1
   have stored := fun g hg => (segments g hg).2
-  exact ⟨pc.trans entry, registers 30, aligned, by omega, covers_ok code stored, covers_ok data stored⟩
+  have ret : s.pc + 4 = caller.address := by rw [pc]; decide
+  refine ⟨_, stub.instruction (k := 0) rfl (by simp) rfl (.quiet rfl), rfl, ?_, ?_, ?_⟩
+  · rw [pc]; decide
+  · rw [← ret]
+    exact fun e => ne (reach.symm.trans e)
+  · letI := caller
+    refine ⟨reach, ret, ?_, aligned, show r.limit + size ≤ s.sp.toNat by omega, covers_ok code stored, covers_ok data stored⟩
+    intro inside
+    have inside : Reserved r.lo r.mid (s.pc + 4) := inside
+    rw [ret] at inside
+    have := inside.1
+    have : (caller.address).toNat = 4194540 := by decide
+    have : entryPoint = 4194536 := by decide
+    omega
+
+theorem Process.fixed {zones : Zones} {s s' : MState} {t : Trace} (h : Star (fun _ : Unit => ProcessStep zones) () s t s')
+    (x : Address) (hx : zones.fixed x) : s'.mem x = s.mem x := by
+  induction h with
+  | refl => rfl
+  | step h _ _ ih => exact ih.trans (h.fixed hx)
+
+/-- After the return of `main` the process ends with its result. -/
+theorem returned (h : write r = some f) (started : Started f size s) {t : Trace} {s' : MState}
+    (run : Star (fun _ : Unit => ProcessStep (zones f size s.sp)) () s t s') (pc : s'.pc = caller.address) :
+    ∃ s'', (∀ n, ¬ Ends (zones f size s.sp) s' n) ∧ ProcessStep (zones f size s.sp) s' E0 s'' ∧
+      Ends (zones f size s.sp) s'' (lowByte ((s'.x 0).setWidth 32)) := by
+  obtain ⟨start, stub, -⟩ := started_stub h started
+  have stub := stub.congr (Process.fixed run)
+  have pc : s'.pc = s.pc + BitVec.ofNat 64 (4 * 1) := by rw [pc, start]; decide
+  have word : fetch s' = (move 8 94).encode := by rw [fetch, pc]; exact stub.word 1 _ rfl
+  refine ⟨{ s' with x := upd s'.x 8 94, pc := s'.pc + 4 }, fun n ends => ?_,
+    stub.instruction (x := move 8 94) (k := 1) rfl pc rfl (.quiet rfl), ?_⟩
+  · cases ends with
+    | intro _ word' _ => exact absurd (word.symm.trans word') (by decide)
+  · have pc' : s'.pc + 4 = s.pc + BitVec.ofNat 64 (4 * 2) := by rw [pc]; exact four _ _
+    have word : fetch { s' with x := upd s'.x 8 94, pc := s'.pc + 4 } = svc := by
+      rw [fetch]
+      dsimp only
+      rw [pc']
+      exact stub.word 2 _ rfl
+    rw [low_of]
+    refine .intro ⟨Stub.code (s := { s' with x := upd s'.x 8 94, pc := s'.pc + 4 }) (k := 2) stub (show 2 < 3 by decide) pc', fun y hy => ?_⟩ word rfl
+    rw [word, show decode svc = none by decide] at hy
+    contradiction
 
 /-- The file gives the rights that the program needs. -/
 theorem written_zones (h : write r = some f) (sp : Address) : (r.zones size sp).Le (zones f size sp) := by
@@ -181,7 +302,7 @@ theorem written_zones (h : write r = some f) (sp : Address) : (r.zones size sp).
   | none => rw [checkFile, he] at ok; contradiction
   | some e =>
     rw [checkFile, he] at ok
-    simp only [Option.any_some, Bool.and_eq_true, beq_iff_eq] at ok
+    simp only [Option.any_some, Bool.and_eq_true] at ok
     obtain ⟨⟨-, text⟩, writable⟩ := ok
     obtain ⟨g, hg, -, code⟩ := grants_ok text
     obtain ⟨g', hg', -, data⟩ := grants_ok writable

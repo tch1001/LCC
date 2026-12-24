@@ -67,27 +67,48 @@ theorem Kernel.mono {s s' : MState} {t : Trace} (h : Kernel zones s t s') (le : 
 
 /-! ## Processes -/
 
-/-- Address 0 is not mapped. -/
+/-- An instruction, or a system call. -/
 inductive ProcessStep (zones : Zones) : MState → Trace → MState → Prop where
-  | instruction {s s' : MState} (mapped : s.pc ≠ 0) (allowed : Allowed zones s) (h : advance s = some s') :
+  | instruction {s s' : MState} (allowed : Allowed zones s) (h : advance s = some s') :
       ProcessStep zones s E0 s'
-  | service {s s' : MState} {t : Trace} (mapped : s.pc ≠ 0) (allowed : Allowed zones s) (word : fetch s = svc)
+  | service {s s' : MState} {t : Trace} (allowed : Allowed zones s) (word : fetch s = svc)
       (h : Kernel zones s t s') : ProcessStep zones s t s'
 
 theorem ProcessStep.mono {s s' : MState} {t : Trace} (h : ProcessStep zones s t s') (le : zones.Le zones') :
     ProcessStep zones' s t s' := by
   cases h with
-  | instruction mapped allowed h => exact .instruction mapped (allowed.mono le) h
-  | service mapped allowed word h => exact .service mapped (allowed.mono le) word (h.mono le)
+  | instruction allowed h => exact .instruction (allowed.mono le) h
+  | service allowed word h => exact .service (allowed.mono le) word (h.mono le)
 
-/-- The final states are those in which `main` has returned to address 0. A
-    program that calls `exit` does not get there. -/
-def process (zones : Zones) (symbols : Senv.T) (start : MState) : Semantics where
+theorem Kernel.fixed {s s' : MState} {t : Trace} (h : Kernel zones s t s') {x : Address} (hx : zones.fixed x) :
+    s'.mem x = s.mem x := by
+  cases h with
+  | write | exit => rfl
+  | read r _ _ _ buffer =>
+    dsimp only
+    split
+    · exact if_neg fun e : x = s.x 1 => hx (e ▸ buffer)
+    · rfl
+
+/-- No step changes memory without the right to write. -/
+theorem ProcessStep.fixed {s s' : MState} {t : Trace} (h : ProcessStep zones s t s') {x : Address} (hx : zones.fixed x) :
+    s'.mem x = s.mem x := by
+  cases h with
+  | service _ _ h => exact h.fixed hx
+  | instruction allowed h =>
+    unfold advance at h
+    split at h <;> try contradiction
+    obtain ⟨i, hi, h⟩ := Option.bind_eq_some_iff.mp h
+    exact (allowed.safe i hi).fixed h x hx
+
+/-- An execution up to the return of `main` to the address `ret`. A program
+    that calls `exit` does not get there. -/
+def process (zones : Zones) (symbols : Senv.T) (start : MState) (ret : Address := start.x 30) : Semantics where
   State := MState
   Genv := Unit
-  step := fun _ => ProcessStep zones
+  step := fun _ s t s' => ProcessStep zones s t s' ∧ s.pc ≠ ret
   initial_state := (· = start)
-  final_state := Exit
+  final_state := Exit ret
   globalenv := ()
   symbolenv := symbols
 
@@ -99,33 +120,31 @@ theorem advance_svc {s : MState} (h : fetch s = svc) : advance s = none := by
 theorem ProcessStep.determ {symbols : Senv.T} {s s₁ s₂ : MState} {t₁ t₂ : Trace} (h₁ : ProcessStep zones s t₁ s₁)
     (h₂ : ProcessStep zones s t₂ s₂) : MatchTraces symbols t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂) := by
   cases h₁ with
-  | instruction _ _ h =>
+  | instruction _ h =>
     cases h₂ with
-    | instruction _ _ h' => exact ⟨.match_traces_E0, fun _ => Option.some.inj (h.symm.trans h')⟩
-    | service _ _ word _ => rw [advance_svc word] at h; contradiction
-  | service _ _ word h =>
+    | instruction _ h' => exact ⟨.match_traces_E0, fun _ => Option.some.inj (h.symm.trans h')⟩
+    | service _ word _ => rw [advance_svc word] at h; contradiction
+  | service _ word h =>
     cases h₂ with
-    | instruction _ _ h' => rw [advance_svc word] at h'; contradiction
-    | service _ _ _ h' => exact h.determ h'
+    | instruction _ h' => rw [advance_svc word] at h'; contradiction
+    | service _ _ h' => exact h.determ h'
 
 theorem ProcessStep.length {s s' : MState} {t : Trace} (h : ProcessStep zones s t s') : t.length ≤ 1 := by
   cases h with
   | instruction => exact Nat.zero_le _
-  | service _ _ _ h => exact Nat.le_of_eq h.one
+  | service _ _ h => exact Nat.le_of_eq h.one
 
-theorem process_determinate (zones : Zones) (symbols : Senv.T) (start : MState) : Determinate (process zones symbols start) := by
+theorem process_determinate (zones : Zones) (symbols : Senv.T) (start : MState) (ret : Address) :
+    Determinate (process zones symbols start ret) := by
   constructor
   · intro s t₁ s₁ t₂ s₂ h₁ h₂
-    exact h₁.determ h₂
+    exact h₁.1.determ h₂.1
   · intro s t s' h
-    exact h.length
+    exact h.1.length
   · intro s₁ s₂ h₁ h₂
     exact h₁.trans h₂.symm
-  · intro s r h t s' h'
-    cases h with
-    | intro h => cases h' <;> contradiction
-  · intro s r₁ r₂ h₁ h₂
-    cases h₁; cases h₂; rfl
+  · exact fun s r final t s' h => h.2 final.pc
+  · exact fun s r₁ r₂ h₁ h₂ => h₁.value.trans h₂.value.symm
 
 /-! ## Libraries in memory -/
 
@@ -184,17 +203,39 @@ theorem Steps.mono {n : Nat} {s s' : MState} {t : Trace} (h : Steps zones n s t 
   | zero => exact .zero _
   | succ h _ ih => exact .succ (h.mono le) ih
 
-/-- The process may have more rights than the proof needs. -/
-theorem process_forward (r : Loading) (symbols : Senv.T) (start : MState) (le : zones.Le zones') :
-    ForwardSimulation (semantics zones (stubLibrary zones r) symbols start) (process zones' symbols start) := by
-  refine forward_simulation_plus (fun _ => rfl) (· = ·) (fun s h => ⟨s, h, rfl⟩) (fun s _ r e h => e ▸ h) ?_
-  rintro s t s' h _ rfl
-  refine ⟨s', ?_, rfl⟩
+theorem ProcessStep.ahead {s s' : MState} {t : Trace} {ret : Address} (h : ProcessStep zones s t s')
+    (outside : ¬ zones.executable ret) : s.pc ≠ ret := by
+  rintro rfl
   cases h with
-  | instruction running _ allowed h => exact plus_one (fun _ : Unit => ProcessStep zones') (.instruction running (allowed.mono le) h)
-  | library running _ h =>
-    obtain ⟨ne, -, h⟩ := h
-    match hl : r.image.stub _, ne, h with
-    | _ :: l, _, h => exact (h.mono le).plus
+  | instruction allowed _ | service allowed _ _ => exact outside (by simpa using allowed.code 0 (by decide))
+
+/-- The process may have more rights than the proof needs. The address to
+    which `main` returns is outside the program. -/
+theorem process_forward (r : Loading) (symbols : Senv.T) (start : MState) (le : zones.Le zones') {ret : Address}
+    (outside : ¬ zones.executable ret) :
+    ForwardSimulation (semantics zones (stubLibrary zones r) symbols start ret) (process zones' symbols start ret) := by
+  refine forward_simulation_plus (fun _ => rfl) (· = ·) (fun s h => ⟨s, h, rfl⟩) (fun s _ r e h => e ▸ h) ?_
+  rintro s t s' ⟨h, -⟩ _ rfl
+  have run : Plus (fun _ : Unit => ProcessStep zones) () s t s' := by
+    cases h with
+    | instruction _ allowed h => exact plus_one (fun _ : Unit => ProcessStep zones) (.instruction allowed h)
+    | library _ h =>
+      obtain ⟨ne, -, h⟩ := h
+      match hl : r.image.stub _, ne, h with
+      | _ :: l, _, h => exact h.plus
+  exact ⟨s', run.imp fun _ _ _ h => ⟨h.mono le, h.ahead outside⟩, rfl⟩
+
+/-- An instruction before the start of the program. -/
+theorem process_before {s₀ s₁ : MState} (h : ProcessStep zones s₀ E0 s₁) {ret : Address} (ne : s₀.pc ≠ ret) (ne' : s₁.pc ≠ ret)
+    (symbols : Senv.T) : ForwardSimulation (process zones symbols s₁ ret) (process zones symbols s₀ ret) := by
+  refine forward_simulation_plus (fun _ => rfl) (fun s t => s = t ∨ s = s₁ ∧ t = s₀) (fun s h => ⟨s₀, rfl, .inr ⟨h, rfl⟩⟩) ?_ ?_
+  · rintro s t r (e | ⟨e, -⟩) final
+    · exact e ▸ final
+    · exact absurd (e ▸ final.pc) ne'
+  · rintro s t s' h' u (e | ⟨e, e'⟩)
+    · exact ⟨s', e ▸ plus_one (process zones symbols s₁ ret).step h', .inl rfl⟩
+    · rw [e] at h'
+      rw [e']
+      exact ⟨s', .left ⟨h, ne⟩ (star_one (process zones symbols s₁ ret).step h') rfl, .inl rfl⟩
 
 end LCC.AArch64.Machine

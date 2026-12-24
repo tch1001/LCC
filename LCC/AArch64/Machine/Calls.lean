@@ -245,7 +245,7 @@ theorem extra_faithful (p : Asm.Program) : KnowsExtra p := by
   rwa [show externalCalls.external_functions_sem name sg = x.Sem from function_extra h] at call
 
 /-- The library does what the semantics of system calls says. -/
-theorem systemCalls_faithful {p : Asm.Program} (r : Loading) (abi : Archi.AbiKind) (zones : Zones) (img : Image)
+theorem systemCalls_faithful [Caller] {p : Asm.Program} (r : Loading) (abi : Archi.AbiKind) (zones : Zones) (img : Image)
     (size : Int) (h : onlyCalls p = true) : Faithful abi zones img (systemCalls r) size p := by
   refine ⟨?_, ?_, ?_, extra_faithful p⟩
   · intro A rs m m₁ m' s b ef args res t _ st world al pc hf ha hargs hy hext

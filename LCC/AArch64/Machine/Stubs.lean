@@ -60,10 +60,10 @@ theorem Stub.instruction (h : Stub zones s.mem a l) {k : Nat} {x : Inst} (hx : l
     (hpc : s.pc = a + BitVec.ofNat 64 (4 * k)) (he : exec x s = some s') (safe : Safe zones x s) :
     ProcessStep zones s E0 s' := by
   have lt := (List.getElem?_eq_some_iff.mp hx).1
-  obtain ⟨al, nz⟩ := h.place k lt
-  rw [← hpc] at al nz
+  have al := h.place k lt
+  rw [← hpc] at al
   have : fetch s = x.encode := by rw [fetch, hpc]; exact h.word k _ hx
-  refine .instruction nz ⟨h.code lt hpc, fun y hy => ?_⟩ ?_
+  refine .instruction ⟨h.code lt hpc, fun y hy => ?_⟩ ?_
   · rw [this, decode_encode] at hy
     cases hy
     exact safe
@@ -73,10 +73,8 @@ theorem Stub.service (h : Stub zones s.mem a l) {k : Nat} (hx : l[k]? = some svc
     (hpc : s.pc = a + BitVec.ofNat 64 (4 * k)) {t : Trace} (he : Kernel zones s t s') :
     ProcessStep zones s t s' := by
   have lt := (List.getElem?_eq_some_iff.mp hx).1
-  obtain ⟨-, nz⟩ := h.place k lt
-  rw [← hpc] at nz
   have word : fetch s = svc := by rw [fetch, hpc]; exact h.word k _ hx
-  refine .service nz ⟨h.code lt hpc, fun y hy => ?_⟩ word he
+  refine .service ⟨h.code lt hpc, fun y hy => ?_⟩ word he
   rw [word, show decode svc = none by decide] at hy
   contradiction
 
@@ -338,14 +336,14 @@ theorem stub_cases {name : String} {sg : Signature} (h : stub (.EF_external name
   · contradiction
 
 /-- The words of the routines do what the semantics of system calls says. -/
-theorem stubs_faithful {p : Asm.Program} {r : Loading} (hr : r.image.stub = stub) (abi : Archi.AbiKind)
+theorem stubs_faithful [Caller] {p : Asm.Program} {r : Loading} (hr : r.image.stub = stub) (abi : Archi.AbiKind)
     (zones : Zones) (size : Int) (h : onlyStubs p = true) :
     Faithful abi zones r.image (stubLibrary zones r) size p := by
   refine ⟨?_, ?_, ?_, extra_faithful p⟩
   · intro A rs m m₁ m' s b ef args res t _ st world al pc hf ha hargs hy hext
     have ok := List.all_eq_true.mp h _ (mem_externals hf)
     simp only [bne_iff_ne, ne_eq] at ok
-    obtain ⟨a, ha', -, -, code⟩ := world.external b ef hf
+    obtain ⟨a, ha', -, code⟩ := world.external b ef hf
     cases ha.symm.trans ha'
     rw [hr] at code
     obtain ⟨-, -, below⟩ := st.mem.yield (n := 16) st.layout st.regs.sp hy (by decide) fun _ _ => rfl

@@ -37,7 +37,7 @@ theorem Matches.weaken (h : Matches zones img lib ge (.State t m) s) (pc : rs' .
       obtain ⟨base, hb, next, carry⟩ := rel.internal b o f (pc.symm.trans hp) hf
       exact ⟨base, hb, next, fun h => bit (carry h)⟩
     · rw [pc]; exact rel.external
-    · rw [pc]; exact rel.null
+    · rw [pc]; exact rel.outside
     · intro b o a h ha
       rcases others .SP rfl (by simp) with e | e <;> rw [e] at h
       · cases h

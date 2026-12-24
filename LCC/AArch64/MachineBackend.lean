@@ -19,12 +19,15 @@ variable [ExternalCalls] {a : Archi.AbiKind} {syms : Asmgen.Symbols} {N : Int} {
 
 /-- `xp` is the expanded code of `p`, and the executions of `p` fit in `N`
     bytes of stack. -/
-structure Compiled (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N : Int) (p : Linear.program) (xp : Asm.Program) : Prop where
+structure Compiled [Caller] (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N : Int) (p : Linear.program) (xp : Asm.Program) : Prop where
   code : ExpandedBackend.compile a syms p = .ok xp
   aligned : N % 16 = 0
   nonneg : 0 ≤ N
   small : N ≤ POfs.max_unsigned
   fits : ExpandedBackend.FitsStack a syms N p
+
+section Start
+variable [Caller]
 
 theorem Compiled.of_bounded (h : ExpandedBackend.compileBounded a syms N p = .ok xp) : Compiled a syms N p xp :=
   let ⟨code, aligned, nonneg, small, fits⟩ := ExpandedBackend.compileBounded_inv h
@@ -62,6 +65,8 @@ theorem same_behaviors (translated : Compiled a syms N p xp)
   ⟨fun h => forward_simulation_same_safe_behavior (machine_forward translated library loaded) h (safe b h),
    backward_simulation_same_safe_behavior (machine_backward translated library loaded) safe⟩
 
+end Start
+
 /-! ## With the verified loader -/
 
 /-- Compile for a stack of `N` bytes, and load at address `lo`, with the code
@@ -78,7 +83,7 @@ def compile (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N lo : Nat) (p : Linear
     else .error (msg "AArch64: no static bound for the stack of this program")
   else .error (msg "AArch64: size of the stack")
 
-theorem compile_inv {N lo : Nat} {r : Loading} {check : Bool} (h : compile a syms N lo p stub check = .ok (xp, r))
+theorem compile_inv [Caller] {N lo : Nat} {r : Loading} {check : Bool} (h : compile a syms N lo p stub check = .ok (xp, r))
     (fits : check = false → ExpandedBackend.FitsStack a syms N p) : Compiled a syms N p xp ∧ load xp lo N stub = some r := by
   unfold compile at h
   split at h <;> try contradiction

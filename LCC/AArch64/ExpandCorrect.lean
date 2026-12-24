@@ -12,6 +12,8 @@ open Asm Asmgen Smallstep
 
 attribute [local instance] undefinedOrigin
 
+variable [Caller]
+
 section
 variable [ExternalCalls] (abi : Archi.AbiKind) (syms : Symbols) (N : Int) (p : Mach.program)
 
@@ -61,7 +63,7 @@ theorem matches_initial (link : Linked syms abi p xp) {s : Mach.State} (init : M
 
 omit [ExternalCalls] in
 theorem matches_final {s : Mach.State} {t : State} {r : Int32}
-    (h : Matches syms abi p xp N s t) (final : Mach.FinalState s r) : Asm.FinalState t r := by
+    (h : Matches syms abi p xp N s t) (final : Mach.FinalState s r) : Expanded.FinalState t r := by
   cases final with
   | final_state_intro ms m d r loc res =>
     cases h with
@@ -72,7 +74,7 @@ theorem matches_final {s : Mach.State} {t : State} {r : Int32}
         intro _ v h
         cases h
         rfl
-      exact .final_state_intro _ _ _ pc (h _ _ (regs .R0))
+      exact .intro _ _ _ pc (h _ _ (regs .R0))
 
 theorem expand_limited (rel : Relocation) (link : Linked syms abi p xp)
     (cover : ∀ fb f tf, LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f) →

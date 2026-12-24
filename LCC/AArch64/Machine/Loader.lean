@@ -99,7 +99,7 @@ def checkConstant (r : Loading) : (Bool × BitVec 64) × Address → Bool
 
 def checkWorld (r : Loading) (ge : Genv) (A : Place) (lits : Constants) : Bool :=
   (functions ge).all (fun (b, f) => (A b).any (checkFunction r f)) &&
-  (externals ge).all (fun (b, ef) => (A b).any fun a => a != 0 && decide (r.entry a = some ef) &&
+  (externals ge).all (fun (b, ef) => (A b).any fun a => decide (a.toNat < r.mid) && decide (r.entry a = some ef) &&
     checkStub r a (r.image.stub ef)) &&
   lits.all (checkConstant r) &&
   ((functions ge).all (fun (_, f) => !f.fn_code.any volatileAccess) ||
@@ -197,17 +197,13 @@ theorem checkFunction_ok {f : Function} {base : Address} (h : checkFunction r f 
     · contradiction
   · intro k hk
     have e := add_toNat upper hk small
-    refine ⟨fun z => ?_, ?_⟩
-    · rw [z] at e
-      change 0 = _ at e
-      omega
-    · unfold Loading.entry
-      rw [Option.map_eq_none_iff, List.find?_eq_none]
-      intro x hx eq
-      have := List.all_eq_true.mp own x hx
-      rw [eq_of_beq eq, e] at this
-      simp at this
-      omega
+    unfold Loading.entry
+    rw [Option.map_eq_none_iff, List.find?_eq_none]
+    intro x hx eq
+    have := List.all_eq_true.mp own x hx
+    rw [eq_of_beq eq, e] at this
+    simp at this
+    omega
 
 theorem holdsWords_ok {mem : Memory} {l : List Word} {pc : Address} (h : holdsWords mem pc l = true) (k : Nat) (x : Word)
     (hx : l[k]? = some x) : BitVec.ofNat 32 (readBytes mem (pc + BitVec.ofNat 64 (4 * k)) 4) = x := by
@@ -232,9 +228,6 @@ theorem checkStub_ok {a : Address} {l : List Word} (h : checkStub r a l = true) 
     omega
   refine ⟨holdsWords_ok words, fun k hk => ?_, fun k hk => textZones_fixed.mpr (text k hk), text⟩
   · have e := add_toNat (k := 4 * k) upper (by omega) small
-    refine ⟨by omega, fun z => ?_⟩
-    rw [z] at e
-    change 0 = _ at e
     omega
 
 theorem mem_functions {b : Block} {f : Function} (h : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) : (b, f) ∈ functions ge :=
@@ -257,8 +250,8 @@ theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (smal
     exact ⟨base, hb, checkFunction_ok hc pos small⟩
   · intro b ef hf
     obtain ⟨a, ha, hc⟩ := (Option.any_eq_true _ _).mp (exts _ (mem_externals hf))
-    simp only [Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq] at hc
-    exact ⟨a, ha, hc.1.1, hc.1.2, checkStub_ok hc.2 pos small⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+    exact ⟨a, ha, hc.1.2, checkStub_ok hc.2 pos small⟩
   · intro dbl bits a ha
     rw [hi] at ha
     obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.mp ha
@@ -283,6 +276,23 @@ theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (smal
         have := List.all_eq_true.mp h _ (PTree.elements_correct _ _ _ (LCC.Genv.find_var_info_iff.mp hv))
         simpa using this
       · rfl
+
+/-- Library functions lie between `lo` and `mid`. -/
+theorem checkWorld_entries (h : checkWorld r ge A lits = true)
+    (he : r.entries = (externals ge).filterMap fun (b, ef) => (A b).map (·, ef)) {a : Address} (out : ¬ Reserved r.lo r.mid a) :
+    r.entry a = none := by
+  simp only [checkWorld, Bool.and_eq_true, List.all_eq_true] at h
+  unfold Loading.entry
+  rw [Option.map_eq_none_iff, List.find?_eq_none]
+  intro x hx eq
+  rw [he] at hx
+  obtain ⟨⟨b, ef⟩, hb, hx⟩ := List.mem_filterMap.mp hx
+  obtain ⟨a', ha, rfl⟩ := Option.map_eq_some_iff.mp hx
+  obtain ⟨a'', ha', hc⟩ := (Option.any_eq_true _ _).mp (h.1.1.2 _ hb)
+  cases ha.symm.trans ha'
+  simp only [checkStub, Bool.and_eq_true, decide_eq_true_eq] at hc
+  cases eq_of_beq eq
+  exact out ⟨hc.2.1.1.2, hc.1.1⟩
 
 /-! ## The address of the stack -/
 
@@ -319,19 +329,20 @@ theorem storeData_congr {A' : Place} (same : ∀ id b, LCC.Genv.find_symbol ge i
     · simp only [storeData, ih]
     · simp only [storeData, storeItems_congr same, ih]
 
-/-- States in which the loaded program may start: control at `main`, address
-    0 to return to, an aligned stack with room for `size` bytes above the
+/-- States in which the loaded program may start: control at `main`, an address
+    outside the program to return to, an aligned stack with room for `size` bytes above the
     program, and code, constants and variables in memory. Everything else may
     be different from `r.start`. -/
-structure Launch (r : Loading) (size : Nat) (s : MState) : Prop where
+structure Launch [Caller] (r : Loading) (size : Nat) (s : MState) : Prop where
   pc : s.pc = r.start.pc
-  link : s.x 30 = 0
+  link : s.x 30 = Caller.address
+  outside : ¬ Reserved r.lo r.mid (s.x 30)
   aligned : s.sp.toNat % 16 = 0
   room : r.limit + size ≤ s.sp.toNat
   code : ∀ x : Address, r.lo ≤ x.toNat → x.toNat < r.mid → s.mem x = r.start.mem x
   data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → s.mem x = r.start.mem x
 
-theorem build_launch (h : build p lo mid data size lits stub t₀ = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
+theorem build_launch [Caller] (h : build p lo mid data size lits stub t₀ = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
     Loaded (r.zones size s.sp) r.image lib size p s := by
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -344,10 +355,10 @@ theorem build_launch (h : build p lo mid data size lits stub t₀ = some r) (hl 
     subst hr
     generalize hc : plan p lo data = c at *
     have dle : data ≤ c.data := by rw [← hc]; exact (Cursor.addAll_le p.prog_defs ⟨PTree.empty _, .xH, lo, data⟩).2.1
-    obtain ⟨pc, link, aligned, above, codes, values⟩ := launch
-    dsimp only at pc above codes values
+    obtain ⟨pc, link, outside, aligned, above, codes, values⟩ := launch
+    dsimp only at pc outside above codes values
     have high := s.sp.isLt
-    refine ⟨by rw [pc]; exact hmain, link, ⟨aligned, by omega⟩, ?_⟩
+    refine ⟨by rw [pc]; exact hmain, link, ⟨outside, by rw [hl]; exact checkWorld_entries world rfl outside⟩, ⟨aligned, by omega⟩, ?_⟩
     · intro m₀ m stk init alloc
       have place : ∀ q b a, Pos.lt b c.next → PTree.get b c.places = some a → placeAt c q b = some a := by
         intro q b a lt h
@@ -415,7 +426,7 @@ theorem build_launch (h : build p lo mid data size lits stub t₀ = some r) (hl 
         · exact .inl (below.address (by omega) inv ha)
   · contradiction
 
-theorem load_launch (h : load p lo size stub = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
+theorem load_launch [Caller] (h : load p lo size stub = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
     Loaded (r.zones size s.sp) r.image lib size p s := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   exact build_launch h hl launch
@@ -430,7 +441,7 @@ theorem load_start (h : load p lo size stub = some r) : Launch r size r.start :=
     cases h
     have e : ∀ n : Nat, n < 2 ^ 64 → (BitVec.ofNat 64 n).toNat = n := fun n h => by
       rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt h
-    refine ⟨rfl, rfl, ?_, Nat.le_of_eq (e _ ok.2.2.2.2.1).symm, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
+    refine ⟨rfl, rfl, fun h => Nat.lt_irrefl _ (Nat.lt_of_lt_of_le ok.1 h.1), ?_, Nat.le_of_eq (e _ ok.2.2.2.2.1).symm, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
     dsimp only
     rw [e _ ok.2.2.2.2.1]
     omega
@@ -462,7 +473,7 @@ theorem plainBuiltins_ok [ExternalCalls] (h : plainBuiltins p = true) : KnowsExt
 /-- A library without functions, for programs that declare none. -/
 def closed (r : Loading) : Library := ⟨r.entry, fun _ _ _ _ => False⟩
 
-theorem closed_faithful [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : Image) (size : Int)
+theorem closed_faithful [Caller] [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : Image) (size : Int)
     (h : externals (LCC.Genv.globalenv p) = []) (extra : KnowsExtra p) : Faithful abi zones img (closed r) size p := by
   refine ⟨?_, fun h => h.elim, fun h => h.elim, extra⟩
   intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hf

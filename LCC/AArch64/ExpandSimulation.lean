@@ -14,6 +14,8 @@ open Asm Asmgen Smallstep
 
 attribute [local instance] undefinedOrigin
 
+variable [Caller]
+
 section
 variable (syms : Symbols) (abi : Archi.AbiKind) (p : Mach.program) (xp : Asm.Program) (N : Int)
 

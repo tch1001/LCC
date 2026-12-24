@@ -111,7 +111,7 @@ theorem Ready.finish {base : Address} (h : Ready A zones img lib ge f b o base t
   · intro b₁ ef hp hf
     obtain ⟨rfl, -⟩ := Val.Vptr.inj (pc.symm.trans hp)
     cases h.func.symm.trans hf
-  · intro hp
+  · intro n hp
     cases pc.symm.trans hp
   · intro b₁ o₁ a hs ha
     rw [other _ (by simp) (by simp)] at hs

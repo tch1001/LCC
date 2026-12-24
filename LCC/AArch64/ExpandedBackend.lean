@@ -38,6 +38,8 @@ def compileBounded (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N : Int) (p : Li
 
 attribute [local instance] undefinedOrigin
 
+variable [Caller]
+
 variable {a : Archi.AbiKind} {syms : Asmgen.Symbols} {N : Int} {p : Linear.program}
     {xp : Asm.Program}
 

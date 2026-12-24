@@ -9,7 +9,7 @@ variable {A : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {
   {rs rs' : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {base : Address} {i : Instruction}
   {l : List Inst}
 
-variable [ExternalCalls]
+variable [Caller] [ExternalCalls]
 
 omit [ExternalCalls] in
 theorem undef_regs_other {r : Preg} {l : List Preg} (h : r ∉ l) (rs : Regset) : undef_regs l rs r = rs r := by
@@ -206,12 +206,12 @@ theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi zones i
     cases h with
     | @intro A _ _ _ st world pc stack =>
       have here := pc.external b ef hpc hfun
-      obtain ⟨a, ha, nz, entry, -⟩ := world.external b ef hfun
+      obtain ⟨a, ha, entry, -⟩ := world.external b ef hfun
       cases here.symm.trans ha
       obtain ⟨A', s', sub, run, next, same, st'⟩ :=
         lib_ok.simulates reach st world (stack_aligned st stack haligned) hpc hfun ha hargs hstack hext
       have world' := (world.mono sub).congr same
-      refine .inl ⟨s', plus_one (Step zones) (.library nz entry run), .intro ⟨?_, st'.mem, st'.layout⟩ world' ?_ ?_⟩
+      refine .inl ⟨s', plus_one (Step zones) (.library entry run), .intro ⟨?_, st'.mem, st'.layout⟩ world' ?_ ?_⟩
       · rw [hrs]; exact st'.regs.setPC _
       · exact world'.enter ((st.regs.x .X30).mono sub) (by rw [hrs]; simp [Asm.set]) next
       · intro b' o' a' h' ha'
@@ -263,14 +263,14 @@ theorem machine_forward {p : Asm.Program} {size : Int} {start : MState}
     cases h with
     | intro st world pc stack =>
       cases final with
-      | final_state_intro _ _ _ hpc hresult =>
+      | intro _ _ _ hpc hresult =>
         have : (s.x 0).setWidth 32 = r := (show Rep _ (.Vint r) _ from hresult ▸ st.regs.x .X0)
         rw [← this]
-        exact .intro s (pc.null hpc)
+        exact .intro s ((pc.outside _ hpc).trans loaded.link.symm)
   · rintro st t st' step s ⟨⟨st₀, t₀, init, run⟩, h⟩
     have reach : Reachable abi img.relocation size p st' := ⟨st₀, t₀ ** t, init, star_right _ run step rfl⟩
     rcases simulation lib_ok ⟨st₀, t₀, init, run⟩ step h with ⟨s', plus, h'⟩ | ⟨less, e, h'⟩
-    · exact .inl ⟨s', plus, reach, h'⟩
+    · exact .inl ⟨s', plus.imp fun _ _ _ h => ⟨h, h.ahead loaded.outside⟩, reach, h'⟩
     · exact .inr ⟨less, e, reach, h'⟩
 
 end LCC.AArch64.Machine

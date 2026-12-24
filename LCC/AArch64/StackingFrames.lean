@@ -1063,14 +1063,13 @@ theorem match_stacks_type_sp {tge : Mach.genv} {j : Meminj}
       simp only [Mach.parent_sp]
       exact Val.Vptr_has_type _ _
 
-omit [Mach.Origin] in
 /-- The return address carried by a matched target stack is pointer typed. -/
 theorem match_stacks_type_retaddr {tge : Mach.genv} {j : Meminj}
     {cs : List Linear.Stackframe} {cs' : List Mach.Stackframe}
     {sg : Signature} (hstack : match_stacks tge j cs cs' sg) :
     Val.has_type (Mach.parent_ra cs') Tptr := by
   cases hstack with
-  | empty => exact Val.Vnullptr_has_type
+  | empty => exact Mach.Origin.ra_type
   | cons _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ htyRa => exact htyRa
 
 /-! ## Syntactic properties of the translation -/

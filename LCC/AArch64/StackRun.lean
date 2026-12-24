@@ -15,6 +15,8 @@ open Asm Asmgen Smallstep Mach
 
 attribute [local instance] undefinedOrigin
 
+variable [Caller]
+
 /-! ## Return addresses -/
 
 /-- What follows the calls in the code. -/
