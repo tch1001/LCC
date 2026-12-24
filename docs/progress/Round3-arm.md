@@ -7,9 +7,213 @@ file. It covers ARMv6, ARMv7-A, -R and -M, ARM and Thumb,
 both byte orders, and the soft-float and hard-float calling conventions.
 `lcc-arm` compiles preprocessed C files with it. Its object files are equal to
 those of CompCert 3.17, with one known difference (`__builtin_bswap16`).
+Executables can write and read bytes, and the calls are events of the process.
+
+Suspected defects of CompCert 3.17 are under [Upstream findings](#upstream-findings)
+near the end. Nothing was reported to anybody.
 
 The sections are in reverse order: the newest is first, and each describes the
 layer below the one before it.
+
+## 2026-12-24, evening: executables that write and read
+
+An executable may now call `putchar` and `getchar`. Each call is one request
+to the kernel (`write` or `read` of one byte), and it is an event in the trace
+of the process as in the trace of the C program. `lcc-arm -static` writes such
+files; everything else that it refused before it still refuses.
+
+    int putchar(int);    /* writes the low byte; the result is that byte, or -1 */
+    int getchar(void);   /* the next byte of the input, or -1 */
+
+The theorems, all in `LCC/ARM/Machine/HostedExecutable.lean`:
+
+* `Pipeline.hosted_correct` (line 140). If
+  `hostedExecutable o size true s = .ok f` and the kernel starts `f` as
+  `Elf.Started f size start` says, then
+  `BackwardSimulation (A32.status (semantics s.whole)) (conversing o f size s start)`:
+  every behaviour of the process is one that CompCert C allows for the program,
+  with the same calls of `putchar` and `getchar` in the same order and the low
+  byte of the result of `main` as exit status, or continues one in which C goes
+  wrong.
+* `Pipeline.hosted_safe` (line 162): for a program that never goes wrong, the
+  process has only behaviours of the program.
+* `Pipeline.hosted_runnable` (line 150): the form without a check of the stack.
+  Its premise `Runnable` says that `size` bytes of stack are enough.
+* `Pipeline.Units.hosted_correct` (line 212) and `hosted_safe` (line 235): the
+  same for several C files that are compiled one by one. The process behaves
+  as the CompCert C program that they link to.
+
+The C side is `Csem` with `Upper.hosted` as the meaning of external functions
+(`LCC/ARM/Upper/Services.lean`): `putchar` and `getchar` are the only ones that
+can be called, and a call is the event
+`Event_syscall name arguments answer`. The process is `A32.conversing`
+(`Machine/Hosted.lean`, line 237). A step is an instruction that the machine
+fetches from the text, or a step of the kernel at `svc #0` (`Turn`, line 195),
+and the process ends at the `svc` of the start-up code with the exit status in
+R0.
+
+What the theorems assume, in plain words:
+
+1. `Elf.Started`: the kernel puts the segments of the file into memory with
+   their rights, gives a stack of `size` bytes below an aligned stack pointer,
+   and starts at the entry in ARM state. (As before.)
+2. `Kernel` (`Machine/Kernel.lean`, line 41), the model of the two requests.
+   `write` (R7 = 4) with descriptor 1 and count 1 reads one byte at the address
+   in R1, which must be readable, and answers in R0. `read` (R7 = 3) with
+   descriptor 0 and count 1 answers 1 and stores a byte at the address in R1,
+   answers 0 at the end of the input, or answers an error and stores nothing.
+   Nothing else changes, and the kernel answers with numbers (`Numbers`). Any
+   other request has no step: the process of the theorem then stops, and the
+   theorem shows that the compiled program never makes one.
+3. The machine itself: `A32.advance` is what the processor does with a word.
+   This is a model, compared with an emulator (see "Spot check" below).
+4. The front end before CompCert C, the driver and the writing of the file to
+   disk are not verified. The file that the theorem speaks of is the byte
+   array `f`.
+
+Nothing is assumed about the code of `putchar` and `getchar`: it is part of
+the file and of the proof.
+
+### How it is proved
+
+* `Services.lean`: `Service`, with `putchar` and `getchar`: name, signature,
+  what the arguments show in the event, and the result from the answer.
+  `Events.hosted` is the meaning for the assembly languages (`hosted_ok`: it
+  has the properties that the compiler's proofs need), `Upper.hosted` the one
+  for C and the passes above LTL, and `Upper.hosted_agree` says that they are
+  the same.
+* `Kernel.lean`: one routine of 15 words for both functions
+  (`routine nr file buffer`). It saves the byte of a cell, stores the argument
+  there, asks the kernel, takes the result from the cell or from the answer,
+  and puts the old byte back. So memory is as before the call, which is what
+  the semantics of an external call requires. `ask_walk` and `back_walk` run
+  the two halves, `back_keeps` shows that the calling convention is kept.
+* `Hosted.lean`: the library `hosted` puts the routine at the entry of each of
+  the two functions, and `hosted_faithful` proves that it does what the event
+  semantics says. The answer of the kernel is a number, but an external
+  function of CompCert may also answer with the address of a global variable,
+  and its semantics must be receptive to that. So there are two machines:
+  `Typed` admits every answer of type int (an address counts as -1), `Numbers`
+  only numbers. `narrow_backward` goes from the first to the second,
+  `served_backward` from the library function as one step to the instructions
+  and the kernel (a forward simulation with `Rival` as the relation of
+  competing events, turned around with `served_determinate` and
+  `hosted_receptive`), `conversing_backward` to the process with start-up code
+  and exit.
+* `HostedLoader.lean`: `loadHosted` places the routines behind the runtime
+  functions and a cell of 16 bytes at the start of the data. `loadHosted_launch`
+  and `loadHosted_supplied` prove what the simulations need, with the cell
+  writable and outside of the program's variables (`loadHosted_cell`).
+* `HostedExecutable.lean`: the composition with the compiler and the ELF
+  writer. The check that the proof relies on is still made on the finished
+  file.
+
+### A `printf` that the verified compiler compiles
+
+The earlier note expected that `printf` needs definitions of variadic
+functions. It does not, and it could not be had that way:
+
+* In CompCert C a call with more arguments than the type of the function has
+  parameters has no behaviour: `Csem.cast_arguments` (Upper/Csem.lean, line 136)
+  has a rule for the empty list and one for an argument with a parameter. For
+  an external function like `printf` of the C library, C2C gives the call the
+  type of its arguments, so that call has a meaning, but a function *defined*
+  with `...` can only be called with its named parameters. A theorem about the
+  definition of a variadic `printf` would say nothing about any use of it.
+* `__builtin_va_start` is an external function without known meaning. In this
+  lane's semantics it would be an event; the code that `Asmexpand` makes for it
+  is a store. No simulation relates the two, so the expansion can only be
+  "verified" for a semantics in which `va_start` has no behaviour at all.
+
+So the test library (`tests/arm-static/include/start.h`, adapted from lane
+aarch64-back) makes `printf` a macro. `_Generic` puts each argument into a
+structure of an integer, a double and a pointer, and the macro calls a
+function with the format and an array of these. That function is ordinary C on
+`putchar`, compiled with the program by the verified compiler, and the calls
+have a behaviour in CompCert C. The theorem covers the whole of it: there is no
+assumed `printf`. The same header has `puts`, `malloc` on a static array,
+`qsort`, `strlen` and others. (`%p` computes with the address, so the output
+of a program that prints addresses depends on the layout, as it should.)
+
+Definitions of variadic functions stay refused by the verified expansion (5
+programs of `tests/c`). Lane aarch64-back decided the same. What it would
+take to accept them, with a theorem that holds but is empty for calls with
+more arguments: the four words that the prologue pushes
+(`Asmexpand.frameExtra`, modelled in `ExpandFrameProof.savedArgs`) must become
+part of the frame in `Flat`, `OneStack`, `StackNeed`, `FlatSteps` and
+`ExpandedFrame`, where the rule `enter` now has the premise `fixed`.
+
+### Spot check of the foundations
+
+The match between the instruction semantics and the processor is a test, not a
+proof. It was run on two Thumb targets only. Two extensions:
+
+* `tests/arm-semantics.py` in ARM state, which is what the executables use:
+  the targets armv7a-eabi and armv7r-eabihf are new. With `-n 20000 -seed 7`:
+  armv7a-eabihf and armv7a-eabi 18129 instructions of 104 kinds each,
+  armv7r-eabihf the same, armv6-eabi 17571 of 101 kinds. None is wrong. (The
+  rest of the 20000 are forms that the assembler refuses for the target.)
+* `tests/arm-words.py` with `tests/arm/Words.lean` is new and tests the layer
+  below: random *words* run by `A32.advance` and by Unicorn from the same
+  state, compared in registers, flags, D registers and memory. This found one
+  mismatch. The machine executed `mov` and `mvn` words with a nonzero field
+  Rn (162 of 20000 words); the processor does not define them and the
+  emulator refuses them. No theorem was wrong, since the compiler and the
+  runtime routines only make words with Rn = 0, but the model claimed more
+  than it should. `exec` now has no step for them (`Exec.lean`). After the
+  change, 30000 words with `-seed 5` on each of four targets: 24653 agree,
+  none differs, 4823 have no step in the machine (the emulator may run them:
+  the machine knows fewer instructions), 524 touch memory outside of the test.
+
+One fact that the test made visible: the machine has one instruction set for
+all targets. Only the floating-point operations depend on the target.
+
+### Checks
+
+    lake build LCC lcc-arm                       # passes, 4680 jobs
+    lake env lean tests/ARMHosted.lean           # passes
+    COMPCERT_ROOT=... python3 tests/arm-static.py -target armv7a-eabihf,armv7a-eabi,armv6-eabi,armv7r-eabihf \
+        tests/c/*.c tests/arm/{units,division.c,longlong.c,conversions.c} tests/arm-static/{rot13.c,sum.c}
+    COMPCERT_ROOT=... python3 tests/arm-words.py -n 30000 -seed 5
+    COMPCERT_ROOT=... python3 tests/arm-semantics.py -n 20000 -seed 7 -target ...
+
+`tests/ARMHosted.lean` compares the 15 words of the routine with LLVM's
+encodings, runs processes in Lean with an input and compares output and exit
+status on four configurations (an echo in capitals, `putchar(300)` and the end
+of the input, recursion without a stack bound, two linked files, refused
+programs), and prints the axioms of 19 theorems: `propext`,
+`Classical.choice`, `Quot.sound`.
+
+`tests/arm-static.py` now answers `write` and `read` in the emulator as
+`Kernel` says, gives the file `NAME.in` as input, and compares the output and
+the exit status with the same source compiled by clang -O0, or by CompCert
+3.17 where clang refuses the source. 90 programs on four targets, 360 runs:
+
+| result | runs |
+|---|---|
+| pass | 280 |
+| pass, stack assumed (`hosted_runnable`) | 12 |
+| pass, with `tests/arm-static/libc.c` as one more file (`write`, `strlen`) | 12 |
+| undefined (`15_printf`: a `long long` read as `long`) | 4 |
+| refused: variadic definition | 20 |
+| refused: instruction without machine code (volatile access, `clz`, barrier) | 28 |
+| refused: needs `exit` | 4 |
+| fail | 0 |
+
+Before this step 30 of the 84 programs of `tests/c` passed on each target. Now
+70 do, one is accepted but not judged, and 13 are refused.
+
+### Limits
+
+* As before: little-endian, A32 words only, no Thumb, sequential memory, the
+  unverified front end, linking as CompCert C programs.
+* Input and output are one byte per request, on descriptors 0 and 1. There is
+  no `exit`, no file, no heap from the kernel.
+* An error of `write` is the result -1 of `putchar`. Short counts cannot
+  occur with one byte.
+* The 13 refused programs of `tests/c`: 5 define variadic functions, 7 have
+  volatile accesses, `__builtin_clz`/`ctz` or a barrier, for which `lower` has
+  no words yet, and 1 needs `exit`.
 
 ## 2026-12-24: machine words and executables
 
@@ -132,7 +336,7 @@ equal but for `__builtin_bswap16`, 50 refused by both, none differs),
 `arm-semantics.py` on two Thumb targets (35965 instructions, none wrong),
 `arm-smoke.sh` (288 calls) and `specialise.py arm_upper --check`.
 
-### Next steps
+### Next steps (as of that time; steps 1 and 2 are answered in the section above)
 
 1. Input and output of executables: system calls `write` and `read` as external
    functions with events in `Process`, as lane aarch64-back has them, and then a
@@ -236,8 +440,9 @@ an option: the register allocator numbered the halves of a 64-bit value in a
 different order from OCaml's (correct code, other registers), and
 `-fstruct-passing` numbered its new variables from 1, so that a new `_res`
 could be the global variable `_res` of the program (wrong code; lane
-aarch64-front found it first). The ARM copies are corrected by
-`tools/specialise_arm_upper.py`; the x86-64 sources are unchanged.
+elab found it first). The ARM copies are corrected by
+`tools/specialise_arm_upper.py`. (Later the integration lane corrected the
+shared sources themselves, at its commit 261788d.)
 
 `tests/arm-semantics.py` compares the semantics of the instructions, on which
 the theorems rest, with the emulator. `tests/arm/Semantics.lean` makes random
@@ -251,15 +456,13 @@ the frame instructions are left to `arm-run.py`. After the corrections below,
 20000 cases for each of seven targets agree (little and big-endian, ARM and
 Thumb, v6, v7-A, v7-R and v7-M).
 
-### A flag of `cmn` in CompCert 3.17
+### A flag of `cmn`
 
-The test found one error. CompCert's `Asm.v` gives `cmn a, b` the flags of
-`cmp a, -b`. The processor sets others when `b` is 0 (carry) and when `b` is
-0x80000000 (overflow). CompCert never emits `cmn` with these two constants,
-because both are immediates of `cmp`, so its code is right, but the semantics
-is not. Here `Pcmn` has the flags of the addition (`addFlags`, AsmEval.lean), and
-the proof of the conditions needs the reason why the two cases do not occur
-(`addFlags_neg`, ConditionProof.lean).
+The test found one difference, which is in CompCert's `Asm.v` and not in its
+code: see `cmn` under [Upstream findings](#upstream-findings). Here `Pcmn` has
+the flags of the addition (`addFlags`, AsmEval.lean), and the proof of the
+conditions needs the reason why the two cases do not occur (`addFlags_neg`,
+ConditionProof.lean).
 
 ## 2026-12-24: Cminor and RTL
 
@@ -494,10 +697,7 @@ printer:
   which mean what `calls` says, and lose the flags like a call.
 
 `__builtin_bswap16` is `rev` and a shift. With `rev16`, as in CompCert, the
-simulation is false: the semantics takes the argument modulo 2^16, so
-`bswap16(0x10000)` is 0, but `rev16` swaps the bytes of both halfwords and gives
-0x01000000. The C type of the parameter is `unsigned short`, so callers
-normally pass a smaller value, but nothing in Mach says so.
+simulation is false: see [Upstream findings](#upstream-findings).
 
 ### External calls
 
@@ -516,22 +716,11 @@ block has one name; global environments satisfy this (`globalenv_names`),
 CompCert requires it of every symbol environment. A block copy does not cross
 the end of the address space.
 
-### A defect of CompCert 3.17 on armhf
+### Tail calls of variadic functions
 
-    double vf(int n, ...);
-    double f(void) { return vf(1, 2); }
-    double g(void) { return f() + 1.0; }
-
-The Tailcall pass turns the call in `f` into a jump, since the result types of
-`f` and `vf` are equal. A variadic function returns a double in R0 and R1 even
-under the hard-float convention, and expansion adds the copy to D0 after a
-call but not after a tail call. So `f` ends in `b vf`, and `g` reads D0, which
-the convention does not define at that point. (No wrong result was observed:
-both CompCert and clang compute the value in D0 before they move it to R0 and
-R1, so D0 usually still holds it.) The output of an unmodified CompCert 3.17 for
-`armv7a-eabihf` shows this. The proof of CompCert ends before expansion, so
-its theorem is not contradicted. `OneStack.checkInstr` requires equal result
-registers at tail calls.
+`OneStack.checkInstr` requires equal result registers at tail calls. CompCert
+does not: see the variadic tail call under
+[Upstream findings](#upstream-findings).
 
 ### Modules
 
@@ -601,3 +790,76 @@ overlaps of operands and results, block copies of 16 sizes and alignments in sev
 register choices against byte-wise copies, and volatile accesses at five
 kinds of addresses. The exception is negation in Thumb-2, whose text the
 model cannot run.
+
+## Upstream findings
+
+Three suspected defects of CompCert 3.17, all on 32-bit ARM. They are recorded
+here and not pursued: nothing was reported, and no case was built beyond what
+is written. Where LCC had the same behaviour it was kept, except where a proof
+of this lane needed the other one; that is said for each.
+
+### 1. `cmn`: flags in the semantics of the instruction
+
+* Smallest case: the instruction `cmn r0, #0`, or `cmn r0, r1` with R1 = 0 or
+  R1 = 0x80000000. No C program shows it.
+* What CompCert does: `arm/Asm.v` gives `Pcmn r1 so` the flags of the
+  comparison of `r1` with the negated operand (`compare_int rs r1 (Val.neg ...)`),
+  that is, those of `cmp r1, -so`.
+* What is right: the processor sets the flags of the addition `r1 + so`. The two
+  differ in the carry when the operand is 0 (`cmp a, #0` always sets the carry,
+  `a + 0` never), and in the overflow when it is 0x80000000.
+* Consequence: none for the code of CompCert. `Asmgen` emits `cmn` only with a
+  constant whose negation is not an immediate of `cmp`, and both 0 and
+  0x80000000 are. The semantics of the instruction is wrong for an operand
+  that the compiler never uses.
+* Evidence: read off the sources, and the instruction was run in Unicorn by
+  `tests/arm-semantics.py`, which showed the difference to the ported
+  semantics.
+* LCC: `Pcmn` has the flags of the addition here (`addFlags`, AsmEval.lean),
+  because the semantics is compared with the emulator. The compiled code is
+  the same.
+
+### 2. `__builtin_bswap16`: `rev16` for an argument that is not reduced
+
+* Smallest case: the builtin applied to a register that holds 0x10000. In C
+  the parameter has type `unsigned short`, and CompCert C converts the
+  argument, so no C program compiled by CompCert alone was found that shows a
+  wrong result.
+* What CompCert does: `Asmexpand` (arm) emits `rev16 res, arg`, which swaps
+  the bytes of both halfwords: 0x00010000 becomes 0x01000000.
+* What is right by CompCert's own semantics: the builtin takes its argument
+  modulo 2^16 (`Builtins0`), so the result for 0x10000 is 0. `rev16` is right
+  only if the upper half of the register is 0, and nothing in Mach or Asm
+  says that it is.
+* Consequence: the expansion (which CompCert does not verify) does not
+  simulate the builtin for every state. Code could only go wrong where a
+  caller passes an unreduced value, which the calling convention forbids.
+* Evidence: read off the sources (the meaning in `Builtins0`, the instruction
+  in `Asmexpand`), not reproduced as a wrong result. `tests/arm-upstream.py`
+  shows the different instructions of the two compilers (30 pairs).
+* LCC: differs from CompCert on purpose. `lcc-arm` emits `rev` and a shift,
+  because the proof of the expansion (`Expanded.inline_run`) is false
+  otherwise.
+
+### 3. A tail call of a variadic function under the hard-float convention
+
+    double vf(int n, ...);
+    double f(void) { return vf(1, 2); }
+    double g(void) { return f() + 1.0; }
+
+* What CompCert does (`armv7a-eabihf`): the Tailcall pass turns the call in
+  `f` into a jump, since the result types of `f` and `vf` are equal. A variadic
+  function returns a double in R0 and R1 even under the hard-float convention,
+  and `Asmexpand` adds the copy to D0 after a call, but not after a tail call.
+  So `f` ends in `b vf`, and `g` reads D0, which the convention does not define
+  at that point.
+* What is right: no tail call here, or the copy before the return to `g`.
+* Consequence: no wrong result was observed. CompCert and clang both compute
+  the value in D0 before they move it to R0 and R1, so D0 usually still holds
+  it. The proof of CompCert ends before expansion, so its theorem is not
+  contradicted.
+* Evidence: reproduced in the assembly that an unmodified CompCert 3.17
+  writes for `armv7a-eabihf`; not reproduced as a wrong result of a run.
+* LCC: the verified expansion refuses such a function
+  (`OneStack.checkInstr` requires equal result registers at tail calls); the
+  unverified path `-fallback` does what CompCert does.
