@@ -133,14 +133,52 @@ theorem New.kept (h : New w b n m) (hk : Kept b m m₁) : New w b n m₁ where
   room o k p hp := h.room o k p ((hk.perm h.valid).mp hp)
 
 /-- A block that was just made. -/
-theorem New.alloc (h : New w b n m) {k : Int} (ha : Mem.alloc m 0 k = (m₁, c)) : New w c k m₁ where
-  inj := (Kept.fresh ha (.refl c m₁) b).inject w.ren h.inj h.fresh
-  old e he := Mem.valid_block_alloc _ _ _ _ _ ha e (h.old e he)
-  fresh := h.inj.mi_freeblocks c (Mem.fresh_block_alloc _ _ _ _ _ ha)
+theorem New.make (hi : Mem.inject w.map m w.right) (ho : ∀ c, valid_block w.left c → valid_block m c) {k : Int}
+    (ha : Mem.alloc m 0 k = (m₁, c)) : New w c k m₁ where
+  inj := (Kept.fresh ha (.refl c m₁) c).inject w.ren hi (hi.mi_freeblocks c (Mem.fresh_block_alloc _ _ _ _ _ ha))
+  old e he := Mem.valid_block_alloc _ _ _ _ _ ha e (ho e he)
+  fresh := hi.mi_freeblocks c (Mem.fresh_block_alloc _ _ _ _ _ ha)
   valid := Mem.valid_new_block _ _ _ _ _ ha
   room o p' p hp := by
     have := Mem.perm_alloc_inv _ _ _ _ _ ha _ _ _ _ hp
     rwa [if_pos rfl] at this
+
+/-- The object gets the bytes of the new block, on the left. -/
+theorem Twin.world (tw : Twin w a c d n m m') (hk : Kept c w.left m) {a₀ : Block} (ha : w.maps a₀ a)
+    (ho : ∀ o, ¬ (d ≤ o ∧ o < d + n) →
+      ZMap.get o (PMap.get a m'.mem_contents) = ZMap.get o (PMap.get a w.right.mem_contents))
+    (hl : Wrote m a₀ d (Mem.getN n.toNat 0 (PMap.get c m.mem_contents)) m₁) :
+    ∃ u : World, w ≤ u ∧ u.map = w.map ∧ m₁ = u.left ∧ m' = u.right := by
+  have hv : ∀ {e e' d}, w.map e = some (e', d) → valid_block w.left e := fun h => Mem.valid_block_inject_1 h w.inj
+  have hne : ∀ {e e' d}, w.map e = some (e', d) → e ≠ c := fun h he => by rw [he, tw.fresh] at h; contradiction
+  have hperm : ∀ {e e' d}, w.map e = some (e', d) → ∀ {o k p}, perm m₁ e o k p ↔ perm w.left e o k p := by
+    intro e e' d h o k p; exact hl.beside.perm.trans (hk.perm (hv h))
+  refine ⟨⟨w.map, m₁, m', w.ren, w.ren.inject ?_ ?_ ?_ ?_ ?_⟩, ⟨fun h => h, fun h h' => by rw [h] at h'; contradiction,
+    fun h => hl.beside.kept.blocks _ (hk.blocks _ h), fun h => tw.right.kept.blocks _ h, fun _ h => tw.right.perm.mpr h⟩,
+    rfl, rfl, rfl⟩
+  · intro e e' o k p he hp
+    exact tw.right.perm.mpr (by simpa using Mem.perm_inject he w.inj ((hperm he).mp hp))
+  · intro e e' o he hp
+    have hold := w.inj.mi_inj.mi_memval e o e' 0 he ((hperm he).mp hp)
+    rw [Int.add_zero] at hold
+    by_cases hea : e = a₀
+    · subst hea
+      cases ha.symm.trans he
+      rw [hl.contents, PMap.gss, Mem.get_setN_getN]
+      split
+      · have := tw.same (o - d + 0) (by omega) (by omega)
+        rwa [show o - d + 0 + d = o by omega] at this
+      · rw [hk.contents e (hv he) (hne he), ho o (by omega)]; exact hold
+    · rw [hl.contents, PMap.gso _ _ _ _ hea, hk.contents e (hv he) (hne he),
+        tw.right.contents e' fun h => hea (w.ren.inj he (h ▸ ha))]
+      exact hold
+  · intro e he
+    exact w.inj.mi_freeblocks e fun h => he (hl.beside.kept.blocks _ (hk.blocks _ h))
+  · intro e e' d' he
+    exact tw.right.kept.blocks _ (w.inj.mi_mappedblocks e e' d' he)
+  · intro e e' o k p he hp
+    rw [hperm he, hperm he]
+    exact w.inj.mi_perm_inv e o e' 0 k p he (by simpa using tw.right.perm.mp hp)
 
 /-- Nothing is written to it yet. -/
 theorem New.twin (h : New w c n m₁) {k : Int} (ha : Mem.alloc m 0 k = (m₁, c)) (hr : Beside a w.right m') (d : Int) :

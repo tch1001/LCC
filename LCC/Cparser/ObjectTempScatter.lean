@@ -36,7 +36,7 @@ theorem same_map {u v : World} {S : Block → Prop} (h : Into S X v u) (hl : u.l
       exact Mem.valid_block_inject_1 hu u.inj
 
 /-- Reads of the right side that the left side has too. -/
-def Common (w : World) (X X' : Log) : Prop := ∀ r ∈ X', isRead r ∧ ∃ l ∈ X, isRead l ∧ AccessRel w l r
+def Common (w : World) (X X' : Log) : Prop := ∀ r ∈ X', isRead r ∧ ∃ l ∈ X, isRead l ∧ AccessSub w l r
 
 theorem isRead_iff {r : Access} : isRead r ↔ ∃ b lo hi, r = .bytes .read b lo hi := by
   cases r with
@@ -70,18 +70,15 @@ theorem clear_value (T : Target w Γ Γ' x a₀ a) (hm : Mem.inject w.map m w.ri
     have hr' := List.all_eq_true.mp hXr' r hr
     obtain ⟨l, hl, hs⟩ := hX.covers r hr
     refine ⟨hr', l, hl, List.all_eq_true.mp hXr l hl, ?_⟩
-    cases hs with
-    | done => cases hr'
-    | same hs => cases hs with
-      | event => exact .event
-      | bytes hb => exact .bytes (by simpa only [World.maps, hmap] using hb)
+    exact hs.mono fun hb => by simpa only [World.maps, hmap] using hb
   refine ⟨rfl, hXr, v', X', by simpa only [World.rel, hmap] using hval, hcommon, fun m' hr => hsame _ m' hr.held ?_⟩
   rintro c o ⟨lo, hi, hmem, hro⟩ rfl
   obtain ⟨-, l, hl, -, hs⟩ := hcommon _ hmem
   cases hs with
-  | bytes hb =>
+  | bytes hb hk h₁ h₂ =>
     cases w.maps_inj hb T.maps
-    exact (clear_avoids T.others T.strings he _).rvalue _ _ _ hv o ⟨lo, hi, hl, hro⟩
+    cases hk
+    exact (clear_avoids T.others T.strings he _).rvalue _ _ _ hv o ⟨_, _, hl, by omega, by omega⟩
 
 /-! ## One value -/
 
@@ -124,7 +121,7 @@ theorem cast_struct {v v' : Val} {s t : Ctypes.type} (ht : access_mode t = .By_c
 /-- Every access of the right side is a read of the left side, too, or an
     assignment to the part of `a`. -/
 def Spill (w : World) (a : Block) (d n : Int) (X X' : Log) : Prop := ∀ r ∈ X',
-  (isRead r ∧ ∃ l ∈ X, isRead l ∧ AccessRel w l r) ∨
+  (isRead r ∧ ∃ l ∈ X, isRead l ∧ AccessSub w l r) ∨
     ∃ lo hi, r = .bytes .pending a lo hi ∧ d ≤ lo ∧ hi ≤ d + n
 
 theorem Spill.nil : Spill w a d n X [] := fun _ h => nomatch h
@@ -235,7 +232,7 @@ theorem assign_twin (T : Target w Γ Γ' x a₀ a) (new : New w b n m) {s : Ctyp
         exact ⟨⟨halc, halo⟩, by simp [separate, hca]⟩
       · intro r hr
         rcases List.mem_append.mp hr with hr | hr <;> cases List.mem_singleton.mp hr
-        · exact .inl ⟨rfl, _, List.mem_append_left _ (.head _), rfl, .bytes hc⟩
+        · exact .inl ⟨rfl, _, List.mem_append_left _ (.head _), rfl, .same (.bytes hc)⟩
         · exact .inr ⟨_, _, rfl, by omega, by omega⟩
       · rw [he.contents, PMap.gss]
         exact Mem.setN_outside _ _ _ _ (by omega)
@@ -467,7 +464,7 @@ theorem nested_copies (T : Target w Γ Γ' x a₀ a) (new : New w b n m) {r p : 
   rw [hlen] at hacc
   have hvb := new.valid
   have hne : b ≠ c := fun e => Mem.fresh_block_alloc _ _ _ _ _ ha (e ▸ hvb)
-  have newc := new.alloc ha
+  have newc := New.make new.inj new.old ha
   -- the inner literal
   have key := ih newc ho rfl hi
   have hkept := Kept.fresh ha key.kept
@@ -636,12 +633,170 @@ end
 
 /-! ## A step of the initializer -/
 
+theorem spot_reading {N : Names} : ∀ {e : C.exp} {q : Ptrofs}, spot N x e = some q → reading e
+  | .mk (.EVar _) _, _, _ => by simp only [reading]
+  | .mk (.EUnop op e) _, q, h => by
+      cases op with
+      | Odot f =>
+        simp only [spot] at h
+        split at h
+        · rename_i ho _
+          simp only [reading, spot_reading ho, Scalars.unary, Bool.and_self]
+        · contradiction
+      | _ => simp [spot] at h
+  | .mk (.EBinop op e i u) _, q, h => by
+      cases op with
+      | Oindex =>
+        rcases i with ⟨d, ti⟩
+        cases d with
+        | EConst c => cases c with
+          | CInt n k w =>
+            simp only [spot] at h
+            split at h
+            · rename_i ho _ _
+              simp only [reading, spot_reading ho, Scalars.binary, Bool.and_self]
+            · contradiction
+          | _ => simp [spot] at h
+        | _ => simp [spot] at h
+      | _ => simp [spot] at h
+  | .mk (.EConst _) _, _, h | .mk (.ESizeof _) _, _, h | .mk (.EAlignof _) _, _, h
+  | .mk (.ECast _ _) _, _, h | .mk (.EConditional _ _ _) _, _, h | .mk (.ECall _ _) _, _, h
+  | .mk (.ECompound _ _) _, _, h => by simp [spot] at h
+
+/-- If a part of the object is found, so is the object. -/
+theorem spot_root {N : Names} : ∀ {e : C.exp} {q : Ptrofs}, spot N x e = some q → ∀ {r}, Objects.eval Γ m e = some r →
+    ∃ a₀, Γ.find x = some a₀
+  | .mk (.EVar id) _, q, h, r, he => by
+      simp only [spot] at h
+      split at h
+      · rename_i hi
+        rw [beq_iff_eq] at hi
+        simp only [Objects.eval, hi] at he
+        obtain ⟨a, ha, -⟩ := Option.bind_eq_some_iff.mp he
+        exact ⟨a, ha⟩
+      · contradiction
+  | .mk (.EUnop op e) _, q, h, r, he => by
+      cases op with
+      | Odot f =>
+        simp only [spot] at h
+        split at h
+        · rename_i ho _
+          simp only [Objects.eval] at he
+          obtain ⟨_, _, he⟩ := Option.bind_eq_some_iff.mp he
+          obtain ⟨_, he, -⟩ := Option.bind_eq_some_iff.mp he
+          exact spot_root ho he
+        · contradiction
+      | _ => simp [spot] at h
+  | .mk (.EBinop op e i u) _, q, h, r, he => by
+      cases op with
+      | Oindex =>
+        rcases i with ⟨d, ti⟩
+        cases d with
+        | EConst c => cases c with
+          | CInt n k w =>
+            simp only [spot] at h
+            split at h
+            · rename_i ho _ _
+              rw [Objects.eval] at he
+              obtain ⟨_, _, he⟩ := Option.bind_eq_some_iff.mp he
+              obtain ⟨_, _, he⟩ := Option.bind_eq_some_iff.mp he
+              obtain ⟨_, he, -⟩ := Option.bind_eq_some_iff.mp he
+              obtain ⟨_, he, -⟩ := Option.bind_eq_some_iff.mp he
+              exact spot_root ho he
+            · contradiction
+          | _ => simp [spot] at h
+        | _ => simp [spot] at h
+      | _ => simp [spot] at h
+  | .mk (.EConst _) _, _, h, _, _ | .mk (.ESizeof _) _, _, h, _, _ | .mk (.EAlignof _) _, _, h, _, _
+  | .mk (.ECast _ _) _, _, h, _, _ | .mk (.EConditional _ _ _) _, _, h, _, _ | .mk (.ECall _ _) _, _, h, _, _
+  | .mk (.ECompound _ _) _, _, h, _, _ => by simp [spot] at h
+
 /-- The assignments of `scatter` do what the assignment of the literal does. -/
 theorem scatter_world (h : CtxT w Γ Γ') (hv : ∀ i c, i ≠ x → Γ.find i = some c → Γ.find x ≠ some c)
     (hl : ∀ l c, Γ.layout.literal l = some c → Γ.find x ≠ some c) {e : C.exp} {es : List C.exp}
     (hs : scatter Γ.names x e = some es) {v : Val} (he : value Γ w.left e = some (v, m₁, X)) :
     ∃ m₁' X', Objects.perform Γ' es w.right = some ((), m₁', X') ∧ ∃ u : World, w ≤ u ∧ u.map = w.map ∧
       m₁ = u.left ∧ m₁' = u.right ∧ LogSub no u X X' := by
-  sorry
+  unfold scatter at hs
+  split at hs
+  case h_2 => cases hs
+  rename_i p t i tu u te
+  split at hs
+  case isFalse => cases hs
+  rename_i hc
+  simp only [Bool.and_eq_true, beq_iff_eq] at hc
+  obtain ⟨⟨hty, hrec⟩, hal⟩ := hc
+  unfold laid at hal
+  split at hal
+  case h_2 => cases hal
+  rename_i s o hs₁ ho
+  rw [hs₁] at hty
+  have hac := (isRecord_iff hs₁).mp hrec
+  simp only [aligned, hac, Bool.and_eq_true, decide_eq_true_eq] at hal
+  -- the parts of the left run
+  simp only [value, eval] at he
+  obtain ⟨t₀, -, he⟩ := Option.bind_eq_some_iff.mp he
+  obtain ⟨⟨j, _, Y⟩, h₁, he⟩ := Option.bind_eq_some_iff.mp he
+  obtain ⟨s', hs', h₁⟩ := Option.bind_eq_some_iff.mp h₁
+  obtain ⟨tc, htc, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+  cases hty.trans hs'
+  rw [eval_reading (spot_reading ho)] at h₁
+  obtain ⟨a₀, hx⟩ : ∃ a₀, Γ.find x = some a₀ := by
+    cases hp : Objects.eval Γ w.left p with
+    | none => rw [hp] at h₁; cases h₁
+    | some r => exact spot_root ho hp
+  rw [spot_eval hx ho] at h₁
+  obtain ⟨v₀, m₃, Y₀, v₁, Z, hv₀, hcast, hassign, -, rfl, rfl⟩ := assign_iff.mp h₁
+  cases he
+  obtain ⟨rfl, hac'⟩ := cast_struct hac hcast
+  obtain ⟨⟨j, _, V⟩, hj, hv₀⟩ := Option.bind_eq_some_iff.mp hv₀
+  simp only [hs₁, Option.bind_eq_bind, Option.bind_some] at hj
+  cases ha : Mem.alloc w.left 0 (Γ.names.size s) with
+  | mk mA c =>
+  rw [ha] at hj
+  obtain ⟨⟨_, mB, W⟩, hi, hj⟩ := Option.bind_eq_some_iff.mp hj
+  cases hj
+  simp only [fetch, hac', Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hv₀
+  obtain ⟨rfl, rfl, rfl⟩ := hv₀
+  simp only [assign, hac] at hassign
+  obtain ⟨_, -, hassign⟩ := Option.bind_eq_some_iff.mp hassign
+  obtain ⟨bytes, hld, hassign⟩ := Option.bind_eq_some_iff.mp hassign
+  obtain ⟨m₄, hst, hassign⟩ := Option.bind_eq_some_iff.mp hassign
+  cases hassign
+  -- the right side
+  obtain ⟨a, hx', hmaps⟩ := h.find x a₀ hx
+  have T : Target w Γ Γ' x a₀ a :=
+    ⟨h, hmaps, hx, hx', fun i c hi hc e => hv i c hi hc (e ▸ hx), fun l c hc e => hl l c hc (e ▸ hx)⟩
+  have new := New.make w.inj (fun _ h => h) ha
+  have key := spread_copies T i ho rfl new hs hi
+  have hkept := Kept.fresh ha key.kept
+  have hvalid := Mem.valid_block_inject_1 hmaps w.inj
+  have hlen := Mem.loadbytes_length _ _ _ _ _ hld
+  have hacc := Mem.storebytes_range_perm _ _ _ _ _ hst
+  rw [hlen] at hacc
+  have hopen : Open w a (POfs.unsigned o) (Γ.names.size s) := fun i h₁ h₂ => by
+    have := ((hkept a₀).perm hvalid).mp (hacc i ⟨h₁, by change i < _ + ((Γ.names.size s).toNat : Int); omega⟩)
+    simpa using Mem.perm_inject hmaps w.inj this
+  obtain ⟨m₁', X', hrun, htwin, hspill, hout⟩ := key.run hopen w.right (new.twin ha (.refl a w.right) _)
+  have hbytes : bytes = Mem.getN (Γ.names.size s).toNat 0 (PMap.get c mB.mem_contents) := by
+    unfold Mem.loadbytes at hld
+    split at hld
+    · cases hld; rfl
+    · contradiction
+  rw [hbytes] at hst
+  obtain ⟨u, hu, hmap, hl₁, hr₁⟩ := htwin.world (hkept c) hmaps hout (Mem.storebytes_wrote hst)
+  refine ⟨m₁', X', hrun, u, hu, hmap, hl₁, hr₁, ⟨fun r hr => .inl ?_, ?_⟩⟩
+  · rcases hspill r hr with ⟨hread, l, hl, hlr, hs⟩ | ⟨lo, hi, rfl, h₁, h₂⟩
+    · refine ⟨l, List.mem_append_left _ (List.mem_append_left _ (.tail _ (List.mem_append_left _
+        (List.mem_map.mpr ⟨l, hl, ?_⟩)))), hs.mono fun hb => by simpa only [World.maps, hmap] using hb⟩
+      obtain ⟨_, _, _, rfl⟩ := isRead_iff.mp hlr; rfl
+    · refine ⟨.bytes .pending a₀ (POfs.unsigned o) (POfs.unsigned o + Γ.names.size s), ?_,
+        .bytes (by simpa only [World.maps, hmap] using hmaps) (.same _) h₁ h₂⟩
+      exact List.mem_append_left _ (List.mem_append_right _ (List.mem_append_right _ (.head _)))
+  · rw [hspill.quiet]
+    symm
+    show events (((settle W ++ _) ++ (_ ++ _)) ++ _) = []
+    rw [events_append, events_append, events_append, events_settle, key.quiet]
+    rfl
 
 end LCC.Cparser.CSemantics.Objects.Temp

@@ -140,12 +140,16 @@ def spreadFields (x : Nat) (r p : C.exp) : List (C.field × C.init) → Option (
 termination_by structural fs => fs
 end
 
+/-- The part `p` of `x` has a place for the type `t`. -/
+def laid (x : Nat) (p : C.exp) (t : C.typ) : Bool :=
+  match N.type t, spot N x p with
+  | some s, some o => aligned N s o
+  | _, _ => false
+
 /-- The assignments for a step that sets a part of `x` to a literal. -/
 def scatter (x : Nat) : C.exp → Option (List C.exp)
   | .mk (.EBinop .Oassign p (.mk (.ECompound t i) _) _) _ =>
-      if N.type t == N.type p.etyp && isRecord N t && (match N.type t, spot N x p with
-          | some s, some o => aligned N s o
-          | _, _ => false) then
+      if N.type t == N.type p.etyp && isRecord N t && laid N x p t then
         spread N x p (.mk (.EVar origin) t) i
       else none
   | _ => none
