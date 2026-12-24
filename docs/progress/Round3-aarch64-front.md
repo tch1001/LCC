@@ -81,13 +81,16 @@ the same cases with the same guards in the same order of priority.
 | `Stacklayout.lean` | `aarch64/Stacklayout.v` | read | same `make_env` |
 | `Builtins.lean`, `Events.lean` | `aarch64/Builtins1.v`, `common/Builtins0.v` | read | same; of the standard builtins only `fsqrt` depends on the NaN rules, and has the AArch64 ones |
 | `Cparser/Machine.lean` | `cparser/Machine.ml`, `aarch64/CBuiltins.ml`, `aarch64/Machregsaux.ml`, `driver/Frontend.ml` | read | same sizes, `char` unsigned on Linux and signed on macOS, `wchar_t`, `va_list`, builtin functions. **Difference:** the dummy types `__int128_t` and `__uint128_t` that upstream declares on macOS for the system's headers are missing, since the shared pre-parser knows one builtin type name. A header that uses them is a syntax error here. Not fixed: the pre-parser and its proofs belong to the x86-64 compiler |
+| `Asm.lean`, `AsmAux.lean`, `AsmMove.lean`, `AsmSemantics.lean`, `AsmStep.lean` (round 2) | `aarch64/Asm.v` | read | same instructions, `exec_instr` case by case, `eval_testcond`, addressing, comparisons, the frame pseudo-instructions, the three step rules, initial and final states. Written differently: `movz`, `movn` and `movk` carry a 16-bit literal and a natural position instead of two integers, with the same value for what Asmgen emits; `symbol_low`, `symbol_high` and their axiom are the structure `Asm.Relocation`; the ABI is an argument |
 | `Pipeline.symbols` | `aarch64/extractionMachdep.v` | read | `symbol_is_relocatable` is `C2C.atom_is_external` on macOS and `atom_needs_GOT_access` on Linux; `symbol_is_aligned` is `C2C.atom_is_aligned` |
 | generated modules | `backend/*.v`, `cfrontend/*.v` | `tools/specialise.py aarch64 --check`, and every edit of `tools/specialise_aarch64.py` read | the copies are the x86-64 files with the listed edits. Nothing in `LCC/AArch64` is `partial`, `unsafe`, `implemented_by` or `extern`; the three `csimp` rules have proofs |
 
 No other difference was found, and nothing had to be fixed in the
-definitions. The assembly language and Asmgen were not read again here: they
-are of round 2 and lane aarch64-back, and the printed text of 301 C files is
-compared with upstream below.
+definitions. Asmgen was not read again: what it means is fixed by its proof
+against the assembly semantics above, and what it emits is compared with
+upstream on 301 C files below. The shared libraries (values, memory, events,
+global environments, small-step semantics) are those of the x86-64 compiler
+and were not read here either.
 
 What the theorems take as parameters, and what is validated:
 
