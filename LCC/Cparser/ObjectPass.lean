@@ -133,13 +133,46 @@ def site (k : Nat) : C.ident := ⟨"_res", base + k⟩
 def withResult (k : Nat) (t : C.typ) (f : C.exp) (as : List C.exp) : C.exp :=
   .mk (.ECall f (.mk (.EUnop .Oaddrof (.mk (.EVar (site base k)) t)) (.TPtr t []) :: as)) (.TVoid [])
 
+/-- The last operand of the commas is a call with a structure result. -/
+def ends : C.exp → Bool
+  | .mk (.EBinop .Ocomma _ b _) _ => ends b
+  | e => isResult N e
+
 /-- Without the value of the result. -/
-def effect (e e' : C.exp) : C.exp :=
-  if isResult N e then
-    match e' with
-    | .mk (.EBinop .Ocomma c _ _) _ => c
-    | e' => e'
-  else e'
+def effect : C.exp → C.exp → C.exp
+  | .mk (.EBinop .Ocomma _ b _) _, e' =>
+      if ends N b then
+        match e' with
+        | .mk (.EBinop .Ocomma a' b' _) _ =>
+            .mk (.EBinop .Ocomma a' (effect b b') (.TVoid [])) (.TVoid [])
+        | e' => e'
+      else e'
+  | e, e' =>
+      if isResult N e then
+        match e' with
+        | .mk (.EBinop .Ocomma c _ _) _ => c
+        | e' => e'
+      else e'
+
+/-- An expression that `effect` does not change. -/
+theorem effect_same {N : Names} {e : C.exp} (h : ends N e = false) (e' : C.exp) : effect N e e' = e' := by
+  unfold effect
+  split
+  · simp only [ends] at h; simp only [h, Bool.false_eq_true, if_false]
+  · rename_i hn
+    have : isResult N e = false := by
+      unfold ends at h
+      split at h
+      · exact absurd rfl (hn _ _ _ _)
+      · exact h
+    simp only [this, Bool.false_eq_true, if_false]
+
+theorem effect_result {N : Names} {e : C.exp} (h : isResult N e) (c x : C.exp) (u t : C.typ) :
+    effect N e (.mk (.EBinop .Ocomma c x u) t) = c := by
+  unfold effect
+  split
+  · cases h
+  · simp only [h, if_true]
 
 /-- The stamp of the first new object. If `late` holds, the pass uses that calls
     are local: they change memory only where their log says so. -/
