@@ -21,7 +21,7 @@ open Scalars (machineType)
     definition. The scope is that of the initializer. -/
 inductive Object where
   | function (d : Function)
-  | variable (s : Symbol) (t : Ty) (const : Bool) (init : init_expression) (ρ : Scope)
+  | variable (s : Symbol) (t : Ty) (c : Quals) (init : init_expression) (ρ : Scope)
   | external (x : String) (t : Ty)
 
 def Object.symbol : Object → Symbol
@@ -73,7 +73,8 @@ def declaresFunction : decl_type → Bool
 
 /-- One declared name. An object is defined unless it is extern. An
     initializer is evaluated in the scope of the new name. The name of a
-    typedef or prototype with a type outside the fragment is unknown. -/
+    typedef or prototype with a type outside the fragment is unknown. No
+    object may be volatile, since its value is up to the environment. -/
 def Table.name (s : Specifier) (T : Table) : init_name → Option Table
   | .Init_name (.Name x d as _) i => do
       let hidden := if s.storage = .static then x :: T.hidden else T.hidden
@@ -96,8 +97,10 @@ def Table.name (s : Specifier) (T : Table) : init_name → Option Table
             guard (isBare i)
             let prototypes := if isFunction t then T.prototypes ++ [(x, t)] else T.prototypes
             return { T with scope := ρ, hidden, prototypes }
-          else return { T with
-            scope := ρ, hidden, objects := T.objects ++ [.variable (.file x) t c i ρ] }
+          else
+            guard (!c.volatile)
+            return { T with
+              scope := ρ, hidden, objects := T.objects ++ [.variable (.file x) t c i ρ] }
 
 /-- The parameters of the function that a declarator declares. -/
 def definedParams : decl_type → Option (List parameter)
@@ -168,7 +171,7 @@ def enterParams (ρ : Scope) : List (Option String × Ty) → Option Scope
     static variable, or the definition of a structure. -/
 def Local.object (f : String) (l : Local) : Option Object :=
   match l.life with
-  | .static => some (.variable (.block f l.index) l.type l.const l.init l.scope)
+  | .static => some (.variable (.block f l.index) l.type l.quals l.init l.scope)
   | _ => none
 
 def Local.definition (l : Local) : Option Ctypes.composite_definition :=
@@ -438,7 +441,7 @@ def Object.literals (ce : Ctypes.composite_env) : Object → List C.constant
 /-- The size of a definition and its permission during the execution. -/
 def Object.extent (ce : Ctypes.composite_env) : Object → Int × Permission
   | .function _ | .external .. => (1, .Nonempty)
-  | .variable _ t c _ _ => (Ctypes.sizeof ce t, if c then .Readable else .Writable)
+  | .variable _ t c _ _ => (Ctypes.sizeof ce t, if c.const then .Readable else .Writable)
 
 /-- Run the initializers. No function can be called here. -/
 def setUp (Γ : Ctx) : List Object → Mem → Option Mem
