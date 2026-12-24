@@ -1260,7 +1260,7 @@ theorem undef_regs_type (ty : Typ) (l : loc) (rl : List mreg)
 
 section Operational
 
-variable [ExternalCalls]
+variable [ExternalCalls] [Mach.Origin]
 
 /-- Correctness of the recursive callee-save store sequence. -/
 theorem save_callee_save_rec_correct
@@ -1485,7 +1485,7 @@ theorem simplify_store_destroyed (chunk : MemoryChunk) (addr : Addressing) :
 
 section Operational
 
-variable [ExternalCalls]
+variable [ExternalCalls] [Mach.Origin]
 
 /-- Correctness of frame allocation, link/return-address stores, and the
 callee-save prologue. -/
@@ -1850,7 +1850,7 @@ end Operational
 
 section Operational
 
-variable [ExternalCalls]
+variable [ExternalCalls] [Mach.Origin]
 
 /-- Correctness of the complete callee-save sequence emitted at function
 entry. -/
@@ -1947,7 +1947,7 @@ def agree_unused (f : Linear.Function) (j : Meminj)
 
 section Operational
 
-variable [ExternalCalls]
+variable [ExternalCalls] [Mach.Origin]
 
 /-- Correctness of the recursive callee-save reload sequence. -/
 theorem restore_callee_save_rec_correct
@@ -2172,6 +2172,18 @@ end Operational
 
 /-! ## Call-stack invariants -/
 
+variable [Mach.Origin]
+
+/-- What the frame of `f` keeps as the return address of its caller. -/
+abbrev retaddr (f : Linear.Function) (cs' : List Mach.Stackframe) : Val :=
+  Mach.Origin.saved (Stacklayout.make_env (Bounds.function_bounds f)).fe_size
+    (Mach.parent_ra cs')
+
+theorem retaddr_eq {f : Linear.Function} {tf : Mach.Function}
+    (h : Stacking.transf_function f = .ok tf) (cs' : List Mach.Stackframe) :
+    Mach.Origin.saved tf.fn_stacksize (Mach.parent_ra cs') = retaddr f cs' := by
+  rw [unfold_transf_function h]
+
 /-- The separating assertion describing all activation records represented by
 the source and target call stacks. -/
 def stack_contents (j : Meminj) :
@@ -2181,7 +2193,7 @@ def stack_contents (j : Meminj) :
       .Stackframe _ (.Vptr sp' _) _ _ :: cs' =>
       sepconj
         (frame_contents f j sp' ls (Linear.parent_locset cs)
-          (Mach.parent_sp cs') (Mach.parent_ra cs'))
+          (Mach.parent_sp cs') (retaddr f cs'))
         (stack_contents j cs cs')
   | _, _ => pure False
 
@@ -2241,25 +2253,25 @@ theorem stack_contents_change_meminj {m : Mem} {j j' : Meminj}
                         (sep_assoc_imp₁
                           (frame_contents f j sp' ls
                             (Linear.parent_locset cs)
-                            (Mach.parent_sp cs') (Mach.parent_ra cs'))
+                            (Mach.parent_sp cs') (retaddr f cs'))
                           (stack_contents j cs cs') P) h
                       have hframe := frame_contents_incr hassoc hincr
                       have hswap := (sep_swap
                         (frame_contents f j' sp' ls
                           (Linear.parent_locset cs)
-                          (Mach.parent_sp cs') (Mach.parent_ra cs'))
+                          (Mach.parent_sp cs') (retaddr f cs'))
                         (stack_contents j cs cs') P).1.1 m hframe
                       have htail := ih hswap
                       have hswap' := (sep_swap
                         (stack_contents j' cs cs')
                         (frame_contents f j' sp' ls
                           (Linear.parent_locset cs)
-                          (Mach.parent_sp cs') (Mach.parent_ra cs')) P).1.1 m htail
+                          (Mach.parent_sp cs') (retaddr f cs')) P).1.1 m htail
                       exact m_pred_morph_imp
                         (sep_assoc_imp₂
                           (frame_contents f j' sp' ls
                             (Linear.parent_locset cs)
-                            (Mach.parent_sp cs') (Mach.parent_ra cs'))
+                            (Mach.parent_sp cs') (retaddr f cs'))
                           (stack_contents j' cs cs') P) hswap'
                   | _ => exact h
 
@@ -2299,7 +2311,7 @@ theorem match_stacks_type_sp {tge : Mach.genv} {j : Meminj}
     {sg : Signature} (hstack : match_stacks tge j cs cs' sg) :
     Val.has_type (Mach.parent_sp cs') Tptr := by
   cases hstack with
-  | empty => exact Val.Vnullptr_has_type
+  | empty => exact Mach.Origin.sp_type
   | cons =>
       simp only [Mach.parent_sp]
       exact Val.Vptr_has_type _ _
@@ -2987,7 +2999,7 @@ inductive match_states : Linear.State → Mach.State → Prop where
       (htail : c <:+ f.fn_code)
       (hsep : (sepconj
         (frame_contents f j sp' ls (Linear.parent_locset cs)
-          (Mach.parent_sp cs') (Mach.parent_ra cs'))
+          (Mach.parent_sp cs') (retaddr f cs'))
         (sepconj (stack_contents j cs cs')
           (sepconj (minjection j m)
             (globalenv_inject (ge prog) j)))).m_pred m') :
@@ -3536,12 +3548,12 @@ private theorem simulate_Lgetstack_incoming [ExternalCalls]
             sep_proj1 (sep_proj2 hsep)
           have hcallerPred : (frame_contents caller j csp' cls
               (Linear.parent_locset rest) (Mach.parent_sp rest')
-              (Mach.parent_ra rest')).m_pred m' := by
+              (retaddr caller rest')).m_pred m' := by
             exact sep_proj1 (by simpa [stack_contents] using hstackPred)
           have hcallerSep : (sepconj
               (frame_contents caller j csp' cls
                 (Linear.parent_locset rest) (Mach.parent_sp rest')
-                (Mach.parent_ra rest'))
+                (retaddr caller rest'))
               (pure True)).m_pred m' :=
             ⟨hcallerPred, True.intro, fun _ _ _ hfalse => hfalse.elim⟩
           obtain ⟨v, hload, hinjCaller⟩ := frame_get_outgoing hcallerSep
@@ -3856,7 +3868,7 @@ private theorem simulate_Lstore [ExternalCalls]
           (symbols_preserved prog tprog TRANSF)]
         exact haddrShift
       let frameA := frame_contents f j sp' ls (Linear.parent_locset cs)
-        (Mach.parent_sp cs') (Mach.parent_ra cs')
+        (Mach.parent_sp cs') (retaddr f cs')
       have hswap := (sep_swap3 frameA (stack_contents j cs cs')
         (minjection j m) (globalenv_inject (ge prog) j)).1.1 m' hsep
       obtain ⟨m₁', hstore', hsepSwap⟩ := storev_parallel_rule hswap hstore
@@ -3952,7 +3964,7 @@ private theorem simulate_Lcall [ExternalCalls]
             apply m_pred_morph_imp
               (sep_assoc_imp₂
                 (frame_contents f j sp' ls (Linear.parent_locset cs)
-                  (Mach.parent_sp cs') (Mach.parent_ra cs'))
+                  (Mach.parent_sp cs') (retaddr f cs'))
                 (stack_contents j cs cs')
                 (sepconj (minjection j m) (globalenv_inject (ge prog) j)))
             exact hsep)
@@ -3977,7 +3989,7 @@ private theorem simulate_Lreturn [ExternalCalls]
       hagregs haglocs hinjsp htail hsep =>
       let fe := Stacklayout.make_env (Bounds.function_bounds f)
       let frameA := frame_contents f j sp' ls (Linear.parent_locset cs)
-        (Mach.parent_sp cs') (Mach.parent_ra cs')
+        (Mach.parent_sp cs') (retaddr f cs')
       have hsepEp := (sep_swap23 frameA (stack_contents j cs cs')
         (minjection j m) (globalenv_inject (ge prog) j)).1.1 m' hsep
       obtain ⟨rs₁, m₁', hlink, hra, hfree', hrestore, hagregs', hcallee,
@@ -3988,7 +4000,7 @@ private theorem simulate_Lreturn [ExternalCalls]
             (.Mreturn :: Stacking.transl_code fe c) rs₁ m') E0
           (.Returnstate cs' rs₁ m₁') :=
         .exec_Mreturn cs' fb sp' POfs.zero (Stacking.transl_code fe c)
-          rs₁ m' tf m₁' hfind hlink hra hfree'
+          rs₁ m' tf m₁' hfind hlink (hra.trans (congrArg some (retaddr_eq htrans cs').symm)) hfree'
       have hplus : Smallstep.Plus (Mach.Step return_address_offset)
           (tge tprog)
           (.State cs' fb (.Vptr sp' POfs.zero)
@@ -4032,7 +4044,7 @@ private theorem simulate_Ltailcall [ExternalCalls]
       let fe := Stacklayout.make_env (Bounds.function_bounds f)
       let returnedLs := LTL.return_regs (Linear.parent_locset cs) ls
       let frameA := frame_contents f j sp' ls (Linear.parent_locset cs)
-        (Mach.parent_sp cs') (Mach.parent_ra cs')
+        (Mach.parent_sp cs') (retaddr f cs')
       have hsepEp := (sep_swap23 frameA (stack_contents j cs cs')
         (minjection j m) (globalenv_inject (ge prog) j)).1.1 m' hsep
       obtain ⟨rs₁, m₁', hlink, hra, hfree', hrestore, hagregs', hcallee,
@@ -4047,7 +4059,7 @@ private theorem simulate_Ltailcall [ExternalCalls]
           (.Callstate cs' targetFb rs₁ m₁') :=
         .exec_Mtailcall cs' fb sp' POfs.zero sig ros
           (Stacking.transl_code fe c) rs₁ m' tf targetFb m₁'
-          hros hfind hlink hra hfree'
+          hros hfind hlink (hra.trans (congrArg some (retaddr_eq htrans cs').symm)) hfree'
       have hplus : Smallstep.Plus (Mach.Step return_address_offset)
           (tge tprog)
           (.State cs' fb (.Vptr sp' POfs.zero)
@@ -4098,7 +4110,7 @@ private theorem simulate_Lbuiltin [ExternalCalls]
       hagregs haglocs hinjsp htail hsep =>
       let fe := Stacklayout.make_env (Bounds.function_bounds f)
       let frameA := frame_contents f j sp' ls (Linear.parent_locset cs)
-        (Mach.parent_sp cs') (Mach.parent_ra cs')
+        (Mach.parent_sp cs') (retaddr f cs')
       let stackA := stack_contents j cs cs'
       let minjA := minjection j m
       let globalA := globalenv_inject (ge prog) j
@@ -4181,7 +4193,7 @@ private theorem simulate_Lbuiltin [ExternalCalls]
       have hsepSwap := (sep_swap
         (frame_contents f j' sp'
           (Locmap.setres res vres (LTL.undef_regs destroyed ls))
-          (Linear.parent_locset cs) (Mach.parent_sp cs') (Mach.parent_ra cs'))
+          (Linear.parent_locset cs) (Mach.parent_sp cs') (retaddr f cs'))
         stackA
         (sepconj (minjection j' m₁) (globalenv_inject (ge prog) j'))).1.1
           m₁' hsepFrameRes
@@ -4189,7 +4201,7 @@ private theorem simulate_Lbuiltin [ExternalCalls]
       have hsepFinal := (sep_swap (stack_contents j' cs cs')
         (frame_contents f j' sp'
           (Locmap.setres res vres (LTL.undef_regs destroyed ls))
-          (Linear.parent_locset cs) (Mach.parent_sp cs') (Mach.parent_ra cs'))
+          (Linear.parent_locset cs) (Mach.parent_sp cs') (retaddr f cs'))
         (sepconj (minjection j' m₁) (globalenv_inject (ge prog) j'))).1.1
           m₁' hsepStack
       refine ⟨.State cs' fb (.Vptr sp' POfs.zero)
@@ -4246,10 +4258,11 @@ private theorem simulate_function_internal [ExternalCalls]
                 stackA) hsepComm
           obtain ⟨j', rs', m₁', sp', m₂', m₃', m₄', halloc', hlink,
               hra, hsave, hagregs', haglocs', hsep', hinjsp, hincr⟩ :=
-            function_prologue_correct return_address_offset (ge prog)
+            function_prologue_correct (ra := retaddr f cs') return_address_offset (ge prog)
               (tge tprog) htf hagregs hwtagree.1 hwtagree.2
               (Lineartyping.wt_callstate_wt_regs hwt) rfl rfl halloc
-              (match_stacks_type_sp hstacks) (match_stacks_type_retaddr hstacks)
+              (match_stacks_type_sp hstacks)
+              (Mach.Origin.saved_type _ _ (match_stacks_type_retaddr hstacks))
               hsepPrologue
           have htfShape := unfold_transf_function htf
           have hentry : Mach.Step return_address_offset (tge tprog)
@@ -4258,7 +4271,7 @@ private theorem simulate_function_internal [ExternalCalls]
                 (Mach.undef_regs destroyed_at_function_entry rs) m₃') :=
             .exec_function_internal cs' fb rs m' tf m₁' m₂' m₃' sp'
               (Mach.undef_regs destroyed_at_function_entry rs) hfind halloc'
-              hlink hra rfl
+              hlink (by rw [retaddr_eq htf]; exact hra) rfl
           have hsave' : Smallstep.Star (Mach.Step return_address_offset)
               (tge tprog)
               (.State cs' fb (.Vptr sp' POfs.zero) tf.fn_code
@@ -4276,7 +4289,7 @@ private theorem simulate_function_internal [ExternalCalls]
               (frame_contents f j' sp'
                 (LTL.undef_regs destroyed_at_function_entry (LTL.call_regs ls))
                 (Linear.parent_locset cs) (Mach.parent_sp cs')
-                (Mach.parent_ra cs'))
+                (retaddr f cs'))
               (sepconj (minjection j' m₁)
                 (sepconj stackA (globalenv_inject (ge prog) j')))).m_pred m₄' := by
             apply m_pred_morph_imp
@@ -4288,7 +4301,7 @@ private theorem simulate_function_internal [ExternalCalls]
               (frame_contents f j' sp'
                 (LTL.undef_regs destroyed_at_function_entry (LTL.call_regs ls))
                 (Linear.parent_locset cs) (Mach.parent_sp cs')
-                (Mach.parent_ra cs'))
+                (retaddr f cs'))
               (sepconj stackA
                 (sepconj (minjection j' m₁)
                   (globalenv_inject (ge prog) j')))).m_pred m₄' := by
@@ -4301,7 +4314,7 @@ private theorem simulate_function_internal [ExternalCalls]
             (frame_contents f j' sp'
               (LTL.undef_regs destroyed_at_function_entry (LTL.call_regs ls))
               (Linear.parent_locset cs) (Mach.parent_sp cs')
-              (Mach.parent_ra cs'))
+              (retaddr f cs'))
             stackA
             (sepconj (minjection j' m₁) (globalenv_inject (ge prog) j'))).1.1
               m₄' hsepStackFront
@@ -4310,7 +4323,7 @@ private theorem simulate_function_internal [ExternalCalls]
             (frame_contents f j' sp'
               (LTL.undef_regs destroyed_at_function_entry (LTL.call_regs ls))
               (Linear.parent_locset cs) (Mach.parent_sp cs')
-              (Mach.parent_ra cs'))
+              (retaddr f cs'))
             (sepconj (minjection j' m₁) (globalenv_inject (ge prog) j'))).1.1
               m₄' hsepStackNew
           exact ⟨.State cs' fb (.Vptr sp' POfs.zero)
@@ -4424,7 +4437,7 @@ private theorem simulate_return [ExternalCalls]
           have hsepOrdered := m_pred_morph_imp
             (sep_assoc_imp₁
               (frame_contents f j sp' ls₀ (Linear.parent_locset cs)
-                (Mach.parent_sp cs') (Mach.parent_ra cs'))
+                (Mach.parent_sp cs') (retaddr f cs'))
               (stack_contents j cs cs')
               (sepconj (minjection j m) (globalenv_inject (ge prog) j))) hsep
           have hsep' := frame_contents_exten
