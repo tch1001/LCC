@@ -31,8 +31,8 @@ if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 20 24 26 29 32 34 \
   tests/binary/jump_calls.c -run 10 11 12 21 -run-image 09 31 tests/binary/moves.c \
   tests/binary/padding.c \
   -print 14 15 48 56 59 64 69 73 83 84 tests/binary/heap.c \
-  -run-print 27 30 36 52 53 55 58 70 71 74 77 78 79 81 \
-  tests/binary/unsigned_long.c -write tests/binary/strings.c -static 37 38 40 41 42 43 47 60 \
+  -run-print 27 30 36 52 53 55 58 68 70 71 74 77 78 79 81 \
+  tests/binary/unsigned_long.c -write tests/binary/strings.c tests/binary/declared.c -static 37 38 40 41 42 43 47 60 \
   -refused tests/binary/jump_upper.c \
   -unsafe tests/binary/overflow.c; fi
 lake env lean tests/BinaryCalls.lean

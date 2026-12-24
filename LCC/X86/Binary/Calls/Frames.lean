@@ -86,6 +86,8 @@ structure Env.Good (E : Env) (ge : genv) : Prop where
   still : ∀ f ∈ E.table, f.fixed = true → E.bias = 0
   known : ∀ v ∈ E.vars, Genv.find_symbol ge v.id = some v.block ∧
     E.w.place v.block = some (E.bias + v.addr,v.size)
+  /-- Nothing is known about the addresses of other symbols. -/
+  absent : ∀ id b, Genv.find_symbol ge id = some b → (∀ v ∈ E.vars, v.id ≠ id) → E.w.origin b = none
   joined : ∀ b, E.w.joined b = Calls.joined E.vars b
   loaded : ∀ f ∈ E.table, ∀ x ∈ f.texts, Machine.Holds E.entry.mem (E.bias + x.1) x.2
   range : ∀ f ∈ E.table, ∀ x ∈ f.texts, E.bias + x.1 + x.2.length ≤ 2^64

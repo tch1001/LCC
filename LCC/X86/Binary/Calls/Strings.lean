@@ -123,9 +123,11 @@ theorem Twin.of {a a' : Arg} (v : match a, a' with
     | cases t
 
 /-- Functions with extra arguments, with the number of those before. The
-    format of `printf` alone tells enough. -/
+    format of `printf` alone tells enough. A run cannot call `fprintf`: it
+    has no meaning, but an image may have calls which are not reached. -/
 def extra : String → Option Nat
   | "printf" => some 0
+  | "fprintf" => some 2
   | "sprintf" => some 2
   | "snprintf" => some 3
   | _ => none

@@ -75,7 +75,7 @@ structure Promise where
   given : List Reg
   brief : List Reg
   result : Yield
-  /-- An external function. -/
+  /-- An external function or variable. -/
   outside : Bool := false
   deriving DecidableEq
 
@@ -121,7 +121,8 @@ def flow (P : List Promise) (marks : Nat → Bool) (code : Asm.code) (k : Nat) (
     | none =>
       match i with
       | .Pleaq d (.Addrmode none none (.inr _)) => next (A.located d)
-      | .Pmov_rs d _ => next (A.fetched .Mint64 d)
+      | .Pmov_rs d id =>
+        next (if P.any fun p => decide (p.id = id) && p.outside then A.loaded .Mint64 d none else A.fetched .Mint64 d)
       | .Pjmptbl _ tbl => tbl.flatMap fun l => ((label_pos l 0 code).map fun t => (t.toNat,A.tabled)).toList
       | .Prep_movsl => next (A.moved true)
       | .Pmovsw | .Pmovsb => next (A.moved false)
@@ -242,10 +243,13 @@ def taken (p : Asm.program) : List Ident :=
     | .Pleaq _ (.Addrmode _ _ (.inr (id,_))) => some id
     | _ => none
 
-/-- External functions which may return an address in the stack. -/
+/-- External functions, which may return an address in the stack, and
+    variables which the program only declares. -/
 def outsiders (p : Asm.program) : List Promise :=
   p.prog_defs.filterMap fun d => match d.2 with
-    | .Gfun (.External (.EF_external _ sg)) => if sg.sig_res = .Xptr then some ⟨d.1,[],[],{},true⟩ else none
+    | .Gfun (.External (.EF_external _ sg)) =>
+      some ⟨d.1,[],[],if sg.sig_res = .Xptr then {} else .outside,true⟩
+    | .Gvar g => if g.gvar_init.isEmpty then some ⟨d.1,[],[],{},true⟩ else none
     | _ => none
 
 def proposals (p : Asm.program) (marks : Ident → Nat → Bool := fun _ _ => false) : List Proposal :=

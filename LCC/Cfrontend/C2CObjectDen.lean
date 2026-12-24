@@ -941,7 +941,7 @@ theorem tr_fine (T : Serves S K Γ good closed) : ∀ (e : C.exp) (x : Side), tr
         exact ⟨_, rfl, .idle fun σ => .value (by
           unfold real at hv
           dsimp only at hv
-          split at hv <;> first | contradiction | (obtain ⟨_, hv⟩ := guard_inv hv; cases hv; constructor))⟩
+          split at hv <;> first | contradiction | (cases hv; constructor))⟩
       | CStr | CWStr =>
         rw [eval] at hr <;> try (intros; contradiction)
         obtain ⟨a, ha, hx⟩ := bind_inv hx

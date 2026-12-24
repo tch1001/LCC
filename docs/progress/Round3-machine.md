@@ -103,6 +103,23 @@ theorem is a forward simulation from the expanded Asm semantics.
    `LCC/Runtime/Conversions.lean`. No contract is needed for them. Asm gives a call of such a function a step for every
    argument, also when it is no number, and then the way of the machine is not known. So these
    programs need a run (`Prepared` is a condition of `Safe`).
+15. `malloc` and `free` (`Heap`, `Allocator`). The expanded Asm has a step for them (`Open.tick`): a new
+   block, or none if the block is given back. On the machine they are functions behind the
+   linkage table, with a contract over a list of regions in use: `malloc` returns 0 or the address of
+   a region apart from the program, the stack and the regions in use, and `free` ends the use of one.
+   Asm never returns 0, so the conclusion has a second case (`Starved`): the machine follows Asm up
+   to a call of `malloc` which returned 0. Blocks get their addresses in advance
+   (`Env.with`, `Arrives` is stated for all places of later blocks), so that the relation of a value
+   and its word does not change along the run.
+16. External functions which write memory (`Effect`, `Change`, `Strings`): `memcpy`, `strcpy`, `sprintf` and
+   others, by c2c's and elab's `Writer`. A `Service` is a `Meaning` (only reads) or a `Writer`. The effect of a
+   call is a list of pieces, given in terms of its arguments, so that the machine side is the same list
+   over the argument words (`pour`). Each piece has to go to a variable, a block, or the data of an
+   active frame (`Service.Sound`), which one run of the Asm decides.
+17. Variables which the program only declares (`stderr`, `stdout`). The image has their address in the global
+   offset table. The table of variables leaves them out (`ownIds`), and the certificate says nothing about the
+   loaded address (`Certified.outside`). In Asm an access to them has no step, so a program is accepted
+   if its run does not use them.
 
 ## What is proved
 
@@ -160,6 +177,19 @@ In namespace `LCC.Binary.Calls`:
   console functions, also for calls of `printf` with several signatures at one entry. `consistent` excludes
   other functions with two signatures: `write(int, void *, int)` and `write(int, void *, long)` want two
   different numbers of bytes from the same register.
+* `checkImageWrites_terminates` (ImageExternal.lean). The same as `checkImageRawWith_terminates` for functions that
+  write memory: from `checkImageWrites W H name p exe fuel = some depth` and the behavior `Terminates tr n` of
+  `Strict.semantics (Open.change W) H p`, every caller, every choice of undefined flags and all functions which
+  obey the contract for `W` (`Obeys (.writes W)`) have a run along one list of addresses with the events `tr`, the result
+  `n` and the same conclusion on registers and memory. `checkImageServed_sound`, `checkImageServed_terminates` and
+  `checkImageServed_inhabited` are the common form for a `Service`.
+* For images which import `malloc` the conclusion is this run or `Starved`. `Answers.always` removes the second case for
+  images without `malloc`.
+* `Answers.allocator` (Allocator.lean) and `Answers.strings` (Strings.lean): the contracts are not empty for images
+  with `malloc`, `free` and the functions of `Console.library`, or of `Strings.console` (`memcpy`, `memmove`, `memset`, `strcpy`,
+  `strcat`, `sprintf`, ...). With `shareable u.imports = true` or `composable u.imports = true` there are, for every
+  caller with an aligned stack and every arena of free memory, functions which obey, and with them the bytes run, unless
+  the arena was too small for a call of `malloc`.
 * `Waits.assisted` (Helper.lean): the code of the three conversion functions of libcompcert.a, as said in
   item 14, for every choice of undefined flags.
 
@@ -194,12 +224,14 @@ In namespace `LCC.Binary.Calls`:
   are therefore accepted only for registers that provably hold no address.
 * Guards are conditions on the one terminating run, not on all programs states.
   Addresses of locals may be kept in registers and in the stack, passed to
-  functions and compared, but not stored to a variable.
+  functions and compared, but not stored to a variable or a block of `malloc`, also not
+  by `memcpy`.
 * A function pointer read from a guarded place (a local variable whose address
   is taken) is not known to be clean, so a call through it is refused.
   Comparisons of function pointers are refused as well.
-* External functions take their arguments in registers and on the stack and return numbers or
-  nothing. They do not write variables of the program, and may read them. They use the
+* External functions take their arguments in registers and on the stack and return numbers, nothing, or an
+  address made from an argument. They write only what their `Writer` says. They do not
+  call functions of the program (`qsort`). They use the
   stack below the return address and change caller-saved registers and flags. Every
   call is one step of the machine at the PLT entry. The code of the library, the
   dynamic loader, symbol versions and interposition are not modelled. The function
@@ -217,7 +249,9 @@ In namespace `LCC.Binary.Calls`:
   address in the stack.
 * Conversion functions of libcompcert.a are covered only for the exact instructions of
   `runtime/x86_64`, in programs with a run.
-* Not covered: volatile variables, `va_arg` and its functions in libcompcert.a, `bsr`.
+* Not covered: volatile variables, `va_arg` and its functions in libcompcert.a, `bsr` (no meaning in
+  `Asm.exec`, and CompCert gives `__builtin_clz` no semantics), callbacks from the library, values of
+  variables of the C library.
 * 19 is accepted by the checkers, but it has no defined result in CompCert's
   semantics: it writes a bit-field of an uninitialized local structure. So the
   theorem does not apply to it, and it is not in the tests any more.
@@ -264,7 +298,11 @@ program is tested as PIE and as ET_EXEC. The columns say which checker accepts i
 | `checkRun` (first four) and `checkImageRun` | 10 11 12 21, 09 31, `moves.c` |
 | `checkImageWith` (with a run of the Asm) | 27 30 36 39 45 46 52 55 58 70 71 74 79 81, `unsigned_long.c` |
 | `checkImageRaw` (copies of bytes) | 29 |
-| `checkImageRawWith` | 11 53 77 78 |
+| `checkImageRawWith` | 11 53 68 77 78 |
+| `checkImage`, with `malloc` and `free` | `heap.c` |
+| `checkImageWrites` | `strings.c` (`memcpy`, `strcpy`, `sprintf`, ...), `declared.c` (`stderr`) |
+| certificates accepted, run refused | `overflow.c` (a `memset` over a return address) |
+| none | `jump_upper.c` (the wrong code below) |
 
 39 (depth 136, 25 s), 45 (depth 744, 185 s) and 46 (depth 760, 581 s) ran once by hand and
 are not in the script.
@@ -275,9 +313,18 @@ except redundant encodings, which run to the same result, and so is every change
 relocations, symbols and stubs on which variables and imports depend. The library calls
 are answered by an executable console, which overwrites the free stack and all caller-saved registers.
 
-Not accepted: 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67, 68 and 82
-(instructions without Asm semantics). Without behavior in the semantics, so
-that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `malloc` or `qsort` (37, 49, 50).
+Not accepted: 22, 51, 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67 and 82
+(`bsr`), 49 (a call through a pointer in a structure of the caller's frame), 50 (`qsort`).
+44, 72 and others have accepted certificates, but their runs are too long or have no behavior in the semantics.
+
+Surveys by hand of other programs, PIE and ET_EXEC:
+
+* c-testsuite: 207 of the 208 programs which `lcc` compiles are accepted, 192 of them statically. The other
+  one (00189) writes to `stdout`.
+* CompCert's `test/c`: accepted statically: binarytrees, fib, integr, lists, nbody, nsieve, nsievebits,
+  perlin, qsort, spectral, vmach. With a run: fft, fftsp, almabench, fannkuch and knucleotide (the runs without their
+  input end early), aes, sha1, sha3 and siphash24 with a shorter benchmark loop (up to 233087 steps, output as native).
+  chomp and fftw need more than 10^6 steps. mandelbrot writes to `stdout`.
 
 ## Log
 
@@ -311,3 +358,8 @@ that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `
   passes.
 * 2026-12-24 12:35 · Conversion functions of libcompcert.a are run as code of the image: 55, 79 and
   `unsigned_long.c` pass as PIE and ET_EXEC with their mutations.
+* 2026-12-24 13:50 · `malloc` and `free` in the expanded Asm and in images (37, `heap.c`), static comparisons of clean
+  addresses. In full for 616abfe: `tests/binary-calls.sh` status 0.
+* 2026-12-24 14:20 · `Answers.allocator`. External functions which write memory: `checkImageWrites` and its theorem.
+* 2026-12-24 14:48 · `Answers.strings`, `strings.c`, `overflow.c`. An index of a jump table after a mask has a zero upper half.
+* 2026-12-24 15:10 · Variables which are only declared (`declared.c` with `stderr`), 68.
