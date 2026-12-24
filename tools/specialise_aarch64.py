@@ -512,6 +512,8 @@ TYPED = """TransformDriverProof CallDriverProof
     ObjectStart ObjectTransform ObjectDriverProof ObjectLocal ObjectLocalRun ObjectMove
     ObjectAtoms ObjectAtomsRun ObjectLink ObjectLinkProof ObjectLinkAtoms ObjectModel
     ObjectConsole ObjectBuiltin
+    ObjectPass ObjectTemp ObjectHide ObjectTempSim ObjectTempMemory ObjectTempExpr ObjectTempStmt
+    ObjectTempCall ObjectTempProof ObjectTempAtoms ObjectTempDriver ObjectMode
     ElabScalarTypes ElabScalarSemantics ElabScalarCheck ElabScalarExprProof ElabScalarStmtProof
     ElabScalarMonotone ElabScalarProof
     ElabObjectTypes ElabObjectSemantics ElabObjectRun ElabObjectUnit ElabObjectCheck

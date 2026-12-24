@@ -18,7 +18,7 @@ set_option linter.unusedSectionVars false
 namespace LCC.AArch64.Cparser.ElabProof.Objects
 
 open CSemantics.Objects (Out Item Log Names Composites after apart effects evalBinary rvalue
-  converted assign perform member)
+  converted assign member)
 
 variable {W : World} {ρ : Scope} {Γ : Ctx} {Γ' : CSemantics.Objects.Ctx}
 
@@ -43,18 +43,18 @@ theorem member_block {K : Composites} {f t b c o i} (h : member K f t b o = some
 
 theorem locate_eval (L : Linked W Γ Γ') {p k o b} (h : locate W.names p = some (k, o))
     (hb : Γ'.find k = some b) (m : Mem) :
-    CSemantics.Objects.eval Γ' m p = some (.place b o, m, []) := by
+    CSemantics.Mode.eval Γ.temps Γ' m p = some (.place b o, m, []) := by
   induction p using locate.induct generalizing k o with
   | case1 i ty =>
       cases h
-      rw [CSemantics.Objects.eval, hb]; rfl
+      rw [CSemantics.Mode.eval_var, CSemantics.Objects.eval, hb]; rfl
   | case2 p n s u ty ih =>
       rw [locate] at h
       simp only [bind, Option.bind_eq_some_iff] at h
       obtain ⟨⟨k', o'⟩, hp, t, ht, h⟩ := h
       split at h <;> cases h
-      rw [CSemantics.Objects.eval, ih hp hb]
-      simp only [CSemantics.Objects.Ctx.type, L.names, ht]
+      rw [CSemantics.Mode.eval_binop, ih hp hb]
+      simp only [CSemantics.Objects.Ctx.type, L.names, ht, CSemantics.Mode.eval_const]
       rfl
   | case3 f p ty ih =>
       rw [locate] at h
@@ -64,7 +64,7 @@ theorem locate_eval (L : Linked W Γ Γ') {p k o b} (h : locate W.names p = some
       rename_i hi
       obtain ⟨q, eq, hq⟩ := member_block (c := b) hi
       cases eq
-      rw [CSemantics.Objects.eval, ih hp hb]
+      rw [CSemantics.Mode.eval_unop, ih hp hb]
       simp only [CSemantics.Objects.Ctx.type, L.names, ht]
       simp [CSemantics.Objects.evalUnary, hq]
   | case4 => simp [locate] at h
@@ -107,41 +107,42 @@ theorem assign_step {K : Composites} {s t : Ty} {u b o m} {r : Mem → Option (O
               split <;> simp [rvalue, CSemantics.Objects.fetch, failure]
 
 theorem TypedSource.valueAt {s e} (h : TypedSource W ρ s e) (L : Linked W Γ Γ') (t : Ty) (m : Mem) :
-    CSemantics.Objects.valueAt Γ' t m e = s.valueAt Γ ρ t m := by
+    CSemantics.Mode.valueAt Γ.temps Γ' t m e = s.valueAt Γ ρ t m := by
   cases h with
   | expr h => exact h.valueAt L t m
   | number h =>
-      rw [CSemantics.Objects.valueAt, Source.valueAt, L.names, L.layout, ← h]
+      rw [CSemantics.Mode.valueAt, Source.valueAt, L.names, L.layout, ← h,
+        CSemantics.Objects.number, CSemantics.Mode.eval_const]
       rfl
   | real =>
-      rw [CSemantics.Objects.valueAt, Source.valueAt, L.names, L.layout, CSemantics.Objects.zeroReal,
-        CSemantics.Objects.eval]
+      rw [CSemantics.Mode.valueAt, Source.valueAt, L.names, L.layout, CSemantics.Objects.zeroReal,
+        CSemantics.Mode.eval_const, CSemantics.Objects.eval]
       cases CSemantics.Objects.real _ _ <;> rfl
   | null =>
-      rw [CSemantics.Objects.valueAt, Source.valueAt, L.names, L.layout, eval_null L]
+      rw [CSemantics.Mode.valueAt, Source.valueAt, L.names, L.layout, eval_null L]
       rfl
 
 theorem TypedStep.value {k b s e} (h : TypedStep W ρ k s e) (L : Linked W Γ Γ')
-    (hb : Γ'.find k = some b) (m : Mem) : CSemantics.Objects.value Γ' m e = do
+    (hb : Γ'.find k = some b) (m : Mem) : CSemantics.Mode.value Γ.temps Γ' m e = do
       let (v, m, X) ← s.source.valueAt Γ ρ s.type m
       let (_, m, Y) ← assign (layout Γ.env) s.type b s.offset v m
       guard (apart (effects X) Y)
       return (v, m, X ++ Y) := by
   obtain @⟨p, e, u, ty, hp, ht, hy, he⟩ := h
   have hy : W.names.type (C.exp.mk (.EBinop .Oassign p e u) ty).etyp = some s.type := hy
-  rw [CSemantics.Objects.value, CSemantics.Objects.eval, locate_eval L hp hb]
+  rw [CSemantics.Mode.value, CSemantics.Mode.eval_binop, locate_eval L hp hb]
   simp only [CSemantics.Objects.Ctx.type, L.names, ht, hy, bind, Option.bind_some,
-    ← he.valueAt L, CSemantics.Objects.valueAt, ← L.layout]
+    ← he.valueAt L, CSemantics.Mode.valueAt, ← L.layout]
   cases W.names.type e.etyp with
   | none => rfl
   | some _ => exact assign_step (u := W.names.type u)
 
 theorem TypedSteps.perform {k b ss es} (h : TypedSteps W ρ k ss es) (L : Linked W Γ Γ')
-    (hb : Γ'.find k = some b) (m : Mem) : perform Γ' es m = assignAll Γ ρ b ss m := by
+    (hb : Γ'.find k = some b) (m : Mem) : CSemantics.Mode.perform Γ.temps Γ' es m = assignAll Γ ρ b ss m := by
   induction h generalizing m with
   | nil => rfl
   | @cons s _ _ _ h _ ih =>
-      rw [CSemantics.Objects.perform, assignAll, h.value L hb]
+      rw [CSemantics.Mode.perform, assignAll, h.value L hb]
       simp only [bind]
       cases s.source.valueAt Γ ρ s.type m with
       | none => rfl
@@ -158,7 +159,7 @@ theorem TypedSteps.perform {k b ss es} (h : TypedSteps W ρ k ss es) (L : Linked
 theorem TypedInit.perform {fill t i id ty i' b} (h : TypedInit W ρ fill t i id ty i')
     (L : Linked W Γ Γ') (hb : Γ'.find id.stamp = some b) (m : Mem) : (do
       let es ← CSemantics.Objects.steps Γ'.names fill (.mk (.EVar id) ty) i'
-      CSemantics.Objects.perform Γ' es m) = (do
+      CSemantics.Mode.perform Γ.temps Γ' es m) = (do
       let ss ← plan ρ Γ.env fill t POfs.zero i
       assignAll Γ ρ b ss m) := by
   obtain ⟨hs, he, h⟩ := h

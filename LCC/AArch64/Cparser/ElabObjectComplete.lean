@@ -178,7 +178,14 @@ theorem TypedStmt.checked {sw ρ s t} (h : TypedStmt W sw ρ s t) :
   cases h with
   | skip | stop | next | leave => rw [checkStmt]
   | goto => simp [checkStmt]
-  | computation he | ret he => simp [checkStmt, he.checked]
+  | computation he => simp [checkStmt, he.checked]
+  | ret ho he => simp [checkStmt, verified ho, he.checked]
+  | give ho hi hr hr' hv he =>
+      unfold checkStmt
+      split
+      · rename_i eq; cases ho.symm.trans eq
+      · rename_i eq; cases ho.symm.trans eq
+        simp [verified hi, verified hr, verified hr', verified hv, he.checked]
   | label hs => simp [checkStmt, hs.checked]
   | case hv hs => simp [checkStmt, verified hv, hs.checked]
   | default hs => simp [checkStmt, hs.checked]
@@ -229,9 +236,9 @@ theorem TypedBody.checked {d t b} (h : TypedBody d t b) : checkBody d b = some �
 
 theorem TypedFunction.checked {d f} (h : TypedFunction W d f) :
     checkFunction W d f = some ⟨h⟩ := by
-  obtain ⟨header, name, ret, type, params, hl, hp, hi, len, sizes, distinct, body, typed⟩ := id h
+  obtain ⟨temps, header, name, ret, type, params, hl, hp, hi, len, sizes, distinct, body, typed⟩ := id h
   unfold checkFunction
-  simp only [verified header, verified name, verified ret, verified type, verified params, bind,
+  simp only [verified temps, verified header, verified name, verified ret, verified type, verified params, bind,
     Option.bind_some]
   split
   · rename_i eq eq' eq''
@@ -255,8 +262,8 @@ theorem TypedObjects.checked {as bs} (h : TypedObjects W as bs) :
   | nil => rfl
   | cons h _ ih => simp [checkObjects, h.checked, ih]
 
-theorem TypedProgram.checked {src p N} (h : TypedProgram src p N) :
-    checkProgram src p N = some ⟨h⟩ := by
+theorem TypedProgram.checked {src p N τ} (h : TypedProgram src p N τ) :
+    checkProgram src p N τ = some ⟨h⟩ := by
   obtain ⟨ht, hn, env, ho, symbols, stamps, literals, extents, typed, typed'⟩ := id h
   unfold checkProgram
   split
@@ -275,6 +282,11 @@ theorem validate_iff {src : List definition} {p : C.program} :
     validate src p = true ↔ TypedProgram src p (numbered src p) :=
   ⟨validate_typed, fun h => by rw [validate, h.checked]; rfl⟩
 
+theorem validateTemps_iff {src : List definition} {p : C.program} :
+    validateTemps src p = true ↔ ∃ N, CSemantics.Objects.names p (numbered src p) = some N ∧
+      TypedProgram src (CSemantics.Objects.Temp.hide N p) (numbered src p) true :=
+  ⟨validateTemps_typed, fun ⟨N, hn, h⟩ => by rw [validateTemps, hn]; simp only [h.checked]; rfl⟩
+
 /-- For a checked pair, the source has the value exactly if the typed unit
     has it. -/
 theorem validate_returns_iff {src : List definition} {p : C.program} (h : validate src p = true)
@@ -287,5 +299,11 @@ theorem validate_behaves_iff {src : List definition} {p : C.program} (h : valida
     {X : CSemantics.Objects.Model} {t : Trace} {r : Int32} :
     Behaves X src t r ↔ CSemantics.Objects.Behaves X p t r := by
   simp only [Behaves, CSemantics.Objects.Behaves, validate_behave h]
+
+/-- The same for units with functions that return structures. -/
+theorem validateTemps_behaves_iff {src : List definition} {p : C.program}
+    (h : validateTemps src p = true) {X : CSemantics.Objects.Model} {t : Trace} {r : Int32} :
+    Behaves X src t r true ↔ CSemantics.Objects.Temp.Behaves X p t r := by
+  simp only [Behaves, CSemantics.Objects.Temp.Behaves, validateTemps_behave h]
 
 end LCC.AArch64.Cparser.ElabProof.Objects

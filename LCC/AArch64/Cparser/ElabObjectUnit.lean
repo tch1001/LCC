@@ -61,7 +61,8 @@ def builtinType (x : String) : Option Ty :=
   | _ => none
 
 /-- The builtin functions are known at the start of every unit. -/
-def builtinScope : Scope where
+def builtinScope (temps : Bool := false) : Scope where
+  temps
   names := builtinNames.filterMap fun x => do return (x, .object (← builtinType x) (.symbol (.file x)))
 
 /-- What the text of a unit has defined so far. `defs` has the structures
@@ -196,6 +197,13 @@ def Local.imported (l : Local) : Option (String × Ty) :=
   | .imported x => some (x, l.type)
   | _ => none
 
+/-- The parameters of a function of the type `t`, and the type of its result
+    if that is a structure. -/
+def hiddenParam (t : Ty) (ps : List (Option String × Ty)) : Option Ty × List (Option String × Ty) :=
+  match CSemantics.Objects.Temp.result t with
+  | some s => (some s, (some "#", .Tpointer s Ctypes.noattr) :: ps)
+  | none => (none, ps)
+
 /-- The static objects of a function are defined before it. An inline
     function must have internal linkage. -/
 def Table.item (T : Table) : definition → Option Table
@@ -212,10 +220,10 @@ def Table.item (T : Table) : definition → Option Table
       let (t, c) ← s.type ρ
       let (d, body) ← modern ρ old body l d
       let (.Tfunction ts r cc, _) ← declared ρ none t c d | none
-      guard (cc = cc_default)
       let ρ ← ρ.declare f (.object (.Tfunction ts r cc) (.symbol (.file f)))
-      let ps ← parameters ρ (← definedParams d)
-      let σ ← enterParams { ρ with owner := f, part := T.functions + 1, next := 0 } ps
+      let (out, ps) := hiddenParam (.Tfunction ts r cc) (← parameters ρ (← definedParams d))
+      guard (cc = { cc_default with cc_structret := out.isSome })
+      let σ ← enterParams { ρ with owner := f, part := T.functions + 1, next := 0, out } ps
       let ls ← nested σ body
       return {
         scope := ρ
@@ -491,7 +499,7 @@ def Table.image (T : Table) (os : List Object) : Option Image := do
   let m ← (ls.zip ts).foldlM (fun m x => Mem.storebytes m x.1 0 x.2) m
   let symbol := fun s => ((os.map Object.symbol).zip gs).lookup s
   let literal := fun c => (cs.zip ls).lookup c
-  let m ← setUp ⟨ce, symbol, literal, fun _ _ _ _ => none, []⟩ os m
+  let m ← setUp ⟨ce, symbol, literal, fun _ _ _ _ => none, [], false⟩ os m
   let m ← protect (gs.zip ps ++ ls.zip (ts.map fun t => ((t.length : Int), .Readable))) m
   return ⟨ce, symbol, literal, calleeAt (gs.zip os), m⟩
 
@@ -501,8 +509,9 @@ def functions (os : List Object) : List Function := os.filterMap fun
   | .function d => some d
   | _ => none
 
-def table (src : List definition) : Option Table := do
-  return (← src.foldlM Table.item {}).prune
+/-- With `temps`, functions can return structures. -/
+def table (src : List definition) (temps : Bool := false) : Option Table := do
+  return (← src.foldlM Table.item { scope := builtinScope temps }).prune
 
 /-- The unique main is entered without arguments. -/
 def Table.start (X : Model) (n : Nat) (T : Table) (os : List Object) : Option (Out Val) := do
@@ -512,15 +521,16 @@ def Table.start (X : Model) (n : Nat) (T : Table) (os : List Object) : Option (O
 
 /-- The exit value of a unit on its own. A call of an external function has
     no value. -/
-def evalProgram (n : Nat) (src : List definition) : Option Int32 := do
-  let T ← table src
+def evalProgram (n : Nat) (src : List definition) (temps : Bool := false) : Option Int32 := do
+  let T ← table src temps
   let (.Vint r, _) ← T.start .none n T.objects | none
   return r
 
 /-- The exit value of a unit and its events, if external functions behave
     like `X`. They have blocks after the definitions. -/
-def behave (X : Model) (n : Nat) (src : List definition) : Option (Int32 × Trace) := do
-  let T ← table src
+def behave (X : Model) (n : Nat) (src : List definition) (temps : Bool := false) :
+    Option (Int32 × Trace) := do
+  let T ← table src temps
   let (.Vint r, _, L) ← T.start X n (T.objects ++ T.externals) | none
   return (r, events L)
 
