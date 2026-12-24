@@ -145,6 +145,14 @@ private def valid (path : String) : IO Unit := do
 #eval accept "text-override.c" "struct { signed char a[3]; } a = {\"xy\", .a[0] = 5}; int main(void) { signed char b[2][3] = {\"x\", [0][2] = 5}; return a.a[1] + b[0][2] - b[0][1]; }" 126
 #eval accept "block-objects.c" "int main(void) { int s = 0; for (int i = 0; i < 3; i++) { int a[2]; int *p = a; p[i & 1] = i; s += *(p + (i & 1)); } return s; }" 3
 
+-- Several declarations of one object, arrays without a size, functions without a prototype.
+#eval accept "tentative.c" "int x; int x = 3; int x; static int y; static int y = 4; static int z, z; int main(void) { return x * 10 + y + z; }" 34
+#eval accept "tentative-array.c" "extern int a[]; int *f(int i) { return &a[i]; } int a[4] = {1, 2, 3, 4}; extern int a[]; int main(void) { return *f(2) * 10 + sizeof a / sizeof a[0]; }" 34
+#eval accept "unsized-pointer.c" "int (*p)[]; int a[3] = {1, 2, 3}; int main(void) { p = &a; return (*p)[1]; }" 2
+#eval accept "flexible.c" "struct b { int n; char d[]; } *q; union { int a[4]; struct b b; } u; int main(void) { q = &u.b; q->n = 2; q->d[1] = 5; return ((char *) &u)[5] * 10 + sizeof(struct b); }" 54
+#eval accept "no-prototype.c" "int f(); int f(void) { return 7; } int (*g)() = 0; int main(void) { g = f; return (g == f) + f(); }" 8
+#eval accept "attributes.c" "__attribute__((noinline, noreturn)) void quit(void); int f(void) __attribute__((const)); int f(void) { return 3; } int main(void) { return f(); }" 3
+
 /-- The real elaborator and checker accept the program, but no budget has a
     value. The typed program has none either. -/
 private def undefined (name text : String) : IO Unit := do
@@ -171,6 +179,9 @@ private def undefined (name text : String) : IO Unit := do
 #eval undefined "aliased-writes.c" "int main(void) { int x = 1, *p = &x; x = (*p = 2) + (x = 3); return x; }"
 #eval undefined "other-object.c" "int a[2], b[2]; int main(void) { return &a[0] < &b[0]; }"
 #eval undefined "external.c" "int f(int); int main(void) { return f(1); }"
+-- Defined in C, but CompCert C asks for the type of the definition.
+#eval undefined "unprototyped-call.c" "int f(void) { return 7; } int (*g)() = f; int main(void) { return g(); }"
+#eval undefined "unprototyped-argument.c" "int f(); int main(void) { return f(1); }"
 -- C defines the next three. CompCert C reads the carrier of a bit-field before
 -- it stores into it, and the log counts all bit-fields of a carrier as one.
 #eval undefined "fresh-carrier.c" "struct p { int x : 3; }; int main(void) { struct p a; a.x = 1; return a.x; }"
@@ -202,6 +213,13 @@ private def reject (name text : String) : IO Unit := do
 #eval reject "no-anonymous-field.c" "struct p { struct { int x; }; int y; }; int main(void) { struct p a = {1}; return a.z; }"
 #eval reject "narrow-prototype.c" "int f(char x) { return x; } int main(void) { int f(); return f(1); }"
 #eval reject "wide-escape.c" "int main(void) { return u'\\x10000'; }"
+#eval reject "two-definitions.c" "int x = 1; int x = 2; int main(void) { return x; }"
+#eval reject "other-type.c" "int x; long x; int main(void) { return x; }"
+#eval reject "static-then-extern.c" "static int x; int x; int main(void) { return x; }"
+#eval reject "unsized-size.c" "extern int a[]; int main(void) { return sizeof a; }"
+#eval reject "two-sizes.c" "extern int a[]; int a[2]; int a[3]; int main(void) { return a[0]; }"
+#eval reject "flexible-first.c" "struct b { char d[]; int n; } a; int main(void) { return a.n; }"
+#eval reject "flexible-only.c" "struct b { char d[]; } a; int main(void) { return 0; }"
 
 -- Bit-fields.
 #eval reject "wide-field.c" "struct p { int x : 33; } a; int main(void) { return a.x; }"
@@ -303,6 +321,11 @@ int main(void) { struct p s = {1, 2}; int x = 5, y = 3; int *u = &x; " ++ s ++ "
 #eval altered "bit-value.c" "struct p { int x : 3; int : 1; int y : 3; } a = {1, 2}; int main(void) { return a.y; }" "struct p { int x : 3; int : 1; int y : 3; } a = {1, 3}; int main(void) { return a.y; }"
 #eval altered "bit-enumeration.c" "enum e { A, B }; struct p { enum e x : 1; } a; int main(void) { return a.x; }" "enum e { A, B = -1 }; struct p { enum e x : 1; } a; int main(void) { return a.x; }"
 #eval altered "bit-member.c" "struct p { int x : 3, y : 3; } a; int main(void) { a.x = 1; return 0; }" "struct p { int x : 3, y : 3; } a; int main(void) { a.y = 1; return 0; }"
+
+#eval altered "tentative-value.c" "int x; int x = 3; int main(void) { return x; }" "int x; int x = 4; int main(void) { return x; }"
+#eval altered "tentative-size.c" "extern int a[]; int a[3]; int main(void) { return a[0]; }" "extern int a[]; int a[4]; int main(void) { return a[0]; }"
+#eval altered "flexible-size.c" "struct b { int n; char d[]; } a; int main(void) { return a.n; }" "struct b { int n; char d[1]; } a; int main(void) { return a.n; }"
+#eval altered "prototype.c" "int f(); int main(void) { return f(); }" "int f(void); int main(void) { return f(); }"
 
 -- Functions of other units.
 #eval altered "external.c" "int f(int), g(int); int main(void) { return f(1); }" "int f(int), g(int); int main(void) { return g(1); }"
