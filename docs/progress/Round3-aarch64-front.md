@@ -79,23 +79,42 @@ previous section, with the options and heuristics of the driver
 | `translate_correct` | without running the text: whenever it returns `r` with events `t`, the expanded assembly has only this behavior |
 | `SourceExecutable.lean`, `compileExecutable_correct` | the text writes `bytes` and exits with `status`, and so does each process that Linux starts from the ELF file (`Runs`) |
 | `translateExecutable_correct` | the same file without running the text; whatever the text writes and returns, the process does the same |
+| `SourceOverflow.lean`, `translateAny_correct` | without a bound for the stack: the process does the same as the text, or it does the beginning of it and faults where it needs more stack than it has (`RunsAny`) |
+| `SourceHeap.lean`, `translateHeap_correct`, `compileHeapRun_correct` | `translate` and `compileRun` for texts that declare `malloc` and `free` without a definition |
+| `SourceHeapExecutable.lean`, `translateHeapExecutable_correct`, `compileHeapExecutable_correct` | the ELF file has code for `malloc` and `free` and an arena of one gigabyte; the process does the same as the text, or the beginning of it up to a call of `malloc` that finds no room (`RunsHeap`) |
+| `SourceHeapOverflow.lean`, `translateHeapAny_correct` | the same without a bound for the stack (`RunsHeapAny`) |
 
-Premises: `compileWith`, `compileCalls`, `compileRun` and `translate` speak about
-any `ExternalCalls` and any model `X` of the external functions with `Agrees X`
-(and `Plain X` for calls with additional arguments); `compileConsole_correct` has
-the functions of `Console.library`, builtins included, and no premise left. The
-executable files use `putchar`, `exit` and builtin functions and need no
-premise, unless `Enough.assumed` is chosen: then the stack must be large
-enough. For the process, trusted are the model of the instructions
-(`Machine.exec`), of the kernel (`Machine.Kernel`, here one that writes each
-byte) and of the state in which Linux starts a file (`Elf.Started`), all of
-lane aarch64-back, and the preprocessor semantics and grammar of lane elab.
-`Elf.started_exists` shows that such a state exists. All external functions are
-in one unit's program; several texts are not linked here.
+So each accepted text has a theorem from its characters to the process. In the
+semantics of the text `malloc` always succeeds, as in CompCert. That it does
+not in the process is the second case of the conclusion, not a premise, and
+so is a stack that is too small.
 
-The option `temps` allows functions that return structures. Texts outside of
-the fragment of lane elab are refused: bit-fields, definitions of variadic
-functions, volatile objects, compound literals, some initializers.
+Premises: `compileWith`, `compileCalls`, `compileRun`, `translate` and
+`translateHeap` speak about any `ExternalCalls` and any model `X` of the
+external functions with `Agrees X` (and `Plain X` for calls with additional
+arguments); `compileConsole_correct` has the functions of `Console.library`,
+builtins included, and no premise left. The executable files use `putchar`,
+`exit`, `malloc`, `free` and builtin functions. They need no premise, unless
+`Enough.assumed` is chosen, which the drivers do not need any more. For the
+process, trusted are the model of the instructions (`Machine.exec`), of the
+kernel (`Machine.Kernel`, here one that writes each byte), of the state in
+which Linux starts a file (`Elf.Started`; `Elf.started_exists` shows that such a
+state exists) and of its rights to memory: at least those of the file, and
+none just below the stack or at address 0 (`Executable.Rights`). They are of
+lane aarch64-back. Trusted as well are the preprocessor semantics and the
+grammar of lane elab. All external functions are in one unit's program;
+several texts are not linked here. `getchar` has no meaning in the semantics
+of texts, whose functions depend on their arguments and the memory only.
+
+The option `temps` allows functions that take or return structures, compound
+literals and the other constructs for which the C-to-C passes make new
+variables. Refused are texts outside of the fragments of the lanes typed, elab
+and c2c: definitions of variadic functions, volatile global variables, packed
+structures, inline assembly, some initializers, `_Generic` in some forms, and
+GNU extensions. The preprocessor refuses what C leaves undefined, characters
+beyond ASCII outside of comments, `__LINE__` and `__FILE__`, macro names left
+open at the end of a text, and unevaluated divisions by zero in conditions.
+A text must end in a newline.
 
 For Apple, arguments beyond the parameters go on the stack. An import for such
 a call records in its type how many parameters the function declares, so that
@@ -207,6 +226,12 @@ All of them compile C or RTL programs and run or compare the results.
 * `tests/aarch64-executable.sh`: C files to ELF files, which run in the emulator
   Unicorn. Output and status are compared with those of the theorem and with
   a native build. The programs in `long` are compiled without a run of the text.
+  With `LIBRARY=1` the texts have the C library of `tests/aarch64-elf/include` in
+  front, and with `MALLOC=1` its memory comes from the verified `malloc`.
+  Programs without a static bound for the stack run with 4 and 64 KB too, and
+  must do the beginning of their output and fault where the theorem says.
+* `SOURCE=1 tests/aarch64-elf-upstream.sh`: the same for CompCert's own test
+  programs, or others.
 * `tests/aarch64-interp.sh linux|macos`: `-interp` against upstream, output,
   messages and status.
 * `tests/aarch64-run.py` (lane aarch64-back): the assembly text, assembled,

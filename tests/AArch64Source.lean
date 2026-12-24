@@ -46,7 +46,7 @@
 
   The checked preprocessor gets the headers of tests/preprocess/include, of
   CCOMP_INCLUDE and of the directories given with -I; gcc provides the
-  transcript that it checks.
+  transcript that it checks, and the macros for the sizes and limits of types.
 -/
 import LCC.AArch64.Integration.SourceExecutable
 import LCC.AArch64.Integration.SourceHeapOverflow
@@ -450,6 +450,18 @@ def included (dir : String) : IO Preprocess.Headers := do
       headers := (s!"\"{entry.path}\"", text) :: (s!"\"{entry.fileName}\"", text) :: (s!"<{entry.fileName}>", text) :: headers
   return headers
 
+/-- Macros of gcc about the data model, which AArch64 Linux shares with the
+    machine that runs gcc. -/
+def dataModel (line : String) : Bool :=
+  match line.splitOn " " with
+  | "#define" :: name :: _ =>
+    !["__WCHAR", "__WINT", "__LDBL", "__FLT64X", "__FLT128", "__BFLT16", "__DECIMAL_DIG", "__SIZEOF_WCHAR",
+        "__SIZEOF_WINT", "__SIZEOF_LONG_DOUBLE", "__SIZEOF_FLOAT128", "__SIZEOF_FLOAT80"].any (name.startsWith ·) &&
+      (["__SIZEOF_", "__ORDER_", "__BYTE_ORDER_"].any (name.startsWith ·) ||
+        ["_MAX__", "_MIN__", "_TYPE__", "_WIDTH__", "_DIG__", "_EPSILON__"].any (name.endsWith ·) ||
+        ["__CHAR_BIT__", "__LP64__", "_LP64"].contains name)
+  | _ => false
+
 /-- Options with an argument: directories, and the executable file. -/
 def options : List String → List String × Option String × List String
   | "-I" :: dir :: rest => let (dirs, out, rest) := options rest; (dir :: dirs, out, rest)
@@ -469,9 +481,7 @@ def main (args : List String) : IO UInt32 := do
     | _ => throw (.userError s!"unknown ABI {target}")
   let runtime := (← IO.getEnv "CCOMP_INCLUDE").getD "../runtime/include"
   let fixtures := "tests/preprocess/include"
-  let standard ← [("stdarg.h", runtime), ("stddef.h", runtime), ("stdio.h", fixtures),
-      ("stdlib.h", fixtures)].mapM fun (name, dir) => do
-    return ("<" ++ name ++ ">", ← IO.FS.readFile (dir ++ "/" ++ name))
+  let standard := ((← included fixtures) ++ (← included runtime)).filter (·.1.startsWith "<")
   let env : Preprocess.Env :=
     { headers := (← dirs.mapM included).flatten ++ standard
       predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1), ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1),
@@ -485,6 +495,10 @@ def main (args : List String) : IO UInt32 := do
     if a.startsWith "-D__COMPCERT_WCHAR_TYPE__=" then "-D__COMPCERT_WCHAR_TYPE__=" ++ wchar else a
   let cmd :: args := command | throw (.userError "empty preprocessing command")
   let candidate := (← IO.Process.output { cmd, args := args.toArray }).stdout
+  let host := (← IO.Process.output { cmd, args := (args.dropLast ++ ["-dM", "-x", "c", "/dev/null"]).toArray }).stdout
+  let some macros := Preprocess.definitions ("\n".intercalate ((host.splitOn "\n").filter dataModel) ++ "\n")
+    | throw (.userError "a predefined macro is not supported")
+  let env := { env with macros, fuel := 1000000 }
   let source ← IO.FS.readFile path
   let _ : ABI := ⟨abi⟩
   let accept (what : String) (r : Int32) (output : ByteArray) : IO UInt32 := do

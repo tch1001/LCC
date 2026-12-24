@@ -108,8 +108,8 @@
 62_initializers linux refused: undefined, or a function without a model
 63_bool_inline apple refused: Elab: iabs
 63_bool_inline linux refused: Elab: iabs
-64_knr apple refused: Elab: knr_odd
-64_knr linux refused: Elab: knr_odd
+64_knr apple refused: undefined, or a function without a model
+64_knr linux refused: undefined, or a function without a model
 65_macros apple refused: Elab: count_args_impl
 65_macros linux refused: Elab: count_args_impl
 66_layout_bounds apple refused: Elab: a type packed_pair
