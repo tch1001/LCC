@@ -89,54 +89,9 @@ theorem expanded_heap (loads : load p align Elf.codeStart N heapStub = some r) (
     (written : Elf.write r true = some f) (started : Elf.Started f N s) (symbols : Senv.T) {b : ProgramBehavior}
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) :
     ∃ b', ProgramBehaves (ending (counted a r.image.relocation N p fun _ => True)) b' ∧
-      UntilFull (Elf.zones f N s.sp) symbols s b b' := by
-  obtain ⟨s', first, sp, ne, ne', launch⟩ := Elf.started_launch written started
-  obtain ⟨-, zero, null, mid, limit, data, stack, own⟩ := Elf.written_heap written started
-  have loaded := load_launch (lib := closed r) loads rfl launch
-  have hr := load_stub loads
-  have clear := written_clear written started
-  have memory := Elf.started_memory written started first
-  rw [sp] at loaded
-  rw [← memory] at zero
-  have le : (r.zones N s.sp).withArena.Le (Elf.zones f N s.sp) := by
-    have given := Elf.written_zones (size := N) written s.sp
-    exact ⟨fun x h => h.elim (given.readable x) fun h => (own x h.1 h.2).1, fun x h => h.elim (given.writable x) fun h => (own x h.1 h.2).2,
-      given.executable⟩
-  have forward := compose_forward_simulations
-    (heap_forward (abi := a) clear hr only loaded zero le) (process_before first (launch.link ▸ ne) (launch.link ▸ ne') _)
-  have target := forward_to_backward_simulation _ _ forward counted_receptive (process_determinate _ _ _ _)
-  rw [launch.link] at target
-  have target := running_backward target fun _ _ => Elf.returned written started
-  obtain ⟨b₂, short, improves⟩ := backward_simulation_behavior_improves target (running_symbols hb)
-  rcases counted_behaves short with enough | ⟨w₀, t, w, t', st', rfl, init, run, step, over⟩
-  · exact ⟨b₂, enough, .inl improves⟩
-  · -- the arena is full
-    have begins := heap_initial loaded zero init.1
-    rw [← init.2] at begins
-    obtain ⟨s₁, run₁, matched⟩ := heap_star (abi := a) clear hr only (star_ending run) begins
-    have low : ¬ (r.zones N s.sp).writable 0 := fun h => null ((Elf.written_zones written s.sp).writable _ h)
-    obtain ⟨-, u, run₂, full⟩ := heap_full clear hr low matched step (Nat.not_lt.mp over)
-    have quiet := Follow.ending_quiet run
-    have go : (running (Elf.zones f N s.sp) symbols s).Star s t u := by
-      refine running_star (.step first (star_trans _ (run₁.imp fun _ _ _ h => h.mono le) (plus_star _ (run₂.mono le).plus) rfl) ?_) quiet
-      rw [E0_right]
-      rfl
-    have fault : HeapFull (Elf.zones f N s.sp) u := ⟨fun allowed => null (by
-      have := allowed.safe _ full.next ⟨true, u.x 4 + 0, 8⟩ List.mem_cons_self 0 (show 0 < 8 by decide)
-      rw [full.null] at this
-      exact this), full.next, full.null⟩
-    have faults : Faults (Elf.zones f N s.sp) u := .access fault.fault
-    have behaves : StateBehaves (running (Elf.zones f N s.sp) symbols s) s b := by
-      cases hb with
-      | program_goes_initially_wrong no => exact absurd rfl (no s)
-      | program_runs _ _ init hb => cases init; exact hb
-    obtain rfl : b = .GoesWrong t := stuck_only (running_determinate _ _ _) go (fun _ _ step => faults.stuck step.1)
-      (fun _ => faults.unfinished) behaves (beginning_kept improves ⟨.GoesWrong E0, by simp [behavior_app]⟩)
-    obtain ⟨b₄, h₄⟩ := state_behaves_exists (L := ending (counted a r.image.relocation N p fun _ => True)) w
-    have long := state_behaves_app (ending (counted a r.image.relocation N p fun _ => True))
-      (run.imp fun _ _ _ h => ⟨⟨h.1.1, h.1.2.1, trivial⟩, h.2⟩) h₄
-    exact ⟨_, .program_runs (L := ending (counted a r.image.relocation N p fun _ => True)) w₀ _ init long,
-      .inr ⟨t, u, rfl, ⟨b₄, rfl⟩, go, fault⟩⟩
+      UntilFull (Elf.zones f N s.sp) symbols s b b' :=
+  let ⟨b', h, cut⟩ := heap_counted written started (Nat.le_refl N) loads only hb
+  ⟨b', h, cut.imp fun _ bad => bad.resolve_left fun over => over.2 over.1⟩
 
 /-- **A process with `malloc` and `free`.** The program writes `bytes` and ends
     with `status`. With a kernel that writes every byte, the process does the

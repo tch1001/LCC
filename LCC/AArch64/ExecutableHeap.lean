@@ -16,7 +16,7 @@
 -/
 import LCC.AArch64.SafeEnding
 import LCC.AArch64.ExecutableUnits
-import LCC.AArch64.Machine.HeapSemantics
+import LCC.AArch64.HeapProcess
 
 namespace LCC.AArch64.Executable
 open Smallstep Target Machine Follow
@@ -63,19 +63,7 @@ variable {syms : Asmgen.Symbols} {N : Nat} {p : Csyntax.program} {q : Linear.pro
     `b` is `b'` up to undefined behavior, or the beginning of `b'` up to a call
     of `malloc` for which the arena has no room. -/
 def UntilFull (zones : Zones) (symbols : Senv.T) (s : MState) (b b' : ProgramBehavior) : Prop :=
-  behavior_improves b' b ∨ ∃ t u, b = .GoesWrong t ∧ behavior_prefix t b' ∧ (running zones symbols s).Star s t u ∧ HeapFull zones u
-
-omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
-  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
-/-- The program has no rights in the arena. -/
-theorem written_clear {r : Loading} (written : Elf.write r true = some f) (started : Elf.Started f N s) :
-    Clear (r.zones N s.sp) := by
-  obtain ⟨-, -, -, mid, limit, -, stack, -⟩ := Elf.written_heap written started
-  refine ⟨?_, ?_, ?_⟩
-  · rintro x (⟨-, h⟩ | ⟨-, h⟩ | ⟨h, -⟩) ⟨h₁, h₂⟩ <;> omega
-  · rintro x (⟨-, h⟩ | ⟨h, -⟩) ⟨h₁, h₂⟩ <;> omega
-  · rintro x ⟨-, h⟩ ⟨h₁, h₂⟩
-    omega
+  Cut zones symbols s (HeapFull zones) b b'
 
 theorem linear_heap (source : ForwardSimulation (Cstrategy.semantics p) (Linear.semantics (abi := ⟨abi.kind⟩) q))
     (h : ofLinearHeap syms N q check = .ok f) (fits : check = false → ExpandedBackend.FitsStack abi.kind syms N q)
@@ -84,63 +72,13 @@ theorem linear_heap (source : ForwardSimulation (Cstrategy.semantics p) (Linear.
     ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ UntilFull (Elf.zones f N s.sp) symbols s b b' := by
   obtain ⟨xp, r, compiled, only, written⟩ := ofLinearHeap_ok.mp h
   obtain ⟨translated, loads⟩ := MachineBackend.compile_inv compiled fits
-  obtain ⟨s', first, sp, ne, ne', launch⟩ := Elf.started_launch written started
-  obtain ⟨-, zero, null, mid, limit, data, stack, own⟩ := Elf.written_heap written started
-  have loaded := load_launch (lib := closed r) loads rfl launch
-  have hr := load_stub loads
-  have clear := written_clear written started
-  have memory := Elf.started_memory written started first
-  rw [sp] at loaded
-  rw [← memory] at zero
-  have le : (r.zones N s.sp).withArena.Le (Elf.zones f N s.sp) := by
-    have given := Elf.written_zones (size := N) written s.sp
-    exact ⟨fun x h => h.elim (given.readable x) fun h => (own x h.1 h.2).1, fun x h => h.elim (given.writable x) fun h => (own x h.1 h.2).2,
-      given.executable⟩
-  -- the simulations
-  have forward := compose_forward_simulations
-    (heap_forward (abi := abi.kind) clear hr only loaded zero le) (process_before first (launch.link ▸ ne) (launch.link ▸ ne') _)
-  have target := forward_to_backward_simulation _ _ forward counted_receptive (process_determinate _ _ _ _)
-  rw [launch.link] at target
-  have target := running_backward target fun _ _ => Elf.returned written started
   have above : BackwardSimulation (ending (Csem.semantics p)) (ending (counted abi.kind r.image.relocation N xp fun _ => True)) :=
     ending_backward (Compiler.c_backward p counted_determinate (compose_forward_simulations source (compose_forward_simulations
       (ExpandedBackend.compile_forward r.image.relocation translated.code translated.aligned translated.nonneg translated.small
         translated.fits) expanded_counted))) counted_exits
-  obtain ⟨b₂, short, improves⟩ := backward_simulation_behavior_improves target (running_symbols hb)
-  rcases counted_behaves short with enough | ⟨w₀, t, w, t', st', rfl, init, run, step, over⟩
-  · obtain ⟨b₃, h₃, improves'⟩ := backward_simulation_behavior_improves above enough
-    exact ⟨b₃, h₃, .inl (behavior_improves_trans improves' improves)⟩
-  · -- the arena is full
-    have begins := heap_initial loaded zero init.1
-    rw [← init.2] at begins
-    obtain ⟨s₁, run₁, matched⟩ := heap_star (abi := abi.kind) clear hr only (star_ending run) begins
-    have low : ¬ (r.zones N s.sp).writable 0 := fun h => null ((Elf.written_zones written s.sp).writable _ h)
-    obtain ⟨-, u, run₂, full⟩ := heap_full clear hr low matched step (Nat.not_lt.mp over)
-    have quiet := ending_quiet run
-    have go : (running (Elf.zones f N s.sp) symbols s).Star s t u := by
-      refine running_star (.step first (star_trans _ (run₁.imp fun _ _ _ h => h.mono le) (plus_star _ (run₂.mono le).plus) rfl) ?_) quiet
-      rw [E0_right]
-      rfl
-    have fault : HeapFull (Elf.zones f N s.sp) u := ⟨fun allowed => null (by
-      have := allowed.safe _ full.next ⟨true, u.x 4 + 0, 8⟩ List.mem_cons_self 0 (show 0 < 8 by decide)
-      rw [full.null] at this
-      exact this), full.next, full.null⟩
-    have faults : Faults (Elf.zones f N s.sp) u := .access fault.fault
-    have behaves : StateBehaves (running (Elf.zones f N s.sp) symbols s) s b := by
-      cases hb with
-      | program_goes_initially_wrong no => exact absurd rfl (no s)
-      | program_runs _ _ init hb => cases init; exact hb
-    obtain rfl : b = .GoesWrong t := stuck_only (running_determinate _ _ _) go (fun _ _ step => faults.stuck step.1)
-      (fun _ => faults.unfinished) behaves (beginning_kept improves ⟨.GoesWrong E0, by simp [behavior_app]⟩)
-    obtain ⟨b₄, h₄⟩ := state_behaves_exists (L := ending (counted abi.kind r.image.relocation N xp fun _ => True)) w
-    have long := state_behaves_app (ending (counted abi.kind r.image.relocation N xp fun _ => True))
-      (run.imp fun _ _ _ h => ⟨⟨h.1.1, h.1.2.1, trivial⟩, h.2⟩) h₄
-    obtain ⟨b₅, h₅, improves'⟩ := backward_simulation_behavior_improves above
-      (.program_runs (L := ending (counted abi.kind r.image.relocation N xp fun _ => True)) w₀ _ init long)
-    refine ⟨b₅, h₅, ?_⟩
-    rcases beginning improves' ⟨b₄, rfl⟩ with begins | ⟨t', u', rfl, e⟩
-    · exact .inr ⟨t, u, rfl, begins, go, fault⟩
-    · exact .inl (.inr ⟨t', rfl, .GoesWrong u', by rw [e]; rfl⟩)
+  obtain ⟨b₁, h₁, cut⟩ := heap_counted (a := abi.kind) written started (Nat.le_refl N) loads only hb
+  obtain ⟨b₂, h₂, improves⟩ := backward_simulation_behavior_improves above h₁
+  exact ⟨b₂, h₂, (cut.imp fun _ bad => bad.resolve_left fun over => over.2 over.1).improves improves⟩
 
 /-- **Programs that call `malloc` and `free`.** Each behavior of the process is
     a behavior of the C program, up to undefined behavior of the program, or
@@ -189,11 +127,11 @@ def transf_c_units_heap (syms : Asmgen.Symbols) (N : Nat) (ps : NList Csyntax.pr
 
 variable {ps : NList Csyntax.program}
 
-/-- **The same for units that are compiled one by one.** -/
-theorem units_heap (h : transf_c_units_heap syms N ps check = .ok f) (linked : link_list ps = some p)
-    (fits : check = false → UnitsFit syms N ps) (started : Elf.Started f N s) (symbols : Senv.T) {b : ProgramBehavior}
-    (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) :
-    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ UntilFull (Elf.zones f N s.sp) symbols s b b' := by
+/-- The file is that of a Linear program with the behaviors of the linked C
+    program. -/
+theorem units_linear_heap (h : transf_c_units_heap syms N ps check = .ok f) (linked : link_list ps = some p) :
+    ∃ q, ExpandedCompiler.linkLinear syms ps = .ok q ∧ ofLinearHeap syms N q check = .ok f ∧
+      ForwardSimulation (Cstrategy.semantics p) (Linear.semantics (abi := ⟨abi.kind⟩) q) := by
   obtain ⟨ts, units, h⟩ := bind_ok.mp h
   split at h
   case isFalse => cases h
@@ -201,6 +139,7 @@ theorem units_heap (h : transf_c_units_heap syms N ps check = .ok f) (linked : l
   obtain ⟨xp, linked', h⟩ := bind_ok.mp h
   obtain ⟨q, xp', lowered, lt, compiled, sim⟩ := ExpandedCompiler.units_link p units linked
   cases (ExpandedCompiler.link_ok.mp linked').symm.trans lt
+  refine ⟨q, lowered, ?_, sim⟩
   simp only [unitsBounded, lowered] at bounded
   unfold writeHeap at h
   split at h
@@ -214,10 +153,16 @@ theorem units_heap (h : transf_c_units_heap syms N ps check = .ok f) (linked : l
   rename_i only
   split at h <;> cases h
   rename_i written
-  have h : ofLinearHeap syms N q check = .ok f := by
-    refine ofLinearHeap_ok.mpr ⟨xp, r, ?_, only, written⟩
-    rw [MachineBackend.compile, if_pos size, if_pos bounded, compiled]
-    simp only [Res.bind, loads]
-  exact linear_heap sim h (fun e => fits e q lowered) started symbols hb
+  refine ofLinearHeap_ok.mpr ⟨xp, r, ?_, only, written⟩
+  rw [MachineBackend.compile, if_pos size, if_pos bounded, compiled]
+  simp only [Res.bind, loads]
+
+/-- **The same for units that are compiled one by one.** -/
+theorem units_heap (h : transf_c_units_heap syms N ps check = .ok f) (linked : link_list ps = some p)
+    (fits : check = false → UnitsFit syms N ps) (started : Elf.Started f N s) (symbols : Senv.T) {b : ProgramBehavior}
+    (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ UntilFull (Elf.zones f N s.sp) symbols s b b' :=
+  let ⟨q, lowered, h, source⟩ := units_linear_heap h linked
+  linear_heap source h (fun e => fits e q lowered) started symbols hb
 
 end LCC.AArch64.Executable

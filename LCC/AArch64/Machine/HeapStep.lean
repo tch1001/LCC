@@ -9,6 +9,7 @@
 -/
 import LCC.AArch64.Machine.Heap
 import LCC.AArch64.Machine.Blocks
+import LCC.AArch64.Machine.Restrict
 
 namespace LCC.AArch64.Machine
 open Asm Smallstep SystemCalls
@@ -55,31 +56,41 @@ theorem request_malloc {o : Ptrofs} {n : Int64} (pc : rs .PC = .Vptr b o) (hf : 
   simp only [request, pc, x, hf]
 
 /-- The state `s` of the machine corresponds to `st`, and `used` bytes of the
-    arena are in use. -/
-structure HeapMatches (z : Zones) (r : Loading) (ge : Genv) (st : State) (s : MState) (used : Nat) : Prop where
-  matched : ∃ A : Place, Matches (· = A) (z.withHeap used) r.image (closed r) ge st s ∧ ∀ b a, A b = some a → Mem.valid_block (memory st) b
+    arena are in use. The blocks of `K` have their addresses since the start. -/
+structure HeapMatches (z : Zones) (r : Loading) (ge : Genv) (K : Place) (st : State) (s : MState) (used : Nat) : Prop where
+  matched : ∃ A : Place, Extends K A ∧ Matches (· = A) (z.withHeap used) r.image (closed r) ge st s ∧ ∀ b a, A b = some a → Mem.valid_block (memory st) b
   cell : (cellOf s.mem).toNat = used
   small : used < 2 ^ 30
   even : used % 16 = 0
 
 /-- The program itself has no steps in the library. -/
 theorem closed_plus (clear : Clear z) (small : used + 16 ≤ heapSize) (h : Plus (Step (z.withHeap used)) (closed r) s t s') :
-    Plus (fun _ : Unit => ProcessStep z.withArena) () s t s' ∧ cellOf s'.mem = cellOf s.mem := by
+    t = E0 ∧ Crosses z.withArena s E0 s' ∧ cellOf s'.mem = cellOf s.mem := by
+  have quiet : ∀ {s t s'}, Step (z.withHeap used) (closed r) s t s' → t = E0 := by
+    intro s t s' h
+    cases h with
+    | instruction => rfl
+    | library _ h => exact h.elim
   have one : ∀ {s t s'}, Step (z.withHeap used) (closed r) s t s' → ProcessStep (z.withHeap used) s t s' := by
     intro s t s' h
     cases h with
     | instruction _ allowed h => exact .instruction allowed h
     | library _ h => exact h.elim
   have star : ∀ {s t s'}, Star (Step (z.withHeap used)) (closed r) s t s' →
-      Star (fun _ : Unit => ProcessStep z.withArena) () s t s' ∧ cellOf s'.mem = cellOf s.mem := by
+      t = E0 ∧ Star (fun _ : Unit => ProcessStep z.withArena) () s E0 s' ∧ cellOf s'.mem = cellOf s.mem := by
     intro s t s' h
     induction h with
-    | refl => exact ⟨.refl _, rfl⟩
-    | step h _ e ih => exact ⟨.step ((one h).mono (withHeap_arena small)) ih.1 e, ih.2.trans (cellOf_congr fun k hk => (one h).fixed (cell_fixed clear hk))⟩
+    | refl => exact ⟨rfl, .refl _, rfl⟩
+    | step h _ e ih =>
+      cases quiet h
+      cases ih.1
+      exact ⟨e, .step ((one h).mono (withHeap_arena small)) ih.2.1 rfl, ih.2.2.trans (cellOf_congr fun k hk => (one h).fixed (cell_fixed clear hk))⟩
   cases h with
   | left h rest e =>
-    exact ⟨.left ((one h).mono (withHeap_arena small)) (star rest).1 e,
-      (star rest).2.trans (cellOf_congr fun k hk => (one h).fixed (cell_fixed clear hk))⟩
+    cases quiet h
+    cases (star rest).1
+    exact ⟨e, .silent (.left ((one h).mono (withHeap_arena small)) (star rest).2.1 rfl),
+      (star rest).2.2.trans (cellOf_congr fun k hk => (one h).fixed (cell_fixed clear hk))⟩
 
 /-! ## Calls -/
 
@@ -116,30 +127,30 @@ theorem after_call {A' : Place} {zones' : Zones} {img : Image} {lib : Library} {
 def onlyHeap (p : Asm.Program) : Bool :=
   (externals (LCC.Genv.globalenv p)).all fun (_, ef) => heapStub ef != []
 
-variable {p : Asm.Program}
+variable {p : Asm.Program} {K : Place}
 
 theorem heap_simulation (clear : Clear z) (hr : r.image.stub = heapStub) (only : onlyHeap p = true)
     (step : Expanded.Step abi r.image.relocation (LCC.Genv.globalenv p) st t st')
-    (h : HeapMatches z r (LCC.Genv.globalenv p) st s used) (fits : used + request (LCC.Genv.globalenv p) st < 2 ^ 30) :
-    (∃ s', Plus (fun _ : Unit => ProcessStep z.withArena) () s t s' ∧
-        HeapMatches z r (LCC.Genv.globalenv p) st' s' (used + request (LCC.Genv.globalenv p) st)) ∨
-      (distance st' < distance st ∧ t = E0 ∧ HeapMatches z r (LCC.Genv.globalenv p) st' s (used + request (LCC.Genv.globalenv p) st)) := by
-  obtain ⟨⟨A, matched, known⟩, cell, small, even⟩ := h
+    (h : HeapMatches z r (LCC.Genv.globalenv p) K st s used) (fits : used + request (LCC.Genv.globalenv p) st < 2 ^ 30) :
+    (∃ s', Crosses z.withArena s t s' ∧
+        HeapMatches z r (LCC.Genv.globalenv p) K st' s' (used + request (LCC.Genv.globalenv p) st)) ∨
+      (distance st' < distance st ∧ t = E0 ∧ HeapMatches z r (LCC.Genv.globalenv p) K st' s (used + request (LCC.Genv.globalenv p) st)) := by
+  obtain ⟨⟨A, kept₀, matched, known⟩, cell, small, even⟩ := h
   have size : used + 16 ≤ heapSize := by have := heap_size; omega
   have known' : ∀ b a, A b = some a → Mem.valid_block (memory st') b := fun b a h => Expanded.step_valid step (known b a h)
   -- the program's own steps
   have inside : request (LCC.Genv.globalenv p) st = 0 →
       ((∃ s', Plus (Step (z.withHeap used)) (closed r) s t s' ∧ Matches (· = A) (z.withHeap used) r.image (closed r) (LCC.Genv.globalenv p) st' s') ∨
         (distance st' < distance st ∧ t = E0 ∧ Matches (· = A) (z.withHeap used) r.image (closed r) (LCC.Genv.globalenv p) st' s)) →
-      (∃ s', Plus (fun _ : Unit => ProcessStep z.withArena) () s t s' ∧
-          HeapMatches z r (LCC.Genv.globalenv p) st' s' (used + request (LCC.Genv.globalenv p) st)) ∨
-        (distance st' < distance st ∧ t = E0 ∧ HeapMatches z r (LCC.Genv.globalenv p) st' s (used + request (LCC.Genv.globalenv p) st)) := by
+      (∃ s', Crosses z.withArena s t s' ∧
+          HeapMatches z r (LCC.Genv.globalenv p) K st' s' (used + request (LCC.Genv.globalenv p) st)) ∨
+        (distance st' < distance st ∧ t = E0 ∧ HeapMatches z r (LCC.Genv.globalenv p) K st' s (used + request (LCC.Genv.globalenv p) st)) := by
     intro none h
     rw [none, Nat.add_zero]
     rcases h with ⟨s', plus, m⟩ | ⟨less, e, m⟩
-    · obtain ⟨plus, same⟩ := closed_plus clear size plus
-      exact .inl ⟨s', plus, ⟨A, m, known'⟩, by rw [same]; exact cell, small, even⟩
-    · exact .inr ⟨less, e, ⟨A, m, known'⟩, cell, small, even⟩
+    · obtain ⟨rfl, moves, same⟩ := closed_plus clear size plus
+      exact .inl ⟨s', moves, ⟨A, kept₀, m, known'⟩, by rw [same]; exact cell, small, even⟩
+    · exact .inr ⟨less, e, ⟨A, kept₀, m, known'⟩, cell, small, even⟩
   cases step with
   | internal b ofs f i rs m rs' m' hpc hfun hinstr haligned hexec =>
     refine inside (request_internal hpc hfun) ?_
@@ -187,7 +198,7 @@ theorem heap_simulation (clear : Clear z) (hr : r.image.stub = heapStub) (only :
             (fun b a h => by rw [Mem.valid_block, Expanded.yield_next hstack]; exact known b a h) (by omega) even alloc header place
           have world' := (world.grow clear (Nat.le_add_right used (taken sz.toNat)) (by omega) (grown (cellOf s.mem) sz)).mono sub
           rw [← mem] at rel' world'
-          refine ⟨s', steps.plus, ⟨_, after_call st.regs stack sub world' next
+          refine ⟨s', .silent steps.plus, ⟨_, fun b a h => sub b a (kept₀ b a h), after_call st.regs stack sub world' next
             ⟨(st.regs.mono sub).answered same.kept rfl (v := .Vptr b' POfs.zero) ⟨arena + cellOf s.mem + 16, if_pos rfl, ?_⟩, rel', lay'⟩ hrs, valid⟩, ?_, fits, by omega⟩
           · rw [x]
             exact (BitVec.add_zero _).symm
@@ -204,25 +215,26 @@ theorem heap_simulation (clear : Clear z) (hr : r.image.stub = heapStub) (only :
             | ptr _ _ _ _ _ _ gone => exact ⟨rfl, rfl, free_memory rel lay gone⟩
             | null => exact ⟨rfl, rfl, rel, lay⟩
           obtain ⟨rfl, rfl, rel', lay'⟩ := fin
-          exact ⟨_, steps.plus, ⟨A, after_call (s' := { s with pc := s.x 30 }) st.regs stack (fun _ _ h => h) world rfl
+          exact ⟨_, .silent steps.plus, ⟨A, kept₀, after_call (s' := { s with pc := s.x 30 }) st.regs stack (fun _ _ h => h) world rfl
             ⟨st.regs.returned (v := .Vundef) ⟨fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, rfl⟩ (.inr rfl) trivial, rel', lay'⟩ hrs, known'⟩, cell, small, even⟩
         · have eq : heapStub ef = stub ef := by
             cases ef <;> first | exact absurd rfl malloc | exact absurd rfl free | rfl
           rw [eq] at ok code
-          obtain ⟨s', steps, -, next, keep, st'⟩ := stub_call ok st code hargs hstack hext
-          have plus : Plus (fun _ : Unit => ProcessStep z.withArena) () s t s' := by
-            have steps := steps.mono (withHeap_arena size)
+          obtain ⟨s', steps, one, next, keep, st'⟩ := stub_call ok st code hargs hstack hext
+          have steps := steps.mono (withHeap_arena size)
+          have moves : Crosses z.withArena s t s' := by
+            refine ⟨?_, fun part => stub_restrict ok part one steps (code.arena clear)⟩
             match hl : stub ef, ok, steps with
             | _ :: l, _, h => exact h.plus
-          exact ⟨s', plus, ⟨A, after_call st.regs stack (fun _ _ h => h) (world.congr keep) next st' hrs, known'⟩,
+          exact ⟨s', moves, ⟨A, kept₀, after_call st.regs stack (fun _ _ h => h) (world.congr keep) next st' hrs, known'⟩,
             by rw [cellOf_congr fun k hk => keep _ (cell_fixed clear hk)]; exact cell, small, even⟩
 
 /-- A request for which there is no room. -/
 theorem heap_full (clear : Clear z) (hr : r.image.stub = heapStub) (null : ¬ z.writable 0)
-    (h : HeapMatches z r (LCC.Genv.globalenv p) st s used) (step : Expanded.Step abi r.image.relocation (LCC.Genv.globalenv p) st t st')
+    (h : HeapMatches z r (LCC.Genv.globalenv p) K st s used) (step : Expanded.Step abi r.image.relocation (LCC.Genv.globalenv p) st t st')
     (over : 2 ^ 30 ≤ used + request (LCC.Genv.globalenv p) st) :
     t = E0 ∧ ∃ u, Steps z.withArena 9 s E0 u ∧ HeapFull z.withArena u := by
-  obtain ⟨⟨A, matched, known⟩, cell, small, even⟩ := h
+  obtain ⟨⟨A, kept₀, matched, known⟩, cell, small, even⟩ := h
   cases step with
   | internal _ _ _ _ _ _ _ _ hpc hfun => rw [request_internal hpc hfun] at over; omega
   | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpc hfun => rw [request_internal hpc hfun] at over; omega
