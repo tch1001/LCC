@@ -24,6 +24,54 @@ theorem Silent.then_progress (h : Silent cfg ge ext s mid) (p : Progress cfg ge 
   | refl => exact p
   | cons step _ ih => exact .cons step (ih p).silent
 
+/-- Instructions that neither change the frame nor leave the function. -/
+def plain : Instruction → Bool
+  | .Pallocframe .. | .Pfreeframe .. | .Pbsymb .. | .Pbreg .. | .Pblsymb .. | .Pblreg ..
+  | .Pbuiltin .. => false
+  | _ => true
+
+/-- The next instruction is a plain one. -/
+def Calm (ge : Genv Asm.Fundef) (s : State) : Prop := ∃ f i, fetch ge s.rs = some (f,i) ∧ plain i = true
+
+/-- Silent steps of plain instructions. -/
+inductive Quiet (cfg : Config) (ge : Genv Asm.Fundef) (ext : ExternalCall) : State → State → Prop where
+  | refl (s : State) : Quiet cfg ge ext s s
+  | cons {s mid t : State} (calm : Calm ge s) (h : Step cfg ge ext s [] mid) (run : Quiet cfg ge ext mid t) :
+      Quiet cfg ge ext s t
+
+/-- At least one of them. -/
+inductive QuietProgress (cfg : Config) (ge : Genv Asm.Fundef) (ext : ExternalCall) :
+    State → State → Prop where
+  | cons {s mid t : State} (calm : Calm ge s) (h : Step cfg ge ext s [] mid) (run : Quiet cfg ge ext mid t) :
+      QuietProgress cfg ge ext s t
+
+theorem Quiet.silent (h : Quiet cfg ge ext s t) : Silent cfg ge ext s t := by
+  induction h with
+  | refl => exact .refl _
+  | cons _ step _ ih => exact .cons step ih
+
+theorem QuietProgress.progress (h : QuietProgress cfg ge ext s t) : Progress cfg ge ext s t := by
+  cases h with | cons _ step run => exact .cons step run.silent
+
+theorem QuietProgress.quiet (h : QuietProgress cfg ge ext s t) : Quiet cfg ge ext s t := by
+  cases h with | cons calm step run => exact .cons calm step run
+
+theorem Quiet.trans (h : Quiet cfg ge ext s mid) (g : Quiet cfg ge ext mid t) :
+    Quiet cfg ge ext s t := by
+  induction h with
+  | refl => exact g
+  | cons calm step _ ih => exact .cons calm step (ih g)
+
+theorem Quiet.then_progress (h : Quiet cfg ge ext s mid) (p : QuietProgress cfg ge ext mid t) :
+    QuietProgress cfg ge ext s t := by
+  cases h with
+  | refl => exact p
+  | cons calm step run => exact .cons calm step (run.trans p.quiet)
+
+theorem exec_data_plain {syms : Symbols} {vp : ValidPtr} {i : Instruction} {rs rs' : Regset}
+    (h : exec_data cfg syms vp i rs = some rs') : plain i = true := by
+  cases i <;> first | rfl | cases h
+
 end LCC.ARM.Asm
 
 namespace LCC.ARM.Asmgen
@@ -75,6 +123,9 @@ theorem AtCode.step (h : AtCode ge fb f rs (i :: k))
   apply Step.internal
   simp [internal_step, h.fetch_head, he]
 
+theorem AtCode.calm (h : AtCode ge fb f rs (i :: k)) (m : Mem) (ok : plain i = true) :
+    Calm ge ⟨rs,m⟩ := ⟨f,i,h.fetch_head,ok⟩
+
 theorem AtCode.step_data (h : AtCode ge fb f rs (i :: k))
     (he : exec_data cfg ge.symbols (Mem.valid_pointer m) i rs = some rs')
     (ext : ExternalCall) : Step cfg ge ext ⟨rs,m⟩ [] ⟨rs',m⟩ :=
@@ -82,26 +133,26 @@ theorem AtCode.step_data (h : AtCode ge fb f rs (i :: k))
 
 theorem Straight.steps (h : Straight cfg ge.symbols (Mem.valid_pointer m) c rs k rs')
     (hpc : AtCode ge fb f rs c) (ext : ExternalCall) :
-    Progress cfg ge ext ⟨rs,m⟩ ⟨rs',m⟩ ∧ AtCode ge fb f rs' k := by
+    QuietProgress cfg ge ext ⟨rs,m⟩ ⟨rs',m⟩ ∧ AtCode ge fb f rs' k := by
   induction h with
-  | one e pc => exact ⟨.cons (hpc.step_data e ext) (.refl _), hpc.next pc⟩
+  | one e pc => exact ⟨.cons (hpc.calm m (exec_data_plain e)) (hpc.step_data e ext) (.refl _), hpc.next pc⟩
   | cons e pc _ ih =>
     obtain ⟨run, pos⟩ := ih (hpc.next pc)
-    exact ⟨.cons (hpc.step_data e ext) run.silent, pos⟩
+    exact ⟨.cons (hpc.calm m (exec_data_plain e)) (hpc.step_data e ext) run.quiet, pos⟩
 
 theorem Writes.steps {r : Ireg} {v : Val}
     (h : Writes cfg ge.symbols (Mem.valid_pointer m) rs k r v c)
     (hpc : AtCode ge fb f rs c) (ext : ExternalCall) :
-    ∃ out, Silent cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge fb f out k ∧ out (IR r) = v ∧
+    ∃ out, Quiet cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge fb f out k ∧ out (IR r) = v ∧
       ∀ t, t ≠ IR r → if_preg t = true → out t = rs t := by
   obtain ⟨out, run, res, keep⟩ := h
   obtain ⟨steps, pos⟩ := run.steps hpc ext
-  exact ⟨out, steps.silent, pos, res, keep⟩
+  exact ⟨out, steps.quiet, pos, res, keep⟩
 
 theorem transl_intconst_steps {dst : Mreg} {n : Int32}
     (ht : transl_op cfg (.Ointconst n) [] dst k = .ok c)
     (hpc : AtCode ge fb f rs c) (m : Mem) (ext : ExternalCall) :
-    ∃ out, Silent cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge fb f out k ∧
+    ∃ out, Quiet cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge fb f out k ∧
       eval_operation cfg ge.symbols (rs (IR SP)) (.Ointconst n) [] (Mem.valid_pointer m) =
         some (out (preg_of dst)) ∧
       ∀ r, r ≠ dst → out (preg_of r) = rs (preg_of r) := by

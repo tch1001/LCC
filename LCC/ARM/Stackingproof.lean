@@ -57,7 +57,7 @@ theorem header_offsets {cfg : Config} {f : Linear.Function} {tf : Mach.Function}
 
 open Mach
 
-variable {cfg : Config} {b : Block} {r : regset} {m : Mem} {p : Int}
+variable [Mach.Host] {cfg : Config} {b : Block} {r : regset} {m : Mem} {p : Int}
   {regs : List Mreg} (ext : ExternalCall) (ra : Mach.Function → Mach.Code → Ptrofs → Prop)
   (ge : Mach.genv) (stack : List Stackframe) (fb : Block) (k : Mach.Code)
 

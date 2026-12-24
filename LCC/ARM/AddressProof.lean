@@ -8,7 +8,7 @@ open Asm Asm.Preg Asm.Ireg Asm.Instruction Asm.ShiftOp
 def Ready (cfg : Config) (te : Genv Asm.Fundef) (fb : Block) (tf : Asm.Function)
     (ext : ExternalCall) (rs : Regset) (m : Mem) (k : Code) (a : Val)
     (P : Asm.Instruction → Regset → Val → Prop) : Prop :=
-  ∃ mid i, Silent cfg te ext ⟨rs,m⟩ ⟨mid,m⟩ ∧ AtCode te fb tf mid (i :: k) ∧
+  ∃ mid i, Quiet cfg te ext ⟨rs,m⟩ ⟨mid,m⟩ ∧ AtCode te fb tf mid (i :: k) ∧
     (∀ t, t ≠ IR RA → if_preg t = true → mid t = rs t) ∧ P i mid a
 
 variable {cfg : Config} {te : Genv Asm.Fundef} {fb : Block} {tf : Asm.Function}
@@ -119,11 +119,11 @@ theorem memory_access_float_ready {fn : Freg → Ireg → Int32 → Asm.Instruct
 
 def Load (cfg : Config) (te : Genv Asm.Fundef) (tf : Asm.Function) (m : Mem)
     (chunk : MemoryChunk) (r : Mreg) (i : Asm.Instruction) (mid : Regset) (addr : Val) :=
-  exec_instr cfg te.symbols tf i mid m = exec_load cfg chunk addr (preg_of r) mid m
+  plain i = true ∧ exec_instr cfg te.symbols tf i mid m = exec_load cfg chunk addr (preg_of r) mid m
 
 def Store (cfg : Config) (te : Genv Asm.Fundef) (tf : Asm.Function) (m : Mem)
     (chunk : MemoryChunk) (r : Mreg) (i : Asm.Instruction) (mid : Regset) (addr : Val) :=
-  exec_instr cfg te.symbols tf i mid m = exec_store cfg chunk addr (preg_of r) mid m
+  plain i = true ∧ exec_instr cfg te.symbols tf i mid m = exec_store cfg chunk addr (preg_of r) mid m
 
 theorem transl_load_ready (ext : ExternalCall)
     (ag : Agree ms sp rs) (ev : eval_addressing sp addr (Mach.reglist ms args) = some a)
@@ -138,7 +138,7 @@ theorem transl_load_ready (ext : ExternalCall)
     first | apply memory_access_int_ready ext ag ev defd tr atc |
       apply memory_access_float_ready ext ag ev defd tr atc
     intro d hd b n mid
-    rw [Load, hd]; rfl
+    rw [Load, hd]; exact ⟨rfl,rfl⟩
 
 theorem transl_store_ready (ext : ExternalCall)
     (ag : Agree ms sp rs) (ev : eval_addressing sp addr (Mach.reglist ms args) = some a)
@@ -153,6 +153,6 @@ theorem transl_store_ready (ext : ExternalCall)
     first | apply memory_access_int_ready ext ag ev defd tr atc |
       apply memory_access_float_ready ext ag ev defd tr atc
     intro d hd b n mid
-    rw [Store, hd]; rfl
+    rw [Store, hd]; exact ⟨rfl,rfl⟩
 
 end LCC.ARM.Asmgen

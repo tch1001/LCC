@@ -6,7 +6,7 @@ import LCC.ARM.OperationSimulation
 
 namespace LCC.ARM
 
-inductive Mach.Steps (cfg : Config) (ext : ExternalCall)
+inductive Mach.Steps [Mach.Host] (cfg : Config) (ext : ExternalCall)
     (ra : Mach.Function → Mach.Code → Ptrofs → Prop) (ge : Mach.genv) :
     Mach.State → Trace → Mach.State → Prop where
   | refl (s) : Steps cfg ext ra ge s [] s
@@ -24,7 +24,7 @@ variable {cfg : Config} {ge : Mach.genv} {te : Genv Asm.Fundef}
 
 theorem exec_Mlabel {l : Pos} (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mlabel l :: c) ms m) ⟨rs,m⟩) :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp c ms m) ⟨out,m⟩ := by
   cases hm with
   | state stack find tr body pc ag _ =>
@@ -33,7 +33,7 @@ theorem exec_Mlabel {l : Pos} (ext : ExternalCall)
     change Res.ok (Plabel l :: k) = _ at gen
     cases gen
     have e : exec_data cfg te.symbols (Mem.valid_pointer m) (Plabel l) rs = some (nextinstr rs) := rfl
-    refine ⟨_, .cons (pc.step_data e ext) (.refl _),
+    refine ⟨_, .cons (pc.calm m rfl) (pc.step_data e ext) (.refl _),
       .state stack find tr hk (pc.next rfl) ⟨ag.stack, ?_⟩ (by intro h; contradiction)⟩
     intro r
     rw [nextinstr, set_other _ _ _ _ (preg_of_data r).1]
@@ -141,54 +141,54 @@ theorem internal_progress {st st' : Mach.State} {t : Asm.State} {tr : Trace}
     exact ⟨rfl, .inl ⟨_, steps, mem', next, mt⟩⟩
   case exec_Mlabel =>
     obtain ⟨out, steps, mt⟩ := exec_Mlabel ext hm
-    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem, next, mt⟩⟩
   case exec_Mop ev hrs =>
     subst_vars
     rw [mem.valid] at ev
     obtain ⟨out, steps, mt⟩ := exec_Mop env ext hm ev
-    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem, next, mt⟩⟩
   case exec_Mcond_true ev find lookup hrs =>
     subst_vars
     rw [mem.valid] at ev
     obtain ⟨out, steps, mt⟩ := exec_Mcond_true ext hm ev find lookup
-    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem, next, mt⟩⟩
   case exec_Mcond_false ev hrs =>
     subst_vars
     rw [mem.valid] at ev
     obtain ⟨out, steps, mt⟩ := exec_Mcond_false ext hm ev
-    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem, next, mt⟩⟩
   case exec_Mgoto find lookup =>
     obtain ⟨out, steps, mt⟩ := exec_Mgoto ext hm find lookup
-    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem, next, mt⟩⟩
   case exec_Mjumptable arg idx find lookup hrs =>
     subst_vars
     obtain ⟨out, steps, mt⟩ := exec_Mjumptable ext hm arg idx find lookup
-    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem, next, mt⟩⟩
   case exec_Mgetstack ld =>
     obtain ⟨_,tl,less⟩ := mem.load_stack ld
     obtain ⟨out, steps, mt⟩ := exec_Mgetstack ext hm tl
-    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt.lower less⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem, next, mt.lower less⟩⟩
   case exec_Mgetparam find link ld hrs =>
     subst_vars
     obtain ⟨_,tl,less⟩ := mem.load_stack ld
     obtain ⟨out, steps, mt⟩ := exec_Mgetparam ext hm find
       (mem.load_frame link (LiveStack.links live.2).1) tl
-    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt.lower less⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem, next, mt.lower less⟩⟩
   case exec_Mload ev ld hrs =>
     subst_vars
     obtain ⟨_,tl,less⟩ := mem.load ld
     obtain ⟨out, steps, mt⟩ := exec_Mload ext hm ev tl
-    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt.lower less⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem, next, mt.lower less⟩⟩
   case exec_Mstore ev save hrs =>
     subst_vars
     obtain ⟨_,ts,mem'⟩ := mem.store save (hm.agree.data _)
     obtain ⟨out, steps, mt⟩ := exec_Mstore ext hm ev ts
-    exact ⟨rfl, .inl ⟨_, steps, mem', next, mt⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem', next, mt⟩⟩
   case exec_Msetstack save hrs =>
     subst_vars
     obtain ⟨_,ts,mem'⟩ := mem.store_stack save (hm.agree.data _)
     obtain ⟨out, steps, mt⟩ := exec_Msetstack ext hm ts
-    exact ⟨rfl, .inl ⟨_, steps, mem', next, mt⟩⟩
+    exact ⟨rfl, .inl ⟨_, steps.progress, mem', next, mt⟩⟩
   all_goals exact False.elim ok
 
 

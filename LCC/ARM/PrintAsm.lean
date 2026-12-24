@@ -1,7 +1,35 @@
 /- Emit a complete GNU assembly unit, with ARM-specific initializers. -/
 import LCC.ARM.TargetPrinter
+import LCC.Common.Sections
 
 namespace LCC.ARM.TargetPrinter
+
+/-- What the source says about the placement of a definition. By default
+    objects are aligned to 8 bytes in `.data` or `.rodata`. -/
+structure Placement where
+  align : Option Nat := none
+  section_ : Option Sections.SectionName := none
+  /-- An inline definition, for which another unit has the external one. -/
+  skip : Bool := false
+  /-- Objects without an initial value are common symbols. -/
+  common : Bool := false
+
+def sectionName : Sections.SectionName → String
+  | .Section_text | .Section_literal _ | .Section_jumptable => line ".text" []
+  | .Section_data .Uninit | .Section_small_data .Uninit => line ".bss" []
+  | .Section_data _ | .Section_small_data _ => line ".data" []
+  | .Section_const .Init_reloc | .Section_small_const .Init_reloc =>
+      line ".section" [".data.rel.ro","\"aw\"","%progbits"]
+  | .Section_const _ | .Section_small_const _ | .Section_string _ => line ".section" [".rodata"]
+  | .Section_user s w x =>
+      line ".section" [s!"\"{s}\"",s!"\"a{if w then "w" else ""}{if x then "x" else ""}\"","%progbits"]
+  | .Section_debug_info _ => line ".section" [".debug_info","\"\"","%progbits"]
+  | .Section_debug_loc => line ".section" [".debug_loc","\"\"","%progbits"]
+  | .Section_debug_abbrev => line ".section" [".debug_abbrev","\"\"","%progbits"]
+  | .Section_debug_line _ => line ".section" [".debug_line","\"\"","%progbits"]
+  | .Section_debug_ranges => line ".section" [".debug_ranges","\"\"","%progbits"]
+  | .Section_debug_str => line ".section" [".debug_str","\"MS\"","%progbits","1"]
+  | .Section_ais_annotation => line ".section" ["\"__compcert_ais_annotations\"","\"\"","%note"]
 
 def initializer (cfg : Config) (names : Names) : InitData → Res String
   | .Init_int8 n => .ok (line ".byte" [toString (n.toNat % 256)])
@@ -20,33 +48,44 @@ def visibility (pub : List Ident) (id : Ident) (s : String) :=
 def size (s : String) := line ".size" [s,". - " ++ s]
 
 def printFunction (cfg : Config) (names : Names) (pub : List Ident)
-    (id : Ident) (f : Asm.Function) : Res String := do
+    (place : Placement) (id : Ident) (f : Asm.Function) : Res String := do
+  if place.skip then return ""
   let s ← symbol names id
   let body ← Res.mmap (instruction cfg names id) f.fn_code
-  return line ".text" [] ++ line ".balign" ["4"] ++ visibility pub id s ++
+  return sectionName (place.section_.getD .Section_text) ++ line ".balign" ["4"] ++ visibility pub id s ++
     line ".type" [s,"%function"] ++ (if cfg.thumb then line ".thumb_func" [] else "") ++
     s ++ ":\n" ++ line ".cfi_startproc" [] ++ String.join body ++ line ".cfi_endproc" [] ++ size s
 
+def uninitialized : Sections.SectionName → Bool
+  | .Section_data .Uninit | .Section_small_data .Uninit | .Section_const .Uninit | .Section_small_const .Uninit => true
+  | _ => false
+
 def printVariable (cfg : Config) (names : Names) (pub : List Ident)
-    (id : Ident) (v : Globvar Unit) : Res String := do
+    (place : Placement) (id : Ident) (v : Globvar Unit) : Res String := do
   if v.gvar_init.isEmpty then return ""
   let s ← symbol names id
   let body ← Res.mmap (initializer cfg names) v.gvar_init
-  let sectionName := if v.gvar_readonly then line ".section" [".rodata"] else line ".data" []
-  return sectionName ++ line ".balign" ["8"] ++ visibility pub id s ++
+  let sec := place.section_.getD (if v.gvar_readonly then .Section_const .Init else .Section_data .Init)
+  match place.common, uninitialized sec, v.gvar_init with
+  | true, true, [.Init_space n] =>
+    return (if id ∈ pub then "" else line ".local" [s]) ++
+      line ".comm" [s,toString n,toString (place.align.getD 8)]
+  | _, _, _ =>
+  return sectionName sec ++ line ".balign" [toString (place.align.getD 8)] ++ visibility pub id s ++
     line ".type" [s,"%object"] ++ s ++ ":\n" ++ String.join body ++ size s
 
-def printDefinition (cfg : Config) (names : Names) (pub : List Ident) :
+def printDefinition (cfg : Config) (names : Names) (pub : List Ident) (place : Ident → Placement) :
     Ident × Globdef Asm.Fundef Unit → Res String
-  | (id,.Gfun (.Internal f)) => printFunction cfg names pub id f
+  | (id,.Gfun (.Internal f)) => printFunction cfg names pub (place id) id f
   | (_,.Gfun (.External _)) => .ok ""
-  | (id,.Gvar v) => printVariable cfg names pub id v
+  | (id,.Gvar v) => printVariable cfg names pub (place id) id v
 
-def printProgram (cfg : Config) (names : Names) (p : Asm.Program) : Res String := do
+def printProgram (cfg : Config) (names : Names) (p : Asm.Program)
+    (place : Ident → Placement := fun _ => {}) : Res String := do
   if (p.prog_defs.map (fun x => names x.1)).eraseDups.length != p.prog_defs.length then
     .error (msg "duplicate ARM assembly symbols")
   else
-    let body ← Res.mmap (printDefinition cfg names p.prog_public) p.prog_defs
+    let body ← Res.mmap (printDefinition cfg names p.prog_public place) p.prog_defs
     return prologue cfg ++ String.join body ++ line ".section" [".note.GNU-stack","\"\"","%progbits"]
 
 /-- The experimental entry point starts from a target-specific Mach

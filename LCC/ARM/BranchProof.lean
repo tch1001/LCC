@@ -102,7 +102,7 @@ theorem exec_Mgoto (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mgoto l :: c) ms m) ⟨rs,m⟩)
     (find : ge.find_funct_ptr fb = some (.Internal f))
     (lookup : Mach.find_label l f.fn_code = some c') :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp c' ms m) ⟨out,m⟩ := by
   cases hm with
   | state stack hf tr body pc ag _ =>
@@ -113,14 +113,14 @@ theorem exec_Mgoto (ext : ExternalCall)
     change Res.ok (Pb l :: k) = _ at gen
     cases gen
     obtain ⟨out,jump,mt⟩ := goto_label_correct stack find tr pc ag lookup m
-    exact ⟨out, .cons (pc.step (cfg := cfg) jump ext) (.refl _), mt⟩
+    exact ⟨out, .cons (pc.calm m rfl) (pc.step (cfg := cfg) jump ext) (.refl _), mt⟩
 
 theorem exec_Mjumptable {r : Mreg} {n : Int32} {tbl : List Pos} (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mjumptable r tbl :: c) ms m) ⟨rs,m⟩)
     (arg : ms r = Vint n) (idx : tbl[n.toNat]? = some l)
     (find : ge.find_funct_ptr fb = some (.Internal f))
     (lookup : Mach.find_label l f.fn_code = some c') :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp c' ms m) ⟨out,m⟩ := by
   cases hm with
   | @state _ _ _ _ _ _ _ _ tf _ ep stack hf tr body pc ag _ =>
@@ -149,6 +149,6 @@ theorem exec_Mjumptable {r : Mreg} {n : Int32} {tbl : List Pos} (ext : ExternalC
       change exec_misc cfg te.symbols tf (Pbtbl i tbl) rs m = _
       simp only [exec_misc, val, idx]
       exact jump
-    exact ⟨out, .cons (pc.step step ext) (.refl _), mt⟩
+    exact ⟨out, .cons (pc.calm m rfl) (pc.step (cfg := cfg) step ext) (.refl _), mt⟩
 
 end LCC.ARM.Asmgen

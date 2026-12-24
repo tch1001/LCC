@@ -1,6 +1,7 @@
 /- CompCert backend/Mach.v small steps instantiated with the ARM operations,
    register file, argument layout, symbol environment and pointer memory. -/
 import LCC.ARM.AsmSemantics
+import LCC.ARM.Passing
 
 namespace LCC.ARM.Mach
 
@@ -184,20 +185,49 @@ inductive State : Type where
   | Callstate (stack : List Stackframe) (f : Block) (rs : regset) (m : Mem)
   | Returnstate (stack : List Stackframe) (rs : regset) (m : Mem)
 
+/-- The number to which `main` returns, in machine code the address behind the
+    call of `main`. In CompCert it is 0. -/
+class _root_.LCC.ARM.Caller where
+  address : Int32
+
+instance (priority := low) _root_.LCC.ARM.Caller.null : Caller := ⟨0⟩
+
+/-- Parameters of the entry point and of calls. The default instance is
+    CompCert's semantics. A machine whose frames share one stack block has a
+    real stack pointer at the entry of the program. It may ask for an empty
+    block that stands for this address, since a null pointer cannot. It may
+    also ask that a call states the signature of the function it reaches. -/
+class Host extends Passing where
+  sp : Val
+  sp_type : sp.has_type Tptr
+  ra : Int32
+  block : Bool
+  strict : Bool
+
+attribute [-instance] Host.toPassing
+
+instance (priority := low) Host.default : Host := ⟨Vnullptr,trivial,0,false,false⟩
+
+/-- The memory at entry, given the initial data. -/
+def Host.boot [Host] (m : Mem) : Mem := if Host.block then (Mem.alloc m 0 0).1 else m
+
+def Host.agrees [Host] (ge : genv) (f : Block) (sg : Signature) : Prop :=
+  Host.strict = true → ∃ fd, Genv.find_funct_ptr ge f = some fd ∧ funsig fd = sg
+
 /-- `Mach.parent_sp`. -/
-def parent_sp : List Stackframe → Val
-  | [] => Vnullptr
+def parent_sp [Host] : List Stackframe → Val
+  | [] => Host.sp
   | .Stackframe _ sp _ _ :: _ => sp
 
 /-- `Mach.parent_ra`. -/
-def parent_ra : List Stackframe → Val
-  | [] => Vnullptr
+def parent_ra [Host] : List Stackframe → Val
+  | [] => .Vint Host.ra
   | .Stackframe _ _ ra _ :: _ => ra
 
 /-! ## Small-step semantics -/
 
 /-- `Mach.step`. -/
-inductive Step (cfg : Config) (ext : ExternalCall)
+inductive Step [Host] (cfg : Config) (ext : ExternalCall)
     (return_address_offset : Function → Code → Ptrofs → Prop)
     (ge : genv) : State → Trace → State → Prop where
   | exec_Mlabel (s f sp lbl c rs m) :
@@ -245,7 +275,7 @@ inductive Step (cfg : Config) (ext : ExternalCall)
       Step cfg ext return_address_offset ge
         (.State s f sp (.Mstore chunk addr args src :: c) rs m) []
         (.State s f sp c rs' m')
-  | exec_Mcall (s fb sp sig ros c rs m f f' ra)
+  | exec_Mcall (s fb sp sig ros c rs m f f' ra) (hsig : Host.agrees ge f' sig)
       (hfind : find_function_ptr ge ros rs = some f')
       (hfun : Genv.find_funct_ptr ge fb = some (.Internal f))
       (hra : return_address_offset f c ra) :
@@ -253,6 +283,7 @@ inductive Step (cfg : Config) (ext : ExternalCall)
         (.State s fb sp (.Mcall sig ros :: c) rs m) []
         (.Callstate (.Stackframe fb sp (.Vptr fb ra) c :: s) f' rs m)
   | exec_Mtailcall (s fb stackBlock stackOfs sig ros c rs m f f' m')
+      (hsig : Host.agrees ge f' sig)
       (hfind : find_function_ptr ge ros rs = some f')
       (hfun : Genv.find_funct_ptr ge fb = some (.Internal f))
       (hlink : load_stack cfg m (.Vptr stackBlock stackOfs) Tptr f.fn_link_ofs =
@@ -310,7 +341,7 @@ inductive Step (cfg : Config) (ext : ExternalCall)
       (hfree : Mem.free m stackBlock 0 f.fn_stacksize = some m') :
       Step cfg ext return_address_offset ge
         (.State s fb (.Vptr stackBlock stackOfs) (.Mreturn :: c) rs m) []
-        (.Returnstate s rs m')
+        (.Returnstate s (Host.toPassing.resultRegs f.fn_sig rs) m')
   | exec_function_internal (s fb rs m f m₁ m₂ m₃ stackBlock rs')
       (hfun : Genv.find_funct_ptr ge fb = some (.Internal f))
       (halloc : Mem.alloc m 0 f.fn_stacksize = (m₁, stackBlock))
@@ -318,15 +349,16 @@ inductive Step (cfg : Config) (ext : ExternalCall)
         f.fn_link_ofs (parent_sp s) = some m₂)
       (hretaddr : store_stack cfg m₂ (.Vptr stackBlock I32.zero) Tptr
         f.fn_retaddr_ofs (parent_ra s) = some m₃)
-      (hrs : rs' = undef_regs destroyed_at_function_entry rs) :
+      (hrs : rs' = undef_regs destroyed_at_function_entry (Host.toPassing.argRegs f.fn_sig rs)) :
       Step cfg ext return_address_offset ge (.Callstate s fb rs m) []
         (.State s fb (.Vptr stackBlock I32.zero) f.fn_code rs' m₃)
   | exec_function_external (s fb rs m t rs' ef args result m')
       (hfun : Genv.find_funct_ptr ge fb = some (.External ef))
-      (hargs : extcall_arguments cfg rs m (parent_sp s) (ef_sig ef) = some args)
+      (hargs : extcall_arguments cfg (Host.toPassing.argRegs (ef_sig ef) rs) m (parent_sp s) (ef_sig ef) =
+        some args)
       (hext : ext ef (Genv.toSenv ge) args m t result m')
-      (hrs : rs' = set_pair (loc_result cfg (ef_sig ef)) result
-        (undef_caller_save_regs rs)) :
+      (hrs : rs' = Host.toPassing.resultRegs (ef_sig ef) (set_pair (loc_result cfg (ef_sig ef)) result
+        (undef_caller_save_regs (Host.toPassing.argRegs (ef_sig ef) rs)))) :
       Step cfg ext return_address_offset ge (.Callstate s fb rs m) t
         (.Returnstate s rs' m')
   | exec_return (s f sp ra c rs m) :
@@ -337,11 +369,11 @@ inductive Step (cfg : Config) (ext : ExternalCall)
 /-! ## Whole-Program semantics -/
 
 /-- `Mach.initial_state`. -/
-inductive InitialState (cfg : Config) (p : Program) : State → Prop where
+inductive InitialState [Host] (cfg : Config) (p : Program) : State → Prop where
   | initial_state_intro (fb : Block) (m₀ : Mem)
       (hmem : Genv.init_mem cfg p = some m₀)
       (hsymbol : Genv.symbols (Genv.globalenv p) p.prog_main = some fb) :
-      InitialState cfg p (.Callstate [] fb (Regmap.init .Vundef) m₀)
+      InitialState cfg p (.Callstate [] fb (Regmap.init .Vundef) (Host.boot m₀))
 
 /-- `Mach.final_state`. -/
 inductive FinalState (cfg : Config) : State → Int32 → Prop where
@@ -463,7 +495,7 @@ private theorem wf_pop_frame
         hcode htail
 
 /-- `Mach.wf_step`. -/
-theorem wf_step (cfg : Config) (ext : ExternalCall)
+theorem wf_step [Host] (cfg : Config) (ext : ExternalCall)
     (return_address_offset : Function → Code → Ptrofs → Prop)
     (ge : genv) {S₁ S₂ : State} {t : Trace}
     (hstep : Step cfg ext return_address_offset ge S₁ t S₂)
@@ -492,7 +524,7 @@ theorem wf_step (cfg : Config) (ext : ExternalCall)
   all_goals apply wf_normal_after <;> assumption
 
 /-- `Mach.wf_initial`. -/
-theorem wf_initial (cfg : Config) (p : Program) {S : State}
+theorem wf_initial [Host] (cfg : Config) (p : Program) {S : State}
     (hinit : InitialState cfg p S) : WfState (Genv.globalenv p) S := by
   cases hinit
   exact .wf_call_state _ _ _ _ (by simp)

@@ -55,3 +55,8 @@ root = "AArch64Source"
 name = "aarch64-elf"
 srcDir = "tests"
 root = "AArch64Elf"
+
+# The C compiler for 32-bit ARM: one preprocessed file to assembly.
+[[lean_exe]]
+name = "lcc-arm"
+root = "ARMMain"

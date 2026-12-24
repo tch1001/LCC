@@ -444,7 +444,7 @@ def mixedPrecision : Signature :=
 #guard fixup_arguments v6 .outgoing mixedPrecision =
   [.Pfcpy_if .IR0 .FR0, .Pfcpy_iif .IR2 .IR3 .FR2]
 #guard fixup_arguments v7r .incoming mixedPrecision =
-  [.Pfcpy_fii .FR2 .IR3 .IR2, .Pfcpy_fi .FR0 .IR0]
+  [.Pfcpy_fi .FR0 .IR0, .Pfcpy_fii .FR2 .IR3 .IR2]
 #guard fixup_arguments v7m .outgoing
     {mixedPrecision with sig_cc := {cc_default with cc_vararg := some 2}} =
   [.Pfcpy_if .IR0 .FR0, .Pfcpy_iif .IR3 .IR2 .FR2]

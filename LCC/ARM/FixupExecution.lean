@@ -152,27 +152,75 @@ private theorem Copies.compose {r s t : Lanes} {xs ys zs : List Copy} {dir}
     exact (hy.2 k (fun a ha => hk a ((hm a).mpr (.inr ha)))).trans
       (hx.2 k (fun a ha => hk a ((hm a).mpr (.inl ha))))
 
+theorem Ordered.all_valid {xs : List Copy} (h : Ordered xs) : ∀ a ∈ xs, a.valid := by
+  induction h with
+  | nil => intro a h; cases h
+  | cons hv _ _ ih =>
+    intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact hv
+    · exact ih b hb
+
+/-- Copies from core registers overwrite no core register. -/
+theorem core_apart {a b : Copy} (hb : b.core = true) (hv : b.valid) {i j : Nat}
+    (hj : j < b.width) : b.external j ≠ a.internal i := by
+  have l : b.external j < 4 := by
+    cases b with
+    | single | double => cases hb
+    | coreSingle k =>
+      have : k < 4 := hv
+      have : j < 1 := hj
+      change k + j < 4; omega
+    | coreDouble big k =>
+      have : k + 1 < 4 := hv.1
+      have : j < 2 := hj
+      cases big <;> simp [Copy.external] <;> omega
+  have g : 16 ≤ a.internal i := by cases a <;> simp [Copy.internal] <;> omega
+  omega
+
+private theorem emit_forward {xs : List Copy} (ho : Ordered xs) {dir : Direction}
+    (hd : dir = .outgoing ∨ xs.all Copy.core = true) (r : Lanes) :
+    ∃ t, runMoves r (xs.flatMap (Copy.emit dir)) = some t ∧ Copies dir xs r t := by
+  induction ho generalizing r with
+  | nil => exact ⟨r, rfl, by simp [Copies]⟩
+  | @cons a xs ha hs tail ih =>
+    obtain ⟨s, h1, hc⟩ := Copy.emit_correct ha dir r
+    obtain ⟨t, h2, ht⟩ := ih (hd.imp_right fun h => by simp at h; simpa using h.2) s
+    refine ⟨t, by simpa using append_moves h1 h2, hc.compose ht ?_ (by simp)⟩
+    intro c hc' b hb i hi j hj
+    obtain rfl := List.mem_singleton.mp hc'
+    have h := hs b hb i hi j hj
+    cases dir with
+    | outgoing => exact ⟨h.2.1, h.2.2.symm⟩
+    | incoming =>
+      refine ⟨h.1, fun e => ?_⟩
+      have hd := hd.resolve_left nofun
+      simp only [List.all_cons, Bool.and_eq_true, List.all_eq_true] at hd
+      exact core_apart (hd.2 b hb) (tail.all_valid b hb) hj e
+
+private theorem emit_backward {xs : List Copy} (ho : Ordered xs) (r : Lanes) :
+    ∃ t, runMoves r (xs.reverse.flatMap (Copy.emit .incoming)) = some t ∧ Copies .incoming xs r t := by
+  induction ho generalizing r with
+  | nil => exact ⟨r, rfl, by simp [Copies]⟩
+  | @cons a xs ha hs _ ih =>
+    obtain ⟨s, h1, ht⟩ := ih r
+    obtain ⟨t, h2, hc⟩ := Copy.emit_correct ha .incoming s
+    refine ⟨t, ?_, ht.compose hc ?_ (by simp [or_comm])⟩
+    · simpa using append_moves h1 h2
+    intro b hb c hc' j hj i hi
+    obtain rfl := List.mem_singleton.mp hc'
+    exact ⟨(hs b hb i hi j hj).1.symm, (hs b hb i hi j hj).2.2⟩
+
 theorem emit_correct {xs : List Copy} (ho : Ordered xs) (dir : Direction) (r : Lanes) :
     ∃ t, runMoves r (emitCopies dir xs) = some t ∧ Copies dir xs r t := by
-  induction ho generalizing r with
-  | nil => exact ⟨r, by cases dir <;> rfl, by simp [Copies]⟩
-  | @cons a xs ha hs _ ih =>
+  unfold emitCopies
+  split
+  next h => obtain rfl := h.1; exact emit_backward ho r
+  next h =>
+    refine emit_forward ho ?_ r
     cases dir with
-    | outgoing =>
-      obtain ⟨s, h1, hc⟩ := Copy.emit_correct ha .outgoing r
-      obtain ⟨t, h2, ht⟩ := ih s
-      refine ⟨t, append_moves h1 h2, hc.compose ht ?_ (by simp)⟩
-      intro c hc' b hb i hi j hj
-      obtain rfl := List.mem_singleton.mp hc'
-      exact ⟨(hs b hb i hi j hj).2.1, (hs b hb i hi j hj).2.2.symm⟩
-    | incoming =>
-      obtain ⟨s, h1, ht⟩ := ih r
-      obtain ⟨t, h2, hc⟩ := Copy.emit_correct ha .incoming s
-      refine ⟨t, ?_, ht.compose hc ?_ (by simp [or_comm])⟩
-      · simpa [emitCopies] using append_moves h1 h2
-      intro b hb c hc' j hj i hi
-      obtain rfl := List.mem_singleton.mp hc'
-      exact ⟨(hs b hb i hi j hj).1.symm, (hs b hb i hi j hj).2.2⟩
+    | outgoing => exact .inl rfl
+    | incoming => exact .inr (by simpa using h)
 
 theorem arguments_correct (cfg : Config) (sg : Signature) (dir : Direction) (r : Lanes) :
     ∃ t, runMoves r (fixup_arguments cfg dir sg) = some t ∧
