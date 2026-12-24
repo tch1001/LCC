@@ -261,6 +261,50 @@ theorem Facts.symbol_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
   exact ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq rfl,
     (h.fetched (ch := .Mint64) sp hcl.rel nofun hcl fun e => absurd rfl e).arrive next⟩
 
+/-- The address of a symbol which the image does not define. -/
+theorem Facts.outside_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
+    {pc size : Nat} {d id disp rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    (code : f.fetch pc = some ⟨size,.rip (.load .b8 false (num d)) disp⟩)
+    (undefined : ∀ v ∈ E.vars, v.id ≠ id) (sp : d ≠ .RSP)
+    (next : f.Reaches (k+1) (A.loaded .Mint64 d none) (pc+size))
+    (hx : exec ge fn (.Pmov_rs d id) rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
+  cases hx
+  have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
+  have hv : ∀ x, Rel E.w (Genv.symbol_address ge id POfs.zero) x := by
+    intro x
+    unfold Genv.symbol_address
+    split
+    · next b hs =>
+      intro a ha
+      rw [good.absent id b hs undefined] at ha
+      exact nomatch ha
+    · trivial
+  refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq rfl,
+    (h.assign (B := A.loaded .Mint64 d none) sp (hv _) ⟨rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ ?_
+      fun r hr => loaded_short (ch := .Mint64) (fun h => absurd rfl h) hr).arrive next⟩
+  · intro r hr
+    unfold Abs.loaded at hr
+    dsimp only at hr
+    split at hr
+    · next hs => obtain ⟨_,_,_,_,he⟩ := hs; exact nomatch he
+    · exact .inl (other_mem hr)
+  · intro hk
+    change (if d = .RAX then _ else A.link) = true at hk
+    split at hk
+    · obtain ⟨_,he,_⟩ := of_decide_eq_true hk; exact nomatch he
+    · next hd => exact .inl ⟨hd,hk⟩
+  · intro r hr
+    rcases extra_mem hr with hr | ⟨_,hs⟩
+    · exact .inl (other_mem hr)
+    · exact nomatch hs
+  · intro r hr
+    rcases extra_mem hr with hr | ⟨_,hs⟩
+    · exact .inl (other_mem hr)
+    · rcases hs with hs | ⟨_,_,he⟩
+      · exact nomatch hs
+      · exact nomatch he
+
 /-- The same when the linker inserted the address itself. This is right at
     the address for which the image was linked. -/
 theorem Facts.absolute_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
