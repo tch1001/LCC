@@ -61,7 +61,7 @@ structure Setting (ge : genv) (r : Int32 × Trace) (X : Model) (K : Scope) (Λ' 
     (code' : Block → Option Callee) (n : Nat) (Γ' : Ctx) (e : env) : Prop where
   names : K.names = Γ'.names
   env : K.names.env = ge.genv_cenv
-  flat : Flat K.names code'
+  flat : Flat code'
   natural : X.Natural
   local_ : X.Local
   name : ∀ {id : C.ident} {t a b}, K.name id t = some a → Γ'.find id.stamp = some b → Finds ge e a t b
@@ -152,7 +152,7 @@ theorem site_serves (A : Active X K Λ' code' n Γ' w Γ) :
   call := by
     rintro b t vs m v m₁ Z hk ⟨u, vs₀, hu, rfl, hvs⟩ hc
     obtain ⟨code, hg, hcall⟩ := A.code
-    have hloc := callWith_local (Λ := Γ.layout) T.local_ (hg.flat T.flat) n b t vs
+    have hloc := callWith_local (N := K.names) (Λ := Γ.layout) T.local_ (hg.flat T.flat) n b t vs
     rw [← hcall] at hloc
     obtain ⟨hk₁, hn, hsame⟩ := local_keeps hloc hk hc
     refine ⟨hk₁, hn, fun σ hσ => ⟨_, _, _, ⟨u, vs₀, m₁, Z, hu, hk, hvs, hc, fun c i hv _ => hσ c i hv,

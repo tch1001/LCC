@@ -7,7 +7,9 @@
 #
 #   lake build aarch64-source && tests/aarch64-executable.sh [FILE.c ...]
 #
-# The default is tests/aarch64-executable. The text that is compiled includes
+# The default is tests/aarch64-executable. The programs in its directory `long`
+# are compiled with `Source.translateExecutable`, without a run of the source,
+# so that nobody knows their output before. STATIC=1 does this for all. The text that is compiled includes
 # the file, and calls `exit` with the result of its main function.
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,7 +19,7 @@ CCOMP="$(realpath "${CCOMP:-$repo/../ccomp}")"
 RUNTIME="$(realpath "${RUNTIME:-$repo/../runtime}")"
 export CCOMP RUNTIME CCOMP_INCLUDE="$RUNTIME/include"
 [ -x "$run" ] || { echo "no $run; run lake build aarch64-source" >&2; exit 2; }
-[ $# -gt 0 ] || set -- "$repo"/tests/aarch64-executable/*.c
+[ $# -gt 0 ] || set -- "$repo"/tests/aarch64-executable/{,long/}*.c
 cd "$repo" || exit 2
 programs=() bad=0
 for file in "$@"; do
@@ -37,15 +39,17 @@ int main(void)
   return 0;
 }
 EOF
+  static=
+  case ${STATIC:-0}$file in 0*/long/*|1*) static=--static ;; esac
   # shellcheck disable=SC2046
-  timeout "${TIMEOUT:-900}" "$run" linux "$dir/start.c" --elf "$work/$name.elf" -I "$dir" \
+  timeout "${TIMEOUT:-900}" "$run" linux "$dir/start.c" --elf "$work/$name.elf" $static -I "$dir" \
     $(sed -n '1s|^// FLAGS: *||p' "$file") > "$work/$name.out" 2> "$dir/verdict"
   status=$?
   verdict=$(tail -n 1 "$dir/verdict")
   case $verdict in
-    "executable "*)
-      sed 's/^executable \([0-9]*\).*/\1/' <<< "$verdict" > "$work/$name.stack"
-      echo "$status" > "$work/$name.status"
+    "executable "*|"translated "*)
+      sed 's/^[a-z]* \([0-9]*\).*/\1/' <<< "$verdict" > "$work/$name.stack"
+      [ -n "$static" ] || echo "$status" > "$work/$name.status"
       echo "$name: $verdict"
       programs+=("$name=$file") ;;
     *) bad=$((bad + 1)); echo "$name: $verdict (status $status)" ;;

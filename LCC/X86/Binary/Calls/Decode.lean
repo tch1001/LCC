@@ -102,6 +102,9 @@ inductive Op where
   | rip (m : Move) (disp : Int)
   | movslq (dst src : Reg)
   | shld (dst src : Reg) (n : Nat)
+  /-- A 64-bit operation, `none` for IMUL, whose second operand is in memory
+      at a fixed distance. Immediates which need more than 32 bits are there. -/
+  | constant (kind : Option Alu) (dst : Reg) (disp : Int)
   | vector (k : Vector)
   | jmp (cc : Option Nat) (disp : Int)
   | call (disp : Int)
@@ -221,6 +224,12 @@ def twoReg : Nat → Option Alu
   | 0x85 => some .test
   | _ => none
 
+/-- Forms which read the second operand from memory. -/
+def fromMemory : Nat → Option Alu
+  | 0x03 => some .add | 0x0b => some .or | 0x23 => some .and
+  | 0x2b => some .sub | 0x33 => some .xor | 0x3b => some .cmp
+  | _ => none
+
 /-- Accumulator forms with a full immediate. -/
 def accumulator : Nat → Option Alu
   | 0x05 => some .add | 0x0d => some .or | 0x25 => some .and
@@ -283,6 +292,9 @@ def decodeEscape (j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
   let op ← octet j
   let mr ← octet (j+1)
   if mr / 64 < 3 then
+    if op = 0xaf then
+      need (wide = true ∧ mr / 64 = 0 ∧ mr % 8 = 5)
+      return ⟨j+6,.constant none (register (mr / 8 % 8 + (rex / 4 % 2) * 8)) (← immediate (j+2) 4)⟩
     need (wide = false)
     let (n,sign) ← lift (extension op)
     memory (j+1) rex (.load n sign) fun r => .move (.load n sign r)
@@ -324,6 +336,9 @@ def decodeModrm (op j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
     let n : Size := if wide then .b8 else .b4
     if op = 0x8b then memory j rex (.load n false) (.load wide)
     else if op = 0x89 then memory j rex (.store n) fun r a => .store wide a r
+    else if let some k := fromMemory op then
+      need (wide = true ∧ mr / 64 = 0 ∧ mr % 8 = 5)
+      return ⟨j+5,.constant (some k) (register (mr / 8 % 8 + (rex / 4 % 2) * 8)) (← immediate (j+1) 4)⟩
     else
       need (op = 0x88 ∧ wide = false)
       -- Without REX, registers four to seven are AH to BH.

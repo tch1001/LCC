@@ -171,7 +171,7 @@ theorem widens_world (h : widens os (os ++ es) ⟨N, Λ, calleeAt (gs.zip os), m
 theorem widens_run (hX : X.Natural) (h : widens os (os ++ es) ⟨N, Λ, calleeAt (gs.zip os), m⟩
       ⟨N, Λ', calleeAt (gs'.zip (os ++ es)), m'⟩)
     (hp : place N os = some (gs, Λ, m)) (hp' : place N (os ++ es) = some (gs', Λ', m'))
-    (hflat : Flat N (calleeAt (gs'.zip (os ++ es)))) {f : C.fundef} (hf : nested f.fd_body = [])
+    (hflat : Flat (calleeAt (gs'.zip (os ++ es)))) {f : C.fundef} (hf : nested f.fd_body = [])
     {n : Nat} {r : Int32 × Trace}
     (run : runLinkedMain X n ⟨N, Λ, calleeAt (gs.zip os), m⟩ f = some r) :
     runLinkedMain X n ⟨N, Λ', calleeAt (gs'.zip (os ++ es)), m'⟩ f = some r := by

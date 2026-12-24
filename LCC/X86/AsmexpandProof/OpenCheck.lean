@@ -16,7 +16,8 @@ open Asm Smallstep
     it says and do not change the memory. -/
 def Meets [ExternalCalls] (F : Meaning) : Prop :=
   ∀ {name : String} {sg : Signature} {vs : List Val} {m : Mem} {v : Val} {t : Trace},
-    F name sg vs m = some (v,t) → ∀ ge : Senv.T, external_call (.EF_external name sg) ge vs m t v m
+    F name sg vs m = some (v,t) → ∀ (ge : Senv.T) {ef : ExternalFunction}, foreign ef = some (name,sg) →
+      external_call ef ge vs m t v m
 
 /-- The arguments of a signature, in registers or on the stack. -/
 def arguments (rs : regset) (m : Mem) (sg : Signature) : Option (List Val) :=
@@ -26,18 +27,25 @@ def arguments (rs : regset) (m : Mem) (sg : Signature) : Option (List Val) :=
         Mem.loadv (chunk_of_type ty) m (Val.offset_ptr (rs (.IR .RSP)) (POfs.repr (Stacklayout.fe_ofs_arg + 4 * ofs)))
     | _ => none
 
+/-- A call before the expansion. -/
+def sourceCall (F : List Val → Mem → Option (Val × Trace)) (sg : Signature) (rs : regset) (m : Mem) :
+    Option (Asm.State × Trace) :=
+  match arguments rs m sg with
+  | some vs =>
+    (F vs m).map fun (v,t) =>
+      (.State (Pregmap.set .PC (rs .RA)
+        (set_pair (loc_external_result sg) v (undef_caller_save_regs rs))) m,t)
+  | none => none
+
 /-- A step before the expansion. -/
 def sourceTick (F : Meaning) (ge : genv) : Asm.State → Option (Asm.State × Trace)
   | .State rs m =>
     match entered ge rs with
-    | some (name,sg) =>
-      match arguments rs m sg with
-      | some vs =>
-        (F name sg vs m).map fun (v,t) =>
-          (.State (Pregmap.set .PC (rs .RA)
-            (set_pair (loc_external_result sg) v (undef_caller_save_regs rs))) m,t)
-      | none => none
-    | none => (AsmexpandProof.tick sourceExec ge (.State rs m)).map fun s => (s,E0)
+    | some (name,sg) => sourceCall (F name sg) sg rs m
+    | none =>
+      match assisted ge rs with
+      | some (f,sg) => sourceCall (known f) sg rs m
+      | none => (AsmexpandProof.tick sourceExec ge (.State rs m)).map fun s => (s,E0)
 
 theorem arguments_sound {rs : regset} {m : Mem} {sg : Signature} {vs : List Val}
     (h : arguments rs m sg = some vs) : extcall_arguments rs m sg vs := by
@@ -59,23 +67,84 @@ theorem arguments_sound {rs : regset} {m : Mem} {sg : Signature} {vs : List Val}
     · exact .extcall_arg_one _ _ (.extcall_arg_stack _ _ _ _ rfl hv)
     · contradiction
 
+theorem foreign_sig {ef : ExternalFunction} {name : String} {sg : Signature} (h : foreign ef = some (name,sg)) :
+    ef_sig ef = sg := by
+  cases ef <;> simp only [foreign] at h <;> try contradiction
+  all_goals first | (cases h; rfl) | (split at h <;> cases h; rfl)
+
+theorem helper_sig {ef : ExternalFunction} {f : builtin_function} {sg : Signature} (h : helper ef = some (f,sg)) :
+    ef_sig ef = sg := by
+  cases ef <;> simp only [helper] at h <;> try contradiction
+  all_goals
+    obtain ⟨_,_,h⟩ := Option.map_eq_some_iff.mp h
+    cases h
+    rfl
+
+/-- A function which is not known does what the library says. -/
+theorem foreign_call [calls : ExternalCalls] {ef : ExternalFunction} {name : String} {sg : Signature}
+    (h : foreign ef = some (name,sg)) : external_call ef = calls.external_functions_sem name sg := by
+  cases ef <;> simp only [foreign] at h <;> try contradiction
+  · cases h
+    rfl
+  all_goals
+    split at h <;> cases h
+    next hn => simp only [external_call, builtin_or_external_sem, Option.isNone_iff_eq_none.mp hn]
+
+/-- What CompCert says about a known function. -/
+theorem helper_call [ExternalCalls] {ef : ExternalFunction} {f : builtin_function} {sg : Signature} {ge : Senv.T}
+    {vs : List Val} {m : Mem} {v : Val} (h : helper ef = some (f,sg)) (hv : builtin_function_sem f vs = some v) :
+    external_call ef ge vs m E0 v m := by
+  cases ef <;> simp only [helper] at h <;> try contradiction
+  all_goals
+    obtain ⟨_,hl,h⟩ := Option.map_eq_some_iff.mp h
+    cases h
+    simp only [external_call, builtin_or_external_sem, hl]
+    exact .intro _ _ _ hv
+
+theorem helper_sem [ExternalCalls] {ef : ExternalFunction} {f : builtin_function} {sg : Signature} {ge : Senv.T}
+    {vs : List Val} {m m' : Mem} {t : Trace} {v : Val} (h : helper ef = some (f,sg))
+    (call : external_call ef ge vs m t v m') : builtin_function_sem f vs = some v ∧ t = E0 ∧ m' = m := by
+  cases ef <;> simp only [helper] at h <;> try contradiction
+  all_goals
+    obtain ⟨_,hl,h⟩ := Option.map_eq_some_iff.mp h
+    cases h
+    simp only [external_call, builtin_or_external_sem, hl] at call
+    cases call with
+    | intro _ _ hv => exact ⟨hv,rfl,rfl⟩
+
 theorem sourceTick_sound [ExternalCalls] {F : Meaning} (hF : Meets F) {ge : genv} {s s' : Asm.State}
     {t : Trace} (h : sourceTick F ge s = some (s',t)) : Asm.Step ge s t s' := by
   cases s with
   | State rs m =>
-  unfold sourceTick at h
-  dsimp only at h
-  split at h
-  · next name sg he =>
-    obtain ⟨b,hp,hf⟩ := entered_iff.mp he
+  have call : ∀ {F : List Val → Mem → Option (Val × Trace)} {sg : Signature} {b : Block} {ef : ExternalFunction},
+      rs .PC = .Vptr b POfs.zero → Genv.find_funct_ptr ge b = some (.External ef) → ef_sig ef = sg →
+      sourceCall F sg rs m = some (s',t) →
+      (∀ {vs v t}, F vs m = some (v,t) → external_call ef (Genv.to_senv ge) vs m t v m) →
+      Asm.Step ge (.State rs m) t s' := by
+    intro F sg b ef hp hf e h sound
+    subst e
+    unfold sourceCall at h
     split at h <;> try contradiction
     next vs hr =>
     obtain ⟨⟨v,t'⟩,hv,h⟩ := Option.map_eq_some_iff.mp h
     cases h
-    exact .exec_step_external b _ _ v rs m _ _ m hp hf (arguments_sound hr) (hF hv _) rfl
-  · obtain ⟨u,hu,h⟩ := Option.map_eq_some_iff.mp h
-    cases h
-    exact sourceStep_sound hu
+    exact .exec_step_external b _ _ v rs m _ _ m hp hf (arguments_sound hr) (sound hv) rfl
+  unfold sourceTick at h
+  dsimp only at h
+  split at h
+  · next name sg he =>
+    obtain ⟨b,ef,hp,hf,hn⟩ := entered_iff.mp he
+    exact call hp hf (foreign_sig hn) h fun hv => hF hv _ hn
+  · split at h
+    · next f sg he =>
+      obtain ⟨b,ef,hp,hf,hn⟩ := assisted_iff.mp he
+      refine call hp hf (helper_sig hn) h fun hv => ?_
+      obtain ⟨w,hw,e⟩ := Option.map_eq_some_iff.mp hv
+      cases e
+      exact helper_call hn hw
+    · obtain ⟨u,hu,h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+      exact sourceStep_sound hu
 
 /-! ## Runs -/
 
@@ -141,16 +210,11 @@ theorem exit_stops {F : Meaning} {ge : genv} {s : Asm.State} {r : Int32}
       split at h <;> try contradiction
       cases result_sound h with
       | final_state_intro _ _ _ hpc _ => exact hpc
-    have : entered ge rs = none := by
-      unfold entered
+    have : arrived ge rs = none := by
+      unfold arrived
       rw [hp]
       simp [Vnullptr,Archi.ptr64]
-    unfold tick
-    dsimp only
-    rw [this]
-    dsimp only
-    rw [closed]
-    rfl
+    simp only [tick, entered, assisted, this, Option.bind_none, closed, Option.map_none]
 
 theorem deterministic (F : Meaning) (tp : Asm.program) : SemDeterministic (semantics F tp) := by
   constructor
@@ -199,7 +263,10 @@ theorem openCheck_behaviors [ExternalCalls] {F : Meaning} (hF : Meets F) {fuel :
     exact target
 
 /-- The external calls of a library do what its meaning says. -/
-theorem meets_library (X : Cparser.CSemantics.Objects.Library) : @Meets X.calls (meaning X) :=
-  fun h ge => (meaning_iff (ge := ge)).mpr ⟨h,rfl⟩
+theorem meets_library (X : Cparser.CSemantics.Objects.Library) : @Meets X.calls (meaning X) := by
+  letI := X.calls
+  intro name sg vs m v t h ge ef hf
+  rw [foreign_call hf]
+  exact (meaning_iff (ge := ge)).mpr ⟨h,rfl⟩
 
 end LCC.AsmexpandProof.Open

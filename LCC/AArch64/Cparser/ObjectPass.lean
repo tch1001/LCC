@@ -3,12 +3,16 @@
 /-
   The normal form of a unit from Elab in the semantics of ObjectRun. Each
   call with a structure result gets a local object, whose address is the
-  first argument. The new objects come after all others, in the order in
-  which StructPassing makes them: it goes through the function backwards.
-  So the check compares the result with the output of the driver.
+  first argument. Each compound literal gets a local object too, and the
+  assignments to it go to the start of the full expression (ObjectHoist).
+
+  The driver goes through the function backwards. The objects of literals are
+  among those of the blocks, the ones for results come after all others. The
+  check compares the normal form with the output of the driver.
 -/
 import LCC.AArch64.Cparser.ObjectHide
 import LCC.AArch64.Cparser.ObjectTransform
+import LCC.AArch64.Cparser.ObjectHoist
 
 open LCC LCC.Cparser LCC.Cparser.CSemantics
 variable [abi : LCC.AArch64.ABI]
@@ -24,31 +28,67 @@ def isResult : C.exp → Bool
   | .mk (.ECall f _) _ => ((N.type f.etyp).bind result).isSome
   | _ => false
 
-/-- An object at a fixed place. -/
-def fixed : C.exp → Bool
-  | .mk (.EVar _) _ => true
-  | .mk (.EUnop (.Odot _) e) _ => fixed e
-  | _ => false
-
 /-! ## The new objects -/
 
 /-- A type without a size, for an object that this pass does not make. -/
 def unsized : C.typ := .TFun (.TVoid []) none false []
 
+/-- The name of a new object in the assignments to it, before it has a stamp. -/
+def isOrigin (id : C.ident) : Bool := id.stamp == origin.stamp
+
+/-- An expression about the new object only. -/
+def parts : C.exp → Bool
+  | .mk (.EVar id) _ => isOrigin id
+  | .mk (.EConst (.CInt ..)) _ | .mk (.EConst (.CFloat ..)) _ | .mk (.EConst (.CEnum ..)) _ => true
+  | .mk (.EUnop _ e) _ | .mk (.ECast _ e) _ => parts e
+  | .mk (.EBinop _ a b _) _ => parts a && parts b
+  | _ => false
+
+/-- The same about the object `σ`. -/
+def into (σ : C.ident) : C.exp → C.exp
+  | .mk (.EVar _) t => .mk (.EVar σ) t
+  | .mk (.EUnop op e) t => .mk (.EUnop op (into σ e)) t
+  | .mk (.ECast u e) t => .mk (.ECast u (into σ e)) t
+  | .mk (.EBinop op a b u) t => .mk (.EBinop op (into σ a) (into σ b) u) t
+  | e => e
+
+/-- The elements from `j` on become zero. -/
+def zeros (path : C.exp) (t : C.typ) (n j : Nat) : List C.exp :=
+  match (List.range (n - j)).mapM fun i => N.zero t (index path (j + i) t) with
+  | some zs => zs.flatten
+  | none => []
+
 mutual
-/-- The types of the objects for the results of calls. -/
+/-- The types of the new objects. -/
 def temps : C.exp → List C.typ
   | .mk (.EUnop _ e) _ | .mk (.ECast _ e) _ => temps e
   | .mk (.EBinop _ a b _) _ => temps b ++ temps a
   | .mk (.EConditional c a b) _ => temps b ++ (temps a ++ temps c)
   | .mk (.ECall f as) t =>
       temps f ++ (tempsList as ++ if isResult N (.mk (.ECall f as) t) then [t] else [])
-  | .mk (.ECompound ..) _ => [unsized]
+  | .mk (.ECompound t i) _ => initTemps (.mk (.EVar origin) t) i ++ [t]
   | _ => []
 
 def tempsList : List C.exp → List C.typ
   | [] => []
   | e :: es => tempsList es ++ temps e
+
+def initTemps (path : C.exp) : C.init → List C.typ
+  | .Init_single e => temps e
+  | .Init_array is =>
+      match N.unroll path.etyp with
+      | .TArray t (some n) _ => elementsTemps path t n.toNat 0 is
+      | _ => []
+  | .Init_struct _ fs => fieldsTemps path fs
+  | .Init_union _ f i => initTemps (dot path f) i
+
+def elementsTemps (path : C.exp) (t : C.typ) (n j : Nat) : List C.init → List C.typ
+  | [] => if (zeros N path t n j).all parts then [] else [unsized]
+  | i :: is => initTemps (index path j t) i ++ elementsTemps path t n (j + 1) is
+
+def fieldsTemps (path : C.exp) : List (C.field × C.init) → List C.typ
+  | [] => []
+  | (f, i) :: fs => initTemps (dot path f) i ++ fieldsTemps path fs
 end
 
 mutual
@@ -79,11 +119,6 @@ variable (base : Nat)
 /-- The new objects have the stamps from `base` on. -/
 def site (k : Nat) : C.ident := ⟨"_res", base + k⟩
 
-/-- StructPassing groups commas to the left. -/
-def commas (a : C.exp) : C.exp → C.exp
-  | .mk (.EBinop .Ocomma b c _) _ => commas (commas a b) c
-  | b => .mk (.EBinop .Ocomma a b b.etyp) b.etyp
-
 /-- A call with the address of the object for its result. -/
 def withResult (k : Nat) (t : C.typ) (f : C.exp) (as : List C.exp) : C.exp :=
   .mk (.ECall f (.mk (.EUnop .Oaddrof (.mk (.EVar (site base k)) t)) (.TPtr t []) :: as)) (.TVoid [])
@@ -101,6 +136,11 @@ def assignment (a b a' b' : C.exp) (u t : C.typ) : C.exp :=
   match isResult N b && fixed a, b' with
   | true, .mk (.EBinop .Ocomma c x _) _ => .mk (.EBinop .Ocomma c (.mk (.EBinop .Oassign a' x u) t) t) t
   | _, b' => .mk (.EBinop .Oassign a' b' u) t
+
+/-- The address of the object `σ` after the assignments to it. -/
+def chain (σ : C.ident) (t : C.typ) : List C.exp → C.exp
+  | [] => .mk (.EUnop .Oaddrof (.mk (.EVar σ) t)) (.TPtr t [])
+  | e :: es => .mk (.EBinop .Ocomma e (chain σ t es) tag) (.TPtr t [])
 
 mutual
 /-- `k` objects are in use after the expression. -/
@@ -124,21 +164,58 @@ def pass (k : Nat) : C.exp → C.exp
         let i := k + (temps N f).length + (tempsList N as).length
         .mk (.EBinop .Ocomma (withResult base i t f' as') (.mk (.EVar (site base i)) t) t) t
       else .mk (.ECall f' as') t
-  | e => e
+  | .mk (.ECompound u i) t =>
+      let σ := site base (k + (initTemps N (.mk (.EVar origin) u) i).length)
+      .mk (.EUnop .Oderef (chain σ u (passInit k σ (.mk (.EVar origin) u) i))) t
+  | .mk (.EConst c) t => .mk (.EConst c) t
+  | .mk (.ESizeof u) t => .mk (.ESizeof u) t
+  | .mk (.EAlignof u) t => .mk (.EAlignof u) t
+  | .mk (.EVar id) t => .mk (.EVar id) t
 
 def passList (k : Nat) : List C.exp → List C.exp
   | [] => []
   | e :: es => pass (k + (tempsList N es).length) e :: passList k es
+
+/-- The assignments of an initializer to the object `σ`. -/
+def passInit (k : Nat) (σ : C.ident) (path : C.exp) : C.init → List C.exp
+  | .Init_single e => [assignment N path e (into σ path) (pass k e) path.etyp path.etyp]
+  | .Init_array is =>
+      match N.unroll path.etyp with
+      | .TArray t (some n) _ => passElements k σ path t n.toNat 0 is
+      | _ => []
+  | .Init_struct _ fs => passFields k σ path fs
+  | .Init_union _ f i => passInit k σ (dot path f) i
+
+def passElements (k : Nat) (σ : C.ident) (path : C.exp) (t : C.typ) (n j : Nat) : List C.init → List C.exp
+  | [] => (zeros N path t n j).map (into σ)
+  | i :: is => passInit k σ (index path j t) i ++
+      passElements (k + (initTemps N (index path j t) i).length) σ path t n (j + 1) is
+
+def passFields (k : Nat) (σ : C.ident) (path : C.exp) : List (C.field × C.init) → List C.exp
+  | [] => []
+  | (f, i) :: fs => passInit k σ (dot path f) i ++
+      passFields (k + (initTemps N (dot path f) i).length) σ path fs
 end
+
+/-! ## Full expressions -/
+
+/-- An expression in the form of the driver. -/
+def passFull (k : Nat) (e : C.exp) : C.exp := full N (pass N base k e)
+
+/-- An assignment of an initializer. The right side is an expression of its own. -/
+def step (e : C.exp) : C.exp :=
+  match e with
+  | .mk (.EBinop .Oassign _ _ _) _ => edge N e
+  | _ => full N e
 
 /-! ## Statements -/
 
 /-- A full expression whose value is not used. -/
-def passDo (k : Nat) (e : C.exp) : C.stmt := here (.Sdo (effect N e (pass N base k e)))
+def passDo (k : Nat) (e : C.exp) : C.stmt := here (.Sdo (full N (effect N e (pass N base k e))))
 
 def passDos (k : Nat) : List C.exp → List C.stmt
   | [] => []
-  | e :: es => passDo N base (k + (tempsList N es).length) e :: passDos k es
+  | e :: es => here (.Sdo (step N (effect N e (pass N base (k + (tempsList N es).length) e)))) :: passDos k es
 
 def passDecl (k : Nat) : C.decl → List C.stmt
   | .mk s id ty i =>
@@ -161,24 +238,24 @@ def passStmt (k : Nat) : C.stmt → List C.stmt
   | .mk .Sskip _ => []
   | .mk (.Sdo e) _ => [passDo N base k e]
   | .mk (.Sdecl d) _ => passDecl N base k d
-  | .mk (.Sreturn (some e)) _ => [here (.Sreturn (some (pass N base k e)))]
+  | .mk (.Sreturn (some e)) _ => [here (.Sreturn (some (passFull N base k e)))]
   | .mk (.Slabeled l s) _ => here (.Slabeled l (here .Sskip)) :: passStmt k s
   | .mk (.Sseq a b) _ => passStmt (k + (stmtTemps N b).length) a ++ passStmt k b
   | .mk (.Sif e a b) _ =>
       let kb := k + (stmtTemps N b).length
-      [here (.Sif (pass N base (kb + (stmtTemps N a).length) e) (asBlock (passStmt kb a))
+      [here (.Sif (passFull N base (kb + (stmtTemps N a).length) e) (asBlock (passStmt kb a))
         (asBlock (passStmt k b)))]
   | .mk (.Swhile e b) _ =>
-      [here (.Swhile (pass N base (k + (stmtTemps N b).length) e) (asBlock (passStmt k b)))]
+      [here (.Swhile (passFull N base (k + (stmtTemps N b).length) e) (asBlock (passStmt k b)))]
   | .mk (.Sdowhile b e) _ =>
-      [here (.Sdowhile (asBlock (passStmt (k + (temps N e).length) b)) (pass N base k e))]
+      [here (.Sdowhile (asBlock (passStmt (k + (temps N e).length) b)) (passFull N base k e))]
   | .mk (.Sfor i e j b) _ =>
       let kb := k + (stmtTemps N b).length
       let kj := kb + (stmtTemps N j).length
-      [here (.Sfor (passAction N base (kj + (temps N e).length) i) (pass N base kj e)
+      [here (.Sfor (passAction N base (kj + (temps N e).length) i) (passFull N base kj e)
         (passAction N base kb j) (asBlock (passStmt k b)))]
   | .mk (.Sswitch e b) _ =>
-      [here (.Sswitch (pass N base (k + (stmtTemps N b).length) e) (asBlock (passStmt k b)))]
+      [here (.Sswitch (passFull N base (k + (stmtTemps N b).length) e) (asBlock (passStmt k b)))]
   | .mk (.Sblock ss) _ => passStmts k ss
   | .mk d _ => [here d]
 
@@ -193,30 +270,87 @@ def sites (k : Nat) : List C.typ → List C.decl
   | [] => []
   | t :: ts => .mk .Storage_auto (site base k) t none :: sites (k + 1) ts
 
+mutual
+/-- The objects of literals in the order of the driver. -/
+def literalSites (k : Nat) : C.exp → List C.decl
+  | .mk (.EUnop _ e) _ | .mk (.ECast _ e) _ => literalSites k e
+  | .mk (.EBinop _ a b _) _ => literalSites k b ++ literalSites (k + (temps N b).length) a
+  | .mk (.EConditional c a b) _ =>
+      literalSites (k + (temps N b).length + (temps N a).length) c ++
+        (literalSites (k + (temps N b).length) a ++ literalSites k b)
+  | .mk (.ECall f as) _ => literalSites k f ++ listSites (k + (temps N f).length) as
+  | .mk (.ECompound t i) _ =>
+      .mk .Storage_auto (site base (k + (initTemps N (.mk (.EVar origin) t) i).length)) t none ::
+        initSites k (.mk (.EVar origin) t) i
+  | _ => []
+
+def listSites (k : Nat) : List C.exp → List C.decl
+  | [] => []
+  | e :: es => listSites k es ++ literalSites (k + (tempsList N es).length) e
+
+def initSites (k : Nat) (path : C.exp) : C.init → List C.decl
+  | .Init_single e => literalSites k e
+  | .Init_array is =>
+      match N.unroll path.etyp with
+      | .TArray t (some n) _ => elementsSites k path t n.toNat 0 is
+      | _ => []
+  | .Init_struct _ fs => fieldsSites k path fs
+  | .Init_union _ f i => initSites k (dot path f) i
+
+def elementsSites (k : Nat) (path : C.exp) (t : C.typ) (n j : Nat) : List C.init → List C.decl
+  | [] => []
+  | i :: is => elementsSites (k + (initTemps N (index path j t) i).length) path t n (j + 1) is ++
+      initSites k (index path j t) i
+
+def fieldsSites (k : Nat) (path : C.exp) : List (C.field × C.init) → List C.decl
+  | [] => []
+  | (f, i) :: fs => fieldsSites (k + (initTemps N (dot path f) i).length) path fs ++
+      initSites k (dot path f) i
+end
+
+mutual
+/-- The objects of blocks and literals in the order of the driver. -/
+def stmtSites (k : Nat) : C.stmt → List C.decl
+  | .mk (.Sdo e) _ | .mk (.Sreturn (some e)) _ => literalSites N base k e
+  | .mk (.Sdecl d) _ =>
+      (match d with
+        | .mk _ id t (some i) =>
+            match steps N true (.mk (.EVar id) t) i with
+            | some es => listSites N base k es
+            | none => []
+        | _ => []) ++ [declared (d.id, d.ty)]
+  | .mk (.Slabeled _ s) _ => stmtSites k s
+  | .mk (.Sseq a b) _ => stmtSites (k + (stmtTemps N b).length) a ++ stmtSites k b
+  | .mk (.Sif e a b) _ =>
+      let kb := k + (stmtTemps N b).length
+      literalSites N base (kb + (stmtTemps N a).length) e ++ (stmtSites kb a ++ stmtSites k b)
+  | .mk (.Swhile e b) _ | .mk (.Sswitch e b) _ =>
+      literalSites N base (k + (stmtTemps N b).length) e ++ stmtSites k b
+  | .mk (.Sdowhile b e) _ => stmtSites (k + (temps N e).length) b ++ literalSites N base k e
+  | .mk (.Sfor i e j b) _ =>
+      let kb := k + (stmtTemps N b).length
+      let kj := kb + (stmtTemps N j).length
+      stmtSites (kj + (temps N e).length) i ++ (literalSites N base kj e ++
+        (stmtSites kb j ++ stmtSites k b))
+  | .mk (.Sblock ss) _ => listStmtSites k ss
+  | _ => []
+
+def listStmtSites (k : Nat) : List C.stmt → List C.decl
+  | [] => []
+  | s :: ss => stmtSites (k + (listTemps N ss).length) s ++ listStmtSites k ss
+end
+
 /-- As `Objects.lower`. -/
 def lower (f : C.fundef) : C.fundef :=
+  let ds := stmtSites N base 0 f.fd_body
   { f with
-    fd_locals := f.fd_locals ++ (nested f.fd_body).map declared ++ sites base 0 (stmtTemps N f.fd_body)
+    fd_locals := f.fd_locals ++ ds ++ (sites base 0 (stmtTemps N f.fd_body)).filter
+      fun d => !(ds.map (·.id.stamp)).contains d.id.stamp
     fd_body := asBlock (passStmt N base 0 f.fd_body) }
 
 def lowerProgram (p : C.program) : C.program := p.map fun g => match g.gdesc with
   | .Gfundef f => { g with gdesc := .Gfundef (lower N base f) }
   | _ => g
-
-/-- The objects of the function are below `base`, and those for the results
-    have a size. -/
-def placed (f : C.fundef) : Bool :=
-  (frame f ++ nested f.fd_body).all (fun p => decide (p.1.stamp < base)) &&
-    (stmtTemps N f.fd_body).all fun t => (N.type t).isSome
-
-def lowerObject : Object → Object
-  | .function f => .function (lower N base f)
-  | o => o
-
-/-- The stamps in the declarations of a unit. -/
-def declarations (p : C.program) : List Nat := p.filterMap fun g => match g.gdesc with
-  | .Gdecl d => some d.id.stamp
-  | _ => none
 
 mutual
 /-- The same type, letter by letter. -/
@@ -264,6 +398,34 @@ theorem equalParams_eq : ∀ {ps qs : List (C.ident × C.typ)}, equalParams ps q
       simp only [equalParams, Bool.and_eq_true, beq_iff_eq] at h
       rw [h.1.1, equal_eq h.1.2, equalParams_eq h.2]
 end
+
+/-- An object of the function itself. -/
+def former (p : C.ident × C.typ) : Bool := decide (p.1.stamp < base)
+
+/-- There is an object for each of the types. -/
+def supplied (F : List (C.ident × C.typ)) (k : Nat) : List C.typ → Bool
+  | [] => true
+  | t :: ts =>
+      (match F.find? fun p => p.1.stamp == base + k with
+        | some p => (N.type t).isSome && N.type p.2 == N.type t
+        | none => false) && supplied F (k + 1) ts
+
+/-- The objects of the function itself are below `base` and in the same order.
+    There is an object of the right size for each literal and result. -/
+def placed (f : C.fundef) : Bool :=
+  let F := frame (lower N base f)
+  (frame f ++ nested f.fd_body).all (former base) &&
+    equalParams (F.filter (former base)) (frame f ++ nested f.fd_body) &&
+    (F.all fun p => (N.type p.2).isSome) && supplied N base F 0 (stmtTemps N f.fd_body)
+
+def lowerObject : Object → Object
+  | .function f => .function (lower N base f)
+  | o => o
+
+/-- The stamps in the declarations of a unit. -/
+def declarations (p : C.program) : List Nat := p.filterMap fun g => match g.gdesc with
+  | .Gdecl d => some d.id.stamp
+  | _ => none
 
 def equalUses : List (Option (C.ident × C.typ)) → List (Option (C.ident × C.typ)) → Bool
   | [], [] => true

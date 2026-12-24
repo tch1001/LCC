@@ -88,7 +88,7 @@ example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace}
     (compiled : compileWideExpanded console opts name c fuel = some (q', q)) :
     ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning console) q') b ↔
       b = .Terminates t (I32.repr 0) :=
-  let ⟨_, _, _, _, hq⟩ := compileWideExpanded_behaviors h (.builtins _) plain_console_builtins run compiled
+  let ⟨_, _, _, _, hq⟩ := compileWideExpanded_behaviors (temps := false) h (.builtins _) plain_console_builtins run compiled
   hq
 
 #print axioms agrees_console

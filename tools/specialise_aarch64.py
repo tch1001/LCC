@@ -501,6 +501,23 @@ MODULES["Cparser/Elab"]["edits"] = [
     ("return (⟨.EVar id, ty⟩, env)\n            else elabExprFuel",
      "pure (⟨.EVar id, ty⟩, env)\n            else elabExprFuel")]
 
+# Defect of the source: the pass counted its new names from 1 instead of going on
+# from the earlier passes, so that a new `_res` could be a global variable
+# `_res` of the program.
+MODULES["Cparser/StructPassing"]["edits"] = [("""def program (p : program) : program :=
+  programWithConfig {} p
+""", """/-- The largest number of a variable, for new names that differ from all. -/
+def lastStamp (p : program) : Nat :=
+  (p.flatMap fun d => match d.gdesc with
+    | .Gdecl (.mk _ x _ _) => [x]
+    | .Gfundef f => f.fd_name :: f.fd_params.map (·.1) ++ f.fd_locals.map fun (.mk _ x _ _) => x
+    | .Genumdef _ _ items => items.map (·.1)
+    | _ => []).foldl (fun n x => max n x.stamp) 0
+
+def program (p : program) : program :=
+  programWithConfig { initialGensym := { next := lastStamp p } } p
+""")]
+
 # From the source text to CompCert C: the semantics of Cabs and of the program
 # that Elab produces, the validator between them, preservation by the C-to-C
 # passes, and the proofs about C2C. The copies differ from the source in the
@@ -512,7 +529,7 @@ TYPED = """TransformDriverProof CallDriverProof
     ObjectStart ObjectTransform ObjectDriverProof ObjectLocal ObjectLocalRun ObjectMove
     ObjectAtoms ObjectAtomsRun ObjectLink ObjectLinkProof ObjectLinkAtoms ObjectModel
     ObjectConsole ObjectBuiltin
-    ObjectPass ObjectTemp ObjectHide ObjectTempSim ObjectTempMemory ObjectTempExpr ObjectTempStmt
+    ObjectTempFrame ObjectTempLiteral ObjectTempPass ObjectMoves ObjectOrder ObjectHoist ObjectPass ObjectTemp ObjectHide ObjectTempSim ObjectTempMemory ObjectTempExpr ObjectTempStmt
     ObjectTempCall ObjectTempProof ObjectTempAtoms ObjectTempDriver ObjectMode
     ElabScalarTypes ElabScalarSemantics ElabScalarCheck ElabScalarExprProof ElabScalarStmtProof
     ElabScalarMonotone ElabScalarProof
@@ -536,8 +553,8 @@ IMPORTS["LCC.Cfrontend.SimplLocalsproof"] = "import LCC.AArch64.SimplLocalsproof
 IMPORTS["LCC.Driver.FrontendHook"] = "import LCC.AArch64.FrontendHook"
 
 
-# Lemmas about memory in ObjectLocal, copied with the module.
-COPIED_MEM = {"Agree", "Put", "Frame", "Dead", "mask"}
+# Lemmas about memory in ObjectLocal and ObjectMoves, copied with the modules.
+COPIED_MEM = {"Agree", "Put", "Frame", "Dead", "mask", "put", "puts", "Hit"}
 
 
 def open_mem(m):
@@ -638,8 +655,9 @@ MODULES["Integration/ObjectWide"] = source_proof("Driver/Integration/ObjectWide"
 MODULES["Cfrontend/C2CStmt"]["edits"] = [
     (f"private theorem {name}_size", f"omit abi in\nprivate theorem {name}_size")
     for name in ("default", "case", "sequence", "switch")]
-MODULES["Cparser/ObjectLocal"]["edits"] = [
-    ("\nnamespace LCC.AArch64.Mem\n", "\nnamespace LCC.AArch64.Mem\nopen LCC.Mem\n")]
+for module in ("ObjectLocal", "ObjectMoves", "ObjectTempFrame"):
+    MODULES[f"Cparser/{module}"]["edits"] = [
+        ("\nnamespace LCC.AArch64.Mem\n", "\nnamespace LCC.AArch64.Mem\nopen LCC.Mem\n")]
 MODULES["Cparser/ObjectMove"]["edits"] = [("\nnamespace Mem\n", "\nnamespace Mem\nopen LCC.Mem\n")]
 # This target has no builtin functions of its own with a semantics.
 MODULES["Cfrontend/C2CObjectValue"]["edits"] = [

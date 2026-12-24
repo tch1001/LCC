@@ -19,8 +19,11 @@ theorem frameOk_spec {size : Int} {ra link : Ptrofs} (h : frameOk size ra link =
   simp only [frameOk, Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
 
+/-- The compiler never keeps the address of an indirect callee in RAX, which
+    the expansion may need for the bound on vector registers. -/
 def covered : Instruction → Bool
   | .Pallocframe size ra link => frameOk size ra link
+  | .Pcall_r r sg | .Pjmp_r r sg => decide (r ≠ RAX) || (fixup sg).isEmpty
   | .Pbuiltin .. => false
   | _ => true
 

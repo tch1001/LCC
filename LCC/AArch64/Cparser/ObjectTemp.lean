@@ -288,7 +288,7 @@ def runFun (N : Names) (Λ : Layout) (φ : Oracle) (n : Nat) (f : C.fundef) (vs 
     (← enclose (run Γ R n m₂ f.fd_body))
   let m₄ ← Mem.free_list (exit ((E.drop ds.length).map (·.2.1)) m₃)
     ((E.take ds.length).map fun s => (s.2.1, 0, s.2.2))
-  return (v, m₄, settle (before m.nextblock X))
+  return (v, m₄, settle (before m.nextblock (paramReads N f.fd_params vs ++ X)))
 
 def callWith (X : Model) (N : Names) (Λ : Layout) (code : Block → Option Callee) : Nat → Oracle
   | 0, _, _, _, _ => none

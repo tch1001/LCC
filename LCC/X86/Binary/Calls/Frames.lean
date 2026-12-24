@@ -125,6 +125,42 @@ theorem Env.Good.remains {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf :
     have := good.constant f hf x hx b y n hp
     omega
 
+theorem Env.at_disp (E : Env) (f : Fn) (pc d : Int) :
+    E.at f pc + BitVec.ofInt 64 d = E.at f (pc + d) := by
+  unfold Env.at
+  rw [← BitVec.ofInt_add]
+  congr 1
+  omega
+
+/-- Immediates in the pool are still there. -/
+theorem Env.Good.means {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.table)
+    {s : State} (ho : E.Outside s.mem) {next : Nat} {op want : Op} (h : f.means next op want = true) (choice : Flags) :
+    op.exec (E.at f next) choice s = want.exec (E.at f next) choice s := by
+  unfold Fn.means at h
+  rcases Bool.or_eq_true_iff.mp h with h | h
+  · rw [of_decide_eq_true h]
+  · split at h <;> try contradiction
+    next k d disp _ =>
+    obtain ⟨⟨a,xs⟩,hc,h⟩ := List.any_eq_true.mp h
+    obtain ⟨ha,hl,hw⟩ := of_decide_eq_true h
+    dsimp only at ha hl hw
+    have hm : (a,xs) ∈ f.texts := .tail _ hc
+    have hold := good.remains hf ho hm
+    have hr := good.range f hf _ hm
+    dsimp only at hold hr
+    have hp : (E.at f next + BitVec.ofInt 64 disp).toNat = E.bias + a := by
+      rw [E.at_disp]
+      unfold Env.at
+      rw [show ((E.bias : Int) + f.addr + ((next : Int) + disp)) = ((E.bias + a : Nat) : Int) by omega,
+        BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by omega)
+    have hx : read s.mem (E.at f next + BitVec.ofInt 64 disp).toNat 8 = unsigned (xs.take 8) := by
+      unfold Machine.Holds at hold
+      obtain ⟨n,hn⟩ : ∃ n, xs.length = 8 + n := ⟨xs.length - 8,by omega⟩
+      rw [hn, Machine.fetch_add] at hold
+      rw [hp, read, ← hold, List.take_left' (Machine.fetch_length ..)]
+    rw [Op.fill_exec, hx, hw]
+
 /-- Bytes fetched at a checked position, whatever the state of the stack. -/
 theorem Env.Good.step {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.table)
     {mm : Machine.Mem} (ho : E.Outside mm) {pc : Nat} {i : Instruction} (hi : f.fetch pc = some i)

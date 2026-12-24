@@ -282,7 +282,7 @@ def activate (N : Names) (Λ : Layout) (φ : Oracle) (n : Nat) (f : C.fundef) (v
     (← enclose (run Γ R n m₂ f.fd_body))
   let m₄ ← Mem.free_list (exit ((E.drop ds.length).map (·.2.1)) m₃)
     ((E.take ds.length).map fun s => (s.2.1, 0, s.2.2))
-  return (v, m₄, settle (before m.nextblock X))
+  return (v, m₄, settle (before m.nextblock (paramReads N f.fd_params vs ++ X)))
 
 omit hr hN in
 theorem runFun_eq (N : Names) (Λ : Layout) (φ : Oracle) (n : Nat) (f : C.fundef) (vs : List Val)
@@ -304,7 +304,7 @@ theorem activate_atoms (Λ : Layout) {φ ψ : Oracle} (hφ : OracleEq σ φ ψ) 
   rw [recolor_run hr (hΓ _)]
   refine bind_next fun r => ?_
   simp only [recolor_resume hr (hΓ _)]
-  rw [recolor_finish hr]
+  rw [recolor_finish hr, hN.paramReads hr]
 
 theorem runFun_atoms (Λ : Layout) {φ ψ : Oracle} (hφ : OracleEq σ φ ψ) (n : Nat) (f : C.fundef)
     (vs : List Val) (m : Mem) : runFun N' Λ ψ n f vs m = runFun N Λ φ n f vs m := by

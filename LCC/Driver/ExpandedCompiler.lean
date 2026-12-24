@@ -1,0 +1,116 @@
+/-
+  The compiler from CompCert C to expanded x86-64 assembly.
+
+  `Compiler.transf_c_program_correct` ends at Asm with pseudo-instructions
+  and unlimited stack. Here the compiler's output passes `staticCheck` and
+  `Asmexpand.expand_program`. The result has the stack pointer, return
+  addresses and one stack block of fixed size as the hardware does, and
+  every behavior of it is one that the C semantics allows. The external
+  functions are those of a library.
+-/
+import LCC.Driver.Compiler
+import LCC.X86.AsmexpandProof.Static.Bound
+import LCC.X86.AsmexpandProof.Static.Typed
+
+namespace LCC.ExpandedCompiler
+open Smallstep AsmexpandProof
+open AsmexpandProof.Static (guarded staticCheck)
+open Cparser.CSemantics.Objects (Library events)
+
+theorem open_determinate (L : Library) (q : Asm.program) :
+    Determinate (Open.semantics (Open.meaning L) q) := by
+  have det := Open.deterministic (Open.meaning L) q
+  have small : ∀ {s : Asm.State} {t s'}, Open.Step (Open.meaning L) (Genv.globalenv q) s t s' →
+      t = E0 ∨ ∃ a v, t = [.Event_annot a v] := by
+    intro s t s' h
+    cases s with
+    | State rs m =>
+    rcases Open.tick_inv h with ⟨_, rfl⟩ | ⟨name, sg, _, h⟩ | ⟨f, sg, _, h⟩
+    · exact .inl rfl
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, call, _, _⟩ := Open.answer_inv h
+      obtain ⟨_, a, _, _, _, _, _, _, rfl⟩ := Library.sem_iff.mp
+        (Open.meaning_iff (ge := Genv.to_senv (Genv.globalenv q)).mpr ⟨call, rfl⟩)
+      unfold Cparser.CSemantics.Objects.Answer.log
+      cases a.output with
+      | none => exact .inl rfl
+      | some e => exact .inr ⟨_, _, rfl⟩
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, call, _⟩ := Open.respond_inv h
+      obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.mp call
+      cases e
+      exact .inl rfl
+  refine ⟨fun s t₁ s₁ t₂ s₂ h₁ h₂ => ?_, fun s t s' h => ?_, det.det_initial_state, det.det_final_nostep,
+    det.det_final_state⟩
+  · obtain ⟨rfl, rfl⟩ := det.det_step _ _ _ _ _ h₁ h₂
+    refine ⟨?_, fun _ => rfl⟩
+    rcases small h₁ with rfl | ⟨a, v, rfl⟩
+    · exact .match_traces_E0
+    · exact .match_traces_annot _ _
+  · rcases small h with rfl | ⟨a, v, rfl⟩ <;> simp [E0]
+
+variable [CompilerOptions] [SelectOp.SymbolRelocationOracle] [Selection.IfConversionHeuristic]
+  [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle] [Linearize.EnumerationOracle]
+  [Allocation.RegallocOracle] [Asmexpandaux.InternStringOracle]
+  {p : Csyntax.program} {tp xp : Asm.program} {hooks : Asmexpandaux.DebugHooks}
+
+/-- All passes, from the evaluation strategy to the expanded code. -/
+theorem strategy_forward (L : Library) (quiet : debug () = false) (chain : Compiler.match_prog p tp)
+    (check : staticCheck tp = true) (exp : Asmexpand.expand_program hooks tp = .ok xp) :
+    ForwardSimulation (@Cstrategy.semantics L.calls p) (Open.semantics (Open.meaning L) xp) := by
+  obtain ⟨p₁, h₁, p₂, h₂, p₃, h₃, p₄, h₄, p₅, h₅, p₆, h₆, r₁, k₁, r₂, k₂, r₃, k₃, r₄, k₄, r₅, k₅, r₆, k₆,
+    r₇, k₇, r₈, k₈, r₉, k₉, r₁₀, k₁₀, r₁₁, k₁₁, r₁₂, k₁₂, r₁₃, k₁₃, r₁₄, k₁₄, r₁₅, k₁₅, rfl⟩ := chain
+  have front : ForwardSimulation (@Cstrategy.semantics L.calls p) (@RTL.semantics L.calls r₈) := by
+    letI := L.calls
+    refine compose_forward_simulations (SimplExprproof.transl_program_correct p p₁ h₁) ?_
+    refine compose_forward_simulations (SimplLocalsproof.transf_program_correct p₁ p₂ h₂) ?_
+    refine compose_forward_simulations (Cshmgenproof.transl_program_correct p₂ p₃ h₃) ?_
+    refine compose_forward_simulations (Cminorgenproof.transl_program_correct p₃ p₄ h₄) ?_
+    refine compose_forward_simulations (Selectionproof.transf_program_correct p₄ p₅ h₅) ?_
+    refine compose_forward_simulations (RTLgenproof.transf_program_correct p₅ p₆ h₆) ?_
+    refine compose_forward_simulations (Compiler.match_if_simulation RTL.semantics optim_tailcalls
+      Tailcallproof.match_prog _ _ k₁ (fun p tp h => Tailcallproof.transf_program_correct p tp h)) ?_
+    refine compose_forward_simulations (Inliningproof.transf_program_correct _ _ k₂) ?_
+    refine compose_forward_simulations (Renumberproof.transf_program_correct _ _ k₃) ?_
+    refine compose_forward_simulations (Compiler.match_if_simulation RTL.semantics optim_constprop
+      Constpropproof.match_prog _ _ k₄ (fun p tp h => Constpropproof.transf_program_correct p tp h)) ?_
+    refine compose_forward_simulations (Compiler.match_if_simulation RTL.semantics optim_constprop
+      Renumberproof.match_prog _ _ k₅ (fun p tp h => Renumberproof.transf_program_correct p tp h)) ?_
+    refine compose_forward_simulations (Compiler.match_if_simulation RTL.semantics optim_CSE
+      CSEproof.match_prog _ _ k₆ (fun p tp h => CSEproof.transf_program_correct p tp h)) ?_
+    refine compose_forward_simulations (Compiler.match_if_simulation RTL.semantics optim_redundancy
+      Deadcodeproof.match_prog _ _ k₇ (fun p tp h => Deadcodeproof.transf_program_correct p tp h)) ?_
+    exact Unusedglobproof.transf_program_correct k₈
+  have back : ForwardSimulation (@RTL.semantics (guarded L).calls r₈) (Open.semantics (Open.meaning L) xp) := by
+    letI := (guarded L).calls
+    refine compose_forward_simulations (Allocproof.transf_program_correct _ _ k₉) ?_
+    refine compose_forward_simulations (Tunnelingproof.transf_program_correct _ _ k₁₀) ?_
+    refine compose_forward_simulations (Linearizeproof.transf_program_correct _ _ k₁₁) ?_
+    refine compose_forward_simulations (CleanupLabelsproof.transf_program_correct _ _ k₁₂) ?_
+    refine compose_forward_simulations (Compiler.match_if_simulation Linear.semantics debug
+      Debugvarproof.match_prog _ _ k₁₃ (fun p tp h => Debugvarproof.transf_program_correct p tp h)) ?_
+    refine compose_forward_simulations (letI := Static.origin; Stackingproof.transf_program_correct _ _ k₁₄
+      Static.returns (fun _ _ _ _ h => Static.returns_exists h)) ?_
+    exact Static.static_forward (Static.allowed_meaning L) quiet k₁₅ check exp
+  exact compose_forward_simulations front
+    (compose_forward_simulations (Static.rtl_typed L (Allocproof.wt_prog _ _ k₉)) back)
+
+/-- **The compiler is correct up to the expanded assembly**, for every
+    evaluation order that C allows. -/
+theorem backward (L : Library) (quiet : debug () = false)
+    (chain : Compiler.match_prog p tp) (check : staticCheck tp = true)
+    (exp : Asmexpand.expand_program hooks tp = .ok xp) :
+    BackwardSimulation (@Csem.semantics L.calls p) (Open.semantics (Open.meaning L) xp) := by
+  letI := L.calls
+  letI : Cstrategy.StrategyDecisions (Csem.globalenv p) :=
+    ⟨fun _ _ _ _ => Classical.propDecidable _, fun _ _ _ _ _ _ => Classical.propDecidable _⟩
+  have target := open_determinate L xp
+  have source : StronglyReceptive (Cstrategy.semantics p) :=
+    let ⟨receptive, traces⟩ := Cstrategy.semantics_strongly_receptive p
+    ⟨receptive, fun s t s' h => traces s t s' h⟩
+  exact compose_backward_simulation target.sd_traces
+    (factor_backward_simulation (Cstrategy.strategy_simulation p)
+      (Csem.semantics_single_events p) source.ssr_well_behaved)
+    (forward_to_backward_simulation _ _
+      (factor_forward_simulation (strategy_forward L quiet chain check exp) target.sd_traces)
+      (atomic_receptive source) target)
+
+end LCC.ExpandedCompiler

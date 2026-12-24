@@ -29,9 +29,8 @@ private theorem senv_trans {a b c : Senv.T} (h : Senv.equiv a b) (h' : Senv.equi
 
 /-- **The compiler's output is linked to its Mach program.** -/
 theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false) {hooks : DebugHooks}
-    {p : Mach.program} {tp xp : Asm.program} (gen : transf_program p = .ok tp) (cover : coveredProgram tp = true)
+    {p : Mach.program} {tp xp : Asm.program} (mg : Asmgenproof.match_prog p tp) (cover : coveredProgram tp = true)
     (exp : Asmexpand.expand_program hooks tp = .ok xp) : Linked p xp := by
-  have mg := Asmgenproof.transf_program_match gen
   let R : Asm.program → Asm.fundef → Asm.fundef → Prop := fun _ f tf => ∃ id, Asmexpand.expand_fundef hooks id f = .ok tf
   have mx : match_program_gen R Eq tp tp xp :=
     match_transform_partial_program2 R Eq (Asmexpand.expand_fundef hooks) (fun _ v => .ok v) tp tp xp exp
@@ -155,7 +154,7 @@ def saved (size : Int) (v : Val) : Val := if size % 16 = 0 then v else .Vundef
     split
     · exact h
     · trivial
-  blind := True
+  strict := True
 
 attribute [local instance] origin
 
@@ -181,7 +180,7 @@ inductive Stack : List Mach.Stackframe → Int → Prop where
   | push {s fb f tf b c ac ra δ q} (below : Stack s q)
       (fn : Genv.find_funct_ptr (Genv.globalenv p) fb = some (.Internal f))
       (trf : transf_function f = .ok tf) (frame : Frame stk j m tm f b δ q (Mach.parent_ra s))
-      (tr : transl_code f c false = .ok ac)
+      (tr : transl_code f c false = .ok ac ∧ ∀ i ∈ ac, covered i = true)
       (resume : ∃ xf, ∀ t : regset, t .PC = .Vptr fb ra → At (Genv.globalenv xp) xf fb t ac ∧
         xf.fn_code = expandCode tf.fn_code) :
       Stack (.Stackframe fb (.Vptr b POfs.zero) (.Vptr fb ra) c :: s) δ
@@ -205,8 +204,8 @@ theorem Frame.keep {f : Mach.Function} {b : Block} {δ top : Int} {ra : Val} (h 
   refine ⟨keep.incr _ _ _ h.map, h.extent, h.aligned, h.low, h.layout,
     fun x h₁ h₂ => keep.own _ _ _ h.map le (h.own x h₁ h₂), fun odd => ?_⟩
   obtain ⟨spare, holds⟩ := h.gap odd
-  exact ⟨fun x h₁ h₂ => (keep.spare x (spare x h₁ h₂)).1,
-    holds.keep fun i h₁ h₂ => (keep.spare i (spare i h₁ (by omega))).2 (by omega)⟩
+  exact ⟨fun x h₁ h₂ => (keep.spare x (by omega) (spare x h₁ h₂)).1,
+    holds.keep fun i h₁ h₂ => (keep.spare i (by omega) (spare i h₁ (by omega))).2⟩
 
 theorem Stack.keep (h : Stack p xp stk N j m tm s q) (keep : Kept stk lo j j' m m' tm tm') (le : lo ≤ q) :
     Stack p xp stk N j' m' tm' s q := by

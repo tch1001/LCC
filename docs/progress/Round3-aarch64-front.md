@@ -1,8 +1,11 @@
 # Round 3: AArch64 from C to assembly
 
-Branch `round3/aarch64-front`. The verified AArch64 compiler now starts at
-CompCert C and has every pass of `driver/Compiler.v`. Everything is in
-`LCC/AArch64`; the x86-64 compiler and its theorems are unchanged.
+Branch `round3/aarch64-front`. The verified AArch64 compiler starts at CompCert
+C and has every pass of `driver/Compiler.v`. With the front end proofs of the
+lanes typed, elab and c2c the theorems start at the raw C text, and with the
+machine code of lane aarch64-back they end at a Linux process that runs an
+ELF file. Everything is in `LCC/AArch64`; the x86-64 compiler and its theorems
+are unchanged.
 
 ## What is proved
 
@@ -57,6 +60,52 @@ Premises that remain:
 
 The theorems use the axioms `propext`, `Classical.choice` and `Quot.sound`.
 
+## From the raw C text
+
+The front end of `lcc-aarch64` is not proved for all inputs. It is checked for
+each unit: the output of the external preprocessor against the text, the
+program that Elab produces against the Cabs tree, each C-to-C pass, and C2C's
+output. If the checks succeed, the unit's meaning is that of the text
+(`Returns (linked X temps) env name source (r, t)`: the semantics on Cabs trees
+gives the exit value `r` and the events `t`). The rest is the compiler of the
+previous section, with the options and heuristics of the driver
+(`PipelineProof.lean`).
+
+| theorem in `LCC/AArch64/Integration` | what the checks give |
+|---|---|
+| `SourceText.lean`, `compile_correct`, `compileWith_correct`, `compileCalls_correct` | the text returns `r` with events `t`, and the expanded assembly has this one behavior, for a stack of `N` bytes with a static bound; closed units, units with external functions, and units with calls like `printf("%d", x)` |
+| `compileRun_correct` | the same for programs without a static bound; a run of the Mach program with a verified evaluator (`StackRun.lean`) shows that `N` bytes are enough |
+| `compileAsm_correct`, `compileCallsAsm_correct` | up to assembly before expansion, for builtin functions without an expansion proof |
+| `translate_correct` | without running the text: whenever it returns `r` with events `t`, the expanded assembly has only this behavior |
+| `SourceExecutable.lean`, `compileExecutable_correct` | the text writes `bytes` and exits with `status`, and so does each process that Linux starts from the ELF file (`Runs`) |
+| `translateExecutable_correct` | the same file without running the text; whatever the text writes and returns, the process does the same |
+
+Premises: `compileWith`, `compileCalls`, `compileRun` and `translate` speak about
+any `ExternalCalls` and any model `X` of the external functions with `Agrees X`
+(and `Plain X` for calls with additional arguments); `compileConsole_correct` has
+the functions of `Console.library`, builtins included, and no premise left. The
+executable files use `putchar`, `exit` and builtin functions and need no
+premise, unless `Enough.assumed` is chosen: then the stack must be large
+enough. For the process, trusted are the model of the instructions
+(`Machine.exec`), of the kernel (`Machine.Kernel`, here one that writes each
+byte) and of the state in which Linux starts a file (`Elf.Started`), all of
+lane aarch64-back, and the preprocessor semantics and grammar of lane elab.
+`Elf.started_exists` shows that such a state exists. All external functions are
+in one unit's program; several texts are not linked here.
+
+The option `temps` allows functions that return structures. Texts outside of
+the fragment of lane elab are refused: bit-fields, definitions of variadic
+functions, volatile objects, compound literals, some initializers.
+
+For Apple, arguments beyond the parameters go on the stack. An import for such
+a call records in its type how many parameters the function declares, so that
+its code is the code of the call itself.
+
+`memcpy` and volatile accesses are specified in expanded assembly, not
+executed: a mark in front of the instruction sequence has the effect of the
+external call, and the machine code proof replaces it by the sequence
+(`memcpy`; volatile accesses stop at expanded assembly).
+
 ## Specialised copies
 
 CompCert has one copy of `backend/*.v` and `cfrontend/*.v` and compiles it
@@ -94,6 +143,9 @@ What a third target reuses:
   source also after linking. `bind`, `optional` and `ofPass` compose them;
   backward simulation, behavior preservation and separate compilation follow
   once for all compositions;
+* `StackRun.lean`, whose idea does not depend on the target: follow the only
+  execution of the program before the stack is made of one block, without
+  checking its steps, and record the largest stack;
 * `LCC/Target/Evaluator.lean`: a bounded evaluator for the silent programs of
   any small-step semantics, whose result is proved to be the only behavior.
 
@@ -113,14 +165,13 @@ modules, and x86-64 NaNs in constant initializers (`double x = 0.0/0.0;`).
 `lake build lcc-aarch64` builds a driver with the command line of `ccomp`
 (`AArch64Main.lean`, `Pipeline.lean`): `-c`, `-S`, `-E`, linking, warnings,
 code generation options, `-interp`, and a `compcert.ini` with `arch=aarch64`,
-for Linux or macOS. Not verified: the C front end up to CompCert C
-(preprocessing, parser, `Elab`, `C2C`; copies for the target's data model,
-builtins and structure passing), the printer and the external tools. Not
-available: `-g`, the dump options. The interpreter executes `Cexec.do_step`,
+for Linux or macOS. It does not run the checks of the C front end, which is a
+copy for the target's data model, builtins and structure passing. Not
+verified: the printer and the external tools. Not available: `-g`, the dump options. The interpreter executes `Cexec.do_step`,
 which is proved sound and complete for `Csem` as in Cexec.v (copied with its
 proof); its external functions and output are not verified.
 
-Three defects of the shared code were found on the way. The AArch64 copies
+Four defects of the shared code were found on the way. The AArch64 copies
 have the fixes, as listed edits; the x86-64 sources still have the defects:
 
 * `Elab.lean`: a call of an undeclared function is replaced by the function's
@@ -128,6 +179,9 @@ have the fixes, as listed edits; the x86-64 sources still have the defects:
 * `ExtendedAsm.lean`: `%[name]` in an asm statement is not replaced.
 * `Interp.lean`, `InterpRuntime.lean`: `printf` in the interpreter counts and
   prints the bytes from 128 on as two bytes each, in UTF-8.
+* `StructPassing.lean` (found by lane elab): the pass numbers its new
+  variables from 1. With `-fstruct-passing` a new `_res` can be taken for a
+  global variable `_res`, which gives wrong code.
 
 `Val.sign_ext` and `zero_ext` with a width of 0 or less give 0 in LCC, where
 CompCert's `sign_ext` behaves as for width 1. The smart constructors never
@@ -144,6 +198,15 @@ All of them compile C or RTL programs and run or compare the results.
   spass).
 * `tests/aarch64-c.sh`: tests/c, compiled and executed in the semantics of
   `Asm.v` for both ABIs (`tests/AArch64C.lean`), against native binaries.
+* `tests/aarch64-csmith.sh linux|macos`: the same for programs that Csmith
+  makes.
+* `tests/aarch64-source.sh`: the unedited files of tests/c from the text to
+  expanded assembly, for both ABIs. `tests/aarch64-source.txt` records which
+  theorem covers each file or why it is refused. Output and status that the
+  theorem gives are compared with a native build.
+* `tests/aarch64-executable.sh`: C files to ELF files, which run in the emulator
+  Unicorn. Output and status are compared with those of the theorem and with
+  a native build. The programs in `long` are compiled without a run of the text.
 * `tests/aarch64-interp.sh linux|macos`: `-interp` against upstream, output,
   messages and status.
 * `tests/aarch64-run.py` (lane aarch64-back): the assembly text, assembled,
@@ -159,8 +222,9 @@ Results of 2026-12-24:
 
 | test | Linux | macOS |
 |---|---|---|
-| comparison with upstream, 300 C files | 295 identical, 1 corrected prologue, 4 rejected by both | 293 identical, 3 corrected prologues, 4 rejected by both |
+| comparison with upstream, 301 C files | 296 identical, 1 corrected prologue, 4 rejected by both | 294 identical, 3 corrected prologues, 4 rejected by both |
 | the same with `-O0`, `-Os` and 6 other sets of options | no other difference | no other difference |
+| Csmith, 440 programs for Linux, 400 for macOS | all identical | 93 identical, 307 with the corrected prologue |
 | emulator, 91 programs | all agree with a reference | all agree with a reference |
 | `-interp`, 187 programs | 146 agree, 41 undefined for both | the same |
 | execution in `Asm.v`, 80 programs | 72 pass, 8 skipped | the same |
@@ -174,13 +238,14 @@ semantics before expansion, and 4 whose behavior is undefined according to
 
 `aarch64-run linux -coverage FILE.i` tells whether `ExpandedCompiler` accepts a
 program: of 190 C files (tests/c, CompCert's c, compression, raytracer and
-spass) 161 are covered and 117 of these have a static stack bound. The others
-use builtins without an expansion proof, mostly block copies.
+spass) 182 are covered and 131 of these have a static stack bound. The others
+use `va_start` (5) or builtins without a semantics (3).
 
 Commands (Lean ones through `lean-job`):
 
     python3 tools/specialise.py aarch64 --check
     lake build LCC.AArch64 lcc-aarch64 aarch64-run
     lake env lean tests/AArch64Boundary.lean        # also Rtl, Ltl, Stacking
+    lake build aarch64-source && tests/aarch64-source.sh && tests/aarch64-executable.sh
     UPSTREAM=<dir> COMPCERT_ROOT=<compcert> tests/aarch64-c-compare.sh linux
     CCOMP=<x86-64 ccomp> RUNTIME=<its runtime> tests/aarch64-c.sh

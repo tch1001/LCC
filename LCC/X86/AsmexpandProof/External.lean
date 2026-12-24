@@ -6,8 +6,10 @@
   calling convention only: the contents of the free stack below RSP are lost,
   and so are all registers which belong to the caller. Conversely the program
   owes them an aligned stack pointer and, if they are variadic, a bound on
-  the number of vector registers in RAX. Steps in internal functions are
-  those of the closed semantics.
+  the number of vector registers in RAX. Functions of the compiler's own
+  library that CompCert knows by name, like the conversions between floats
+  and unsigned long integers, have the meaning that CompCert gives them.
+  Steps in internal functions are those of the closed semantics.
 -/
 import LCC.X86.AsmexpandProof.Machine
 
@@ -131,16 +133,32 @@ namespace Open
     visible events. Undefined calls have none. -/
 abbrev Meaning := String → Signature → List Val → Mem → Option (Val × Trace)
 
+/-- External functions that behave as `Meaning` says. -/
+def foreign : ExternalFunction → Option (String × Signature)
+  | .EF_external name sg => some (name,sg)
+  | .EF_runtime name sg | .EF_builtin name sg =>
+    if (lookup_builtin_function name sg).isNone then some (name,sg) else none
+  | _ => none
+
+/-- Functions of the compiler's library that CompCert knows by name. -/
+def helper : ExternalFunction → Option (builtin_function × Signature)
+  | .EF_runtime name sg | .EF_builtin name sg => (lookup_builtin_function name sg).map (·,sg)
+  | _ => none
+
 /-- The external function whose entry is at the program counter. -/
-def entered (ge : genv) (rs : regset) : Option (String × Signature) :=
+def arrived (ge : genv) (rs : regset) : Option ExternalFunction :=
   match rs .PC with
   | .Vptr b o =>
     if o = POfs.zero then
       match Genv.find_funct_ptr ge b with
-      | some (.External (.EF_external name sg)) => some (name,sg)
+      | some (.External ef) => some ef
       | _ => none
     else none
   | _ => none
+
+def entered (ge : genv) (rs : regset) : Option (String × Signature) := (arrived ge rs).bind foreign
+
+def assisted (ge : genv) (rs : regset) : Option (builtin_function × Signature) := (arrived ge rs).bind helper
 
 /-- Where an argument is when the function starts: a register, or a number of
     bytes above the return address. -/
@@ -219,25 +237,40 @@ def resumed (d : Preg) (v ra : Val) (b : Block) (sp : Ptrofs) (rs : regset) (m :
     (Pregmap.set d v (undef_caller_save_regs rs))))
     (forget b (fun i => decide (i < POfs.unsigned sp)) m)
 
-/-- A call, from the entry of the function to the return address. -/
-def answer (F : Meaning) (name : String) (sg : Signature) (rs : regset) (m : Mem) : Option (Asm.State × Trace) :=
+/-- A call, from the entry of the function to the return address. With
+    `declared`, the arguments have the types of the signature. -/
+def respond (declared : Bool) (F : List Val → Mem → Option (Val × Trace)) (sg : Signature) (rs : regset) (m : Mem) :
+    Option (Asm.State × Trace) :=
   match rs (.IR .RSP) with
   | .Vptr b sp =>
     match (places sg).bind fun ps => ps.mapM (Place.read rs m b sp) with
     | some vs =>
-      if Ready sg rs sp ∧ typed vs (proj_sig_args sg) = true then
-        match F name sg vs (forget b (hidden (POfs.unsigned sp)) m), Mem.loadv Mptr m (.Vptr b sp) with
+      if Ready sg rs sp ∧ (!declared || typed vs (proj_sig_args sg)) = true then
+        match F vs (forget b (hidden (POfs.unsigned sp)) m), Mem.loadv Mptr m (.Vptr b sp) with
         | some (v,t), some ra => if number v then some (resumed (outcome sg) v ra b sp rs m,t) else none
         | _, _ => none
       else none
     | none => none
   | _ => none
 
+def answer (F : Meaning) (name : String) (sg : Signature) (rs : regset) (m : Mem) : Option (Asm.State × Trace) :=
+  respond true (F name sg) sg rs m
+
+/-- A known function computes its result from its arguments only. -/
+def known (f : builtin_function) (vs : List Val) (_ : Mem) : Option (Val × Trace) :=
+  (builtin_function_sem f vs).map (·,E0)
+
+def assist (f : builtin_function) (sg : Signature) (rs : regset) (m : Mem) : Option (Asm.State × Trace) :=
+  respond false (known f) sg rs m
+
 def tick (F : Meaning) (ge : genv) : Asm.State → Option (Asm.State × Trace)
   | .State rs m =>
     match entered ge rs with
     | some (name,sg) => answer F name sg rs m
-    | none => (AsmexpandProof.tick exec ge (.State rs m)).map fun s => (s,E0)
+    | none =>
+      match assisted ge rs with
+      | some (f,sg) => assist f sg rs m
+      | none => (AsmexpandProof.tick exec ge (.State rs m)).map fun s => (s,E0)
 
 def Step (F : Meaning) (ge : genv) (s : Asm.State) (t : Trace) (s' : Asm.State) : Prop :=
   tick F ge s = some (s',t)
@@ -247,10 +280,9 @@ def semantics (F : Meaning) (p : Asm.program) : Smallstep.Semantics :=
   Smallstep.Semantics.ofGenv (Step F) (fun s => start p = some s)
     (fun s r => exitResult s = some r) (Genv.globalenv p)
 
-theorem entered_iff {ge : genv} {rs : regset} {name : String} {sg : Signature} :
-    entered ge rs = some (name,sg) ↔ ∃ b, rs .PC = .Vptr b POfs.zero ∧
-      Genv.find_funct_ptr ge b = some (.External (.EF_external name sg)) := by
-  unfold entered
+theorem arrived_iff {ge : genv} {rs : regset} {ef : ExternalFunction} :
+    arrived ge rs = some ef ↔ ∃ b, rs .PC = .Vptr b POfs.zero ∧ Genv.find_funct_ptr ge b = some (.External ef) := by
+  unfold arrived
   constructor
   · intro h
     split at h <;> try contradiction
@@ -267,49 +299,80 @@ theorem entered_iff {ge : genv} {rs : regset} {name : String} {sg : Signature} :
     dsimp only
     rw [if_pos rfl, hf]
 
+theorem entered_iff {ge : genv} {rs : regset} {name : String} {sg : Signature} :
+    entered ge rs = some (name,sg) ↔ ∃ b ef, rs .PC = .Vptr b POfs.zero ∧
+      Genv.find_funct_ptr ge b = some (.External ef) ∧ foreign ef = some (name,sg) := by
+  unfold entered
+  rw [Option.bind_eq_some_iff]
+  constructor
+  · rintro ⟨ef,h,hf⟩
+    obtain ⟨b,h⟩ := arrived_iff.mp h
+    exact ⟨b,ef,h.1,h.2,hf⟩
+  · rintro ⟨b,ef,h,h',hf⟩
+    exact ⟨ef,arrived_iff.mpr ⟨b,h,h'⟩,hf⟩
+
+theorem assisted_iff {ge : genv} {rs : regset} {f : builtin_function} {sg : Signature} :
+    assisted ge rs = some (f,sg) ↔ ∃ b ef, rs .PC = .Vptr b POfs.zero ∧
+      Genv.find_funct_ptr ge b = some (.External ef) ∧ helper ef = some (f,sg) := by
+  unfold assisted
+  rw [Option.bind_eq_some_iff]
+  constructor
+  · rintro ⟨ef,h,hf⟩
+    obtain ⟨b,h⟩ := arrived_iff.mp h
+    exact ⟨b,ef,h.1,h.2,hf⟩
+  · rintro ⟨b,ef,h,h',hf⟩
+    exact ⟨ef,arrived_iff.mpr ⟨b,h,h'⟩,hf⟩
+
+/-- A function has a meaning or is known, not both. -/
+theorem foreign_helper {ef : ExternalFunction} {x : String × Signature} (h : foreign ef = some x) : helper ef = none := by
+  cases ef <;> first | rfl | skip
+  all_goals
+    simp only [foreign] at h
+    split at h
+    · next hn => simp only [helper, Option.isNone_iff_eq_none.mp hn, Option.map_none]
+    · contradiction
+
 /-- Steps of internal functions are those of the closed semantics. -/
 theorem tick_closed {F : Meaning} {ge : genv} {s s' : Asm.State} (h : AsmexpandProof.tick exec ge s = some s') :
     tick F ge s = some (s',E0) := by
   cases s with
   | State rs m =>
   obtain ⟨b,o,f,_,_,_,hp,hf,_⟩ := tick_internal h
-  have : entered ge rs = none := by
-    cases he : entered ge rs with
+  have : arrived ge rs = none := by
+    cases he : arrived ge rs with
     | none => rfl
     | some x =>
-      obtain ⟨b',hp',hf'⟩ := entered_iff.mp he
+      obtain ⟨b',hp',hf'⟩ := arrived_iff.mp he
       rw [hp] at hp'
       cases hp'
       rw [hf] at hf'
       exact nomatch hf'
-  unfold tick
-  dsimp only
-  rw [this]
-  dsimp only
-  rw [h]
-  rfl
+  simp only [tick, entered, assisted, this, Option.bind_none, h, Option.map_some]
 
 /-- A step is one of the closed semantics or a call. -/
 theorem tick_inv {F : Meaning} {ge : genv} {rs : regset} {m : Mem} {s' : Asm.State} {t : Trace}
     (h : tick F ge (.State rs m) = some (s',t)) :
     (AsmexpandProof.tick exec ge (.State rs m) = some s' ∧ t = E0) ∨
-    ∃ name sg, entered ge rs = some (name,sg) ∧ answer F name sg rs m = some (s',t) := by
+    (∃ name sg, entered ge rs = some (name,sg) ∧ answer F name sg rs m = some (s',t)) ∨
+    ∃ f sg, assisted ge rs = some (f,sg) ∧ assist f sg rs m = some (s',t) := by
   unfold tick at h
   dsimp only at h
   split at h
-  · next name sg he => exact .inr ⟨name,sg,he,h⟩
-  · obtain ⟨u,hu,he⟩ := Option.map_eq_some_iff.mp h
-    cases he
-    exact .inl ⟨hu,rfl⟩
+  · next name sg he => exact .inr (.inl ⟨name,sg,he,h⟩)
+  · split at h
+    · next f sg he => exact .inr (.inr ⟨f,sg,he,h⟩)
+    · obtain ⟨u,hu,he⟩ := Option.map_eq_some_iff.mp h
+      cases he
+      exact .inl ⟨hu,rfl⟩
 
-theorem answer_inv {F : Meaning} {name : String} {sg : Signature} {rs : regset} {m : Mem} {s' : Asm.State}
-    {t : Trace} (h : answer F name sg rs m = some (s',t)) :
+theorem respond_inv {declared : Bool} {F : List Val → Mem → Option (Val × Trace)} {sg : Signature} {rs : regset}
+    {m : Mem} {s' : Asm.State} {t : Trace} (h : respond declared F sg rs m = some (s',t)) :
     ∃ b sp ps vs v ra, rs (.IR .RSP) = .Vptr b sp ∧ places sg = some ps ∧
       ps.mapM (Place.read rs m b sp) = some vs ∧ Ready sg rs sp ∧ number v = true ∧
-      Val.has_type_list vs (proj_sig_args sg) ∧
-      F name sg vs (forget b (hidden (POfs.unsigned sp)) m) = some (v,t) ∧
+      (declared = true → Val.has_type_list vs (proj_sig_args sg)) ∧
+      F vs (forget b (hidden (POfs.unsigned sp)) m) = some (v,t) ∧
       Mem.loadv Mptr m (.Vptr b sp) = some ra ∧ s' = resumed (outcome sg) v ra b sp rs m := by
-  unfold answer at h
+  unfold respond at h
   split at h
   · next b sp hs =>
     split at h
@@ -322,12 +385,22 @@ theorem answer_inv {F : Meaning} {name : String} {sg : Signature} {rs : regset} 
           split at h
           · next hn =>
             cases h
-            exact ⟨b,sp,ps,vs,v,ra,hs,hp,hr,ready.1,hn,typed_iff.mp ready.2,hv,hl,rfl⟩
+            exact ⟨b,sp,ps,vs,v,ra,hs,hp,hr,ready.1,hn,fun d => typed_iff.mp (by simpa [d] using ready.2),hv,hl,rfl⟩
           · cases h
         · cases h
       · cases h
     · cases h
   · cases h
+
+theorem answer_inv {F : Meaning} {name : String} {sg : Signature} {rs : regset} {m : Mem} {s' : Asm.State}
+    {t : Trace} (h : answer F name sg rs m = some (s',t)) :
+    ∃ b sp ps vs v ra, rs (.IR .RSP) = .Vptr b sp ∧ places sg = some ps ∧
+      ps.mapM (Place.read rs m b sp) = some vs ∧ Ready sg rs sp ∧ number v = true ∧
+      Val.has_type_list vs (proj_sig_args sg) ∧
+      F name sg vs (forget b (hidden (POfs.unsigned sp)) m) = some (v,t) ∧
+      Mem.loadv Mptr m (.Vptr b sp) = some ra ∧ s' = resumed (outcome sg) v ra b sp rs m := by
+  obtain ⟨b,sp,ps,vs,v,ra,h1,h2,h3,h4,h5,h6,h7⟩ := respond_inv h
+  exact ⟨b,sp,ps,vs,v,ra,h1,h2,h3,h4,h5,h6 rfl,h7⟩
 
 end Open
 

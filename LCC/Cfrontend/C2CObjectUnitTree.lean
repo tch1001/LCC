@@ -61,10 +61,9 @@ def Table.scope (T : Table) (vs : Vars) : Scope where
 def convention (f : C.fundef) : CallingConvention :=
   if f.fd_attrib.any structured then { cc_default with cc_structret := true } else cc_default
 
-/-- The conversion of a function without inner declarations and without
-    structure parameters. -/
+/-- The conversion of a function without inner declarations. -/
 def trFun (T : Table) (f : C.fundef) : Option function := do
-  guard ((nested f.fd_body).isEmpty && flatParams T.names f)
+  guard (nested f.fd_body).isEmpty
   let xs ← T.vars f.fd_params
   let ys ← T.vars (f.fd_locals.map fun d => (d.id, d.ty))
   guard ((xs ++ ys).map (·.2.1)).Nodup

@@ -45,7 +45,7 @@ theorem params_types {N : Names} : ∀ {ps : List (C.ident × C.typ)} {ts : List
 
 /-- The parts of a converted function. -/
 theorem trFun_inv {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = some f') :
-    nested f.fd_body = [] ∧ flatParams T.names f = true ∧ ∃ xs ys, T.vars f.fd_params = some xs ∧
+    nested f.fd_body = [] ∧ ∃ xs ys, T.vars f.fd_params = some xs ∧
       T.vars (f.fd_locals.map fun d => (d.id, d.ty)) = some ys ∧
       ((xs ++ ys).map (·.2.1)).Nodup ∧ T.names.type f.fd_ret = some f'.fn_return ∧
       trS (T.scope (xs ++ ys)) f.fd_body = some f'.fn_body ∧
@@ -58,12 +58,11 @@ theorem trFun_inv {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = so
   obtain ⟨r, h₅, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨s, h₆, h⟩ := Option.bind_eq_some_iff.mp h
   cases h
-  have h₁ : nested f.fd_body = [] ∧ flatParams T.names f = true := by simpa [guard] using h₁
-  exact ⟨h₁.1, h₁.2, xs, ys, h₂, h₃, by simpa [guard] using h₄, h₅, h₆, rfl, rfl, rfl⟩
+  exact ⟨by simpa [guard] using h₁, xs, ys, h₂, h₃, by simpa [guard] using h₄, h₅, h₆, rfl, rfl, rfl⟩
 
 theorem trFun_type {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = some f') :
     funType T.names f = some (type_of_fundef (.Internal f')) := by
-  obtain ⟨_, _, xs, ys, hx, _, _, hr, _, hcc, hp, _⟩ := trFun_inv h
+  obtain ⟨_, xs, ys, hx, _, _, hr, _, hcc, hp, _⟩ := trFun_inv h
   rw [funType_eq, params_types (vars_types hx).1, hr]
   change some (Ctypes.type.Tfunction _ _ _) = some (Ctypes.type.Tfunction _ _ _)
   rw [hcc, hp]
@@ -176,11 +175,9 @@ structure Linked (T : Table) (ge : genv) (Λ' : Layout) (code' : Block → Optio
 
 variable {T : Table} {ge : genv} {Λ Λ' : Layout} {code code' : Block → Option Callee}
 
-theorem Linked.flat (L : Linked T ge Λ' code') : Flat T.names code' := fun _ _ hf => by
+theorem Linked.flat (L : Linked T ge Λ' code') : Flat code' := fun _ _ hf => by
   cases L.code hf with
-  | defined h _ =>
-    obtain ⟨h₁, h₂, _⟩ := trFun_inv h
-    exact ⟨h₁, h₂⟩
+  | defined h _ => exact (trFun_inv h).1
 
 /-- What is asked of the meaning of external functions. It respects related
     memories, it touches only what its log says, and where it has a value the
@@ -303,7 +300,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
     (next : ∀ (u : World) (v' : Val), w ≤ u → u.left = m₁ → u.rel v v' →
       Runs ge r (O ++ events Z) (.Returnstate v' k u.right)) :
     Runs ge r O (.Callstate (.Internal f') vs' k w.right) := by
-  obtain ⟨hnest, hflat, xs, ys, hx, hy, hnames, hret, hbody, _, hps, hvars⟩ := trFun_inv hf
+  obtain ⟨hnest, xs, ys, hx, hy, hnames, hret, hbody, _, hps, hvars⟩ := trFun_inv hf
   have hframe : sizes T.names true (frame f) =
       some ((xs ++ ys).map fun x => (x.1, T.names.size x.2.2, true)) := by
     rw [frame, sizes_append, (vars_types hx).2, (vars_types hy).2]; simp
@@ -339,30 +336,11 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
   obtain ⟨⟨v₁, m₄, Y⟩, hx', hr⟩ := Option.bind_eq_some_iff.mp hr
   obtain ⟨m₅, hfree, hr⟩ := Option.bind_eq_some_iff.mp hr
   cases hr
-  simp only [events_settle, events_before] at next
+  simp only [events_settle, events_before, events_append, events_paramReads, List.nil_append] at next
   have hw₂ := w.le_trans hu hu₂
   have hE₂ := SlotsRel.mono hu₂ hE
   -- the parameters in Csem
-  have hbind := bind_vars (e := e) L.env f.fd_params xs ys E' vs' u.right u₂.right (vars_types hx).1 (by
-    intro x hx'
-    have hall : ∀ (ps : List (C.ident × C.typ)) (ts : List Ctypes.type),
-        ps.mapM (fun p => T.names.type p.2) = some ts → (∀ p ∈ ps, (match T.names.type p.2 with
-          | some t => Ctypes.access_mode t != .By_copy | none => true) = true) →
-        ∀ t ∈ ts, access_mode t ≠ .By_copy := by
-      intro ps
-      induction ps with
-      | nil => intro ts h _ t ht; cases h; cases ht
-      | cons p ps ih =>
-        intro ts h hp t ht
-        rw [List.mapM_cons] at h
-        obtain ⟨t', ht', h⟩ := Option.bind_eq_some_iff.mp h
-        obtain ⟨ts', hts, h⟩ := Option.bind_eq_some_iff.mp h
-        cases h
-        rcases List.mem_cons.mp ht with rfl | ht
-        · have := hp p (by simp); rw [ht'] at this; simpa using this
-        · exact ih ts' hts (fun p h => hp p (by simp [h])) t ht
-    exact hall _ _ (vars_types hx).1 (List.all_eq_true.mp hflat) _
-      (List.mem_map.mpr ⟨x, hx', rfl⟩)) hhold hb'
+  have hbind := bind_vars (e := e) L.env f.fd_params xs ys E' vs' u.right u₂.right (vars_types hx).1 hhold hb'
   have hblocks := env_blocks L.env hhold hnames
     (fun a ha => (hout a ha).trans (PTree.gempty ..))
   have hblocks' : ((E'.map whole).map (·.1)).Nodup := by

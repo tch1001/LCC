@@ -14,7 +14,7 @@ import LCC.Cparser.ObjectLink
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open CSemantics.Objects (Out Oracle Model Flow after andThen again switched loop settle before enter join
+open CSemantics.Objects (Out Log Oracle Model Flow after andThen again switched loop settle before enter join
   exit assign allocate selector rvalue evalUnary evalBinary)
 open CSemantics.Scalars (Target)
 
@@ -376,6 +376,11 @@ def bindParams (ce : Ctypes.composite_env) :
       bindParams ce ts E vs m
   | _, _, _, _ => none
 
+/-- What the caller sees of this: the bytes of structures are read. -/
+def paramReads (ce : Ctypes.composite_env) : List Ty → List Val → Log
+  | t :: ts, v :: vs => CSemantics.Objects.copied (layout ce) t v ++ paramReads ce ts vs
+  | _, _ => []
+
 /-- The result at the end of the body. Only main has one if it is not void,
     which is zero. -/
 def Function.atEnd (d : Function) : Option Val :=
@@ -409,7 +414,7 @@ def runFunction (ce : Ctypes.composite_env) (symbol : Symbol → Option Block)
     d.atEnd n (← Γ.enclose (run Γ d.ret n d.scope m₂ d.body))
   let m₄ ← Mem.free_list (exit ((E.drop d.params.length).map (·.2.1)) m₃)
     ((E.take d.params.length).map fun s => (s.2.1, 0, s.2.2))
-  return (v, m₄, settle (before m.nextblock X))
+  return (v, m₄, settle (before m.nextblock (paramReads ce d.params vs ++ X)))
 
 /-- A function of the unit, or one that it only declares. -/
 inductive Callee where

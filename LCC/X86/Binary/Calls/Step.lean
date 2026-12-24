@@ -304,6 +304,15 @@ def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State 
     some { t with
       regs := set32 r d (if n = 0 then low (r d) else v)
       flags := if n = 0 then s.flags else settle (resultFlags v ((low (r d)).getLsbD (32-n)) none) choice }
+  | .constant k d disp =>
+    let x := BitVec.ofNat 64 (read s.mem (next + BitVec.ofInt 64 disp).toNat 8)
+    match k with
+    | some k =>
+      let (v,f) := k.apply (r d) x
+      some { t with regs := (v.map (set r d)).getD r, flags := settle f choice }
+    | none =>
+      let (v,_,o) := multiply true (r d) x
+      some { t with regs := set r d v, flags := settle (mulFlags o) choice }
   | .vector k => some (k.exec t)
   | .jmp c disp =>
     let taken := (c.map (holds s.flags)).getD true
