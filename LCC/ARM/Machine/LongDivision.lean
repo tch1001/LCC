@@ -419,7 +419,7 @@ theorem negate_divisor : After t (negate 3 3 2) s fun s' =>
 
 theorem negate_result : After t (negate 2 1 0) s fun s' =>
     join (s'.x 1) (s'.x 0) = (if (s.x 2).msb then - join (s.x 1) (s.x 0) else join (s.x 1) (s.x 0)) ∧ s'.d = s.d ∧
-      ∀ r : Reg, r ∈ [8, 9, 10, 11, 13] → s'.x r = s.x r := by
+      ∀ r : Reg, r ∈ [4, 5, 6, 7, 8, 9, 10, 11, 13, 14] → s'.x r = s.x r := by
   execute [negate]
   exact negate_pair _ _ _ (borrow _ _)
 
@@ -476,7 +476,7 @@ theorem quotientSigned_does : Does t quotientSigned.code quotientSigned.steps fu
       rw [BitVec.toNat_udiv, ← x, ← y]
       exact q
     rw [this]
-  · rw [k₃ r hr, k₂ r (by revert r; decide)]
+  · rw [k₃ r (by revert r; decide), k₂ r (by revert r; decide)]
 
 theorem remainderSigned_does : Does t remainderSigned.code remainderSigned.steps fun s s' => join (s.x 3) (s.x 2) ≠ 0 →
     join (s'.x 1) (s'.x 0) = I64.mods (join (s.x 1) (s.x 0)) (join (s.x 3) (s.x 2)) := by
@@ -495,6 +495,6 @@ theorem remainderSigned_does : Does t remainderSigned.code remainderSigned.steps
       rw [BitVec.toNat_umod, ← x, ← y]
       exact q
     rw [this]
-  · rw [k₃ r hr, k₂ r hr]
+  · rw [k₃ r (by revert r; decide), k₂ r hr]
 
 end LCC.ARM.A32

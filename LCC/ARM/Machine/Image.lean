@@ -25,9 +25,9 @@ def base : Nat := 0x10000
 def place [Caller] (cfg : Config) (lo size : Nat) (p : Asm.Program) : Except String A32.Loading :=
   if cfg.big_endian then .error "images are little-endian"
   else if cfg.hardware_idiv then .error "images have no instruction for division"
-  else match (A32.externals (Genv.globalenv p)).find? fun x => (A32.stub x.2).isNone with
+  else match (A32.externals (Genv.globalenv p)).find? fun x => (A32.stub cfg.soft x.2).isNone with
     | some (_,ef) => .error s!"the program needs {match ef with | .EF_external n _ | .EF_builtin n _ | .EF_runtime n _ => n | _ => "malloc or free"}"
-    | none => match A32.load p lo size with
+    | none => match A32.load cfg.soft p lo size with
       | some r => .ok r
       | none => .error "the program has instructions without machine code, or is too large"
 
@@ -42,8 +42,8 @@ def image [Caller] (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) 
 
 variable [Caller] {o : Options} {s : Source o.cfg} {lo size : Nat} {p : Asm.Program} {r : A32.Loading} {Z : A32.Zones} {start : A32.MState}
 
-theorem place_ok {cfg : Config} (h : place cfg lo size p = .ok r) : A32.Plain cfg ∧ A32.complete (Genv.globalenv p) ∧
-    A32.load p lo size = some r := by
+theorem place_ok {cfg : Config} (h : place cfg lo size p = .ok r) : A32.Plain cfg ∧ A32.complete cfg.soft (Genv.globalenv p) ∧
+    A32.load cfg.soft p lo size = some r := by
   unfold place at h
   split at h <;> try contradiction
   next little =>
@@ -72,7 +72,7 @@ def machine [Caller] (o : Options) (Z : A32.Zones) (p : Asm.Program) (start : A3
   A32.semantics o.cfg.target A32.alone Z (Adapter.symbols p) start
 
 /-- The library of the image. -/
-abbrev library (cfg : Config) (Z : A32.Zones) (r : A32.Loading) : A32.Library := A32.runtime cfg.target Z r.entry
+abbrev library (cfg : Config) (Z : A32.Zones) (r : A32.Loading) : A32.Library := A32.runtime cfg.soft cfg.target Z r.entry
 
 theorem place_surroundings {cfg : Config} (h : place cfg lo size p = .ok r) (launch : A32.Launch Z r size start) (calls : Calls) :
     letI : Conf := ⟨cfg⟩

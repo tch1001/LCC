@@ -113,6 +113,11 @@ int main(void) {
   }
   return (h ^ h >> 32) & 0x7fffffff;
 }" 1081255921 true 100000
+/- Conversions to 64-bit integers, in both calling conventions. -/
+#guard everywhere "
+static long long f(double x) { return x; }
+static unsigned long long g(double x) { return x; }
+int main(void) { return (f(-4294967298.75) == -4294967298LL) + 2 * (f(2.5) == 2) + 4 * (g(18446744073709549568.0) >> 11 == 0x1fffffffffffffULL) + 8 * (g(-0.5) == 0); }" 15
 /- Conversions of 64-bit integers. The one to single precision is wrong if
    it goes through double precision with a rounding there. -/
 #guard everywhere "
@@ -127,7 +132,7 @@ def fib := "int fib(int n) { return n < 2 ? n : fib(n-1) + fib(n-2); } int main(
 #guard !(result ⟨.armv7m, false, .hardfloat, true, by decide⟩ "int main(void) { return 0; }").isOk
 /- Nothing outside of the program is there. -/
 #guard refused "extern int puts(const char *); int main(void) { return puts(\"x\"); }"
-#guard refused "static long long f(double x) { return x; } int main(void) { return f(2.0); }"
+#guard refused "extern double sin(double); int main(void) { return sin(2.0); }"
 /- Volatile accesses are events, for which the machine has no code yet. -/
 #guard refused "volatile int x; int main(void) { return x; }"
 
@@ -201,6 +206,8 @@ def accepts (change : ByteArray → ByteArray) : Bool := match written with
 #guard_msgs in #print axioms longToDouble_does
 /-- info: 'LCC.ARM.A32.longToSingle_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms longToSingle_does
+/-- info: 'LCC.ARM.A32.doubleToLong_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms doubleToLong_does
 /-- info: 'LCC.ARM.A32.stub_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms stub_does
 /-- info: 'LCC.ARM.A32.runtime_faithful' depends on axioms: [propext, Classical.choice, Quot.sound] -/

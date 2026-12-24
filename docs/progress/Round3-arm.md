@@ -51,16 +51,40 @@ Seven words divide in double precision (`Division`), and `Quotient` proves that
 truncation of the rounded quotient is exact for all 32-bit operands. So the
 code needs no `__aeabi_idiv`.
 
+### The runtime library
+
+CompCert calls functions of its runtime library for operations on 64-bit
+integers that 32-bit ARM has no instructions for. Images and executables have
+their own machine code for all fifteen of them (`Stubs`), and it is proved:
+
+* `Walk`: runs of small pieces of code. `Does t code n post` says that the code
+  returns after `n` steps, keeps what the calling convention protects, and does
+  `post`.
+* `Shifts`: `shiftLeft_does`, `shiftRight_does`, `shiftSigned_does`.
+* `Products`: `highUnsigned_does`, `highSigned_does`.
+* `LongDivision`: `quotientUnsigned_does`, `remainderUnsigned_does`,
+  `quotientSigned_does`, `remainderSigned_does`, by 64 rounds of shift and
+  subtract without a branch in the round.
+* `Conversions`: `longToDouble_does`, `longToSingle_does`. Conversion to single
+  precision rounds once. The proof uses the round-to-odd lemmas of CompCert.
+* `Truncation`, `ToInteger`: `doubleToLong_does`. The number is divided into two
+  halves, and both steps are exact.
+* `Runtime.stub_does`: each function computes what CompCert's builtin of its name
+  means, in both calling conventions. `runtime_faithful`: so the library is
+  `Faithful`. `alone_backward`: with the code in memory, nothing outside of the
+  program is needed. `Loader.load_stocked`: the loader puts it there.
+
+The theorems about images and executables have no premise about these functions.
+
 ### Limits
 
 * Little-endian, and A32 words only. Files for Thumb targets are refused, and so
   are images for processors that divide with an instruction.
 * Refused instructions: every builtin that is left in the code (volatile
   accesses, annotations, inline assembly) and barriers.
-* The program must be complete and use nothing from outside, so it has no
-  input or output beside the exit status, and no 64-bit division, shift by a
-  variable amount or conversion between floating point and 64 bits, for which
-  CompCert calls its runtime library.
+* The program must be complete and use nothing from outside but the runtime
+  functions above, so it has no input or output beside the exit status, and no
+  C library.
 * The words are those of `lowerFunction`, not what an assembler makes of the
   printed text. The two are related only by tests.
 * Memory is flat and sequential, without caches.

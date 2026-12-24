@@ -50,10 +50,11 @@ structure Cursor where
 /-- The next multiple of 16 after `size` bytes and at least one more. -/
 def after (a size : Nat) : Nat := (a + size + 16) / 16 * 16
 
-/-- Functions without code get room for sixteen instructions. -/
+/-- Functions without code get room for sixteen instructions. The code of a
+    library function is not longer than this in any calling convention. -/
 def codeSize : Asm.Fundef → Nat
   | .Internal f => 4 * codeWords f.fn_code
-  | .External ef => match stub ef with
+  | .External ef => match stub true ef with
     | some st => 4 * st.code.length
     | none => 64
 

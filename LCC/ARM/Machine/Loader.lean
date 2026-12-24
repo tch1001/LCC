@@ -74,8 +74,8 @@ def checkWorld [Caller] (r : Loading) (ge : Genv Asm.Fundef) (A : Place) : Bool 
   (externals ge).all (fun (b, ef) => (A b).any fun a => decide (r.entry a = some ef) && a != Caller.address)
 
 /-- The code of a library function, if it has code, is at its address. -/
-def checkStub [Caller] (r : Loading) (x : Address × ExternalFunction) : Bool :=
-  match stub x.2 with
+def checkStub [Caller] (soft : Bool) (r : Loading) (x : Address × ExternalFunction) : Bool :=
+  match stub soft x.2 with
   | none => true
   | some st => x.1.toNat % 4 == 0 && holdsCode r.start.mem x.1 st.code && decide (r.lo ≤ x.1.toNat) &&
     decide (x.1.toNat + 4 * st.code.length ≤ r.mid) &&
@@ -83,8 +83,9 @@ def checkStub [Caller] (r : Loading) (x : Address × ExternalFunction) : Bool :=
 
 /-! ## Loading -/
 
-/-- The program with its code already in `t₀`. -/
-def build [Caller] (p : Asm.Program) (lo mid data size : Nat) (t₀ : Table) : Option Loading :=
+/-- The program with its code already in `t₀`. `soft` selects the calling
+    convention without floating-point registers. -/
+def build [Caller] (soft : Bool) (p : Asm.Program) (lo mid data size : Nat) (t₀ : Table) : Option Loading :=
   let ge := Genv.globalenv p
   let c := plan p lo data
   let A := placeOf c
@@ -96,15 +97,15 @@ def build [Caller] (p : Asm.Program) (lo mid data size : Nat) (t₀ : Table) : O
         start := { x := upd (upd (fun _ => 0) 14 Caller.address) 13 (BitVec.ofNat 32 (c.data + size)), pc := main, d := fun _ => 0
                    flags := ⟨false, false, false, false⟩, fflags := ⟨false, false, false, false⟩, mem := look t } }
     if 0 < lo ∧ lo % 16 = 0 ∧ lo ≤ mid ∧ mid ≤ data ∧ data % 16 = 0 ∧ c.code ≤ mid ∧ c.data + size < 2 ^ 32 ∧ size % 8 = 0 ∧
-        checkWorld r ge A = true ∧ r.entries.all (checkStub r) = true then some r
+        checkWorld r ge A = true ∧ r.entries.all (checkStub soft r) = true then some r
     else none
 
 def storeCode (t : Table) (pc : Address) : List Item → Table
   | [] => t
   | x :: l => storeCode (put t pc 4 (x.word.setWidth 64)) (pc + 4) l
 
-def storeStub (A : Place) (t : Table) (x : Block × ExternalFunction) : Table :=
-  match A x.1, stub x.2 with
+def storeStub (soft : Bool) (A : Place) (t : Table) (x : Block × ExternalFunction) : Table :=
+  match A x.1, stub soft x.2 with
   | some a, some st => storeCode t a st.code
   | _, _ => t
 
@@ -113,17 +114,17 @@ def storeStub (A : Place) (t : Table) (x : Block × ExternalFunction) : Table :=
 def gap : Nat := 0x10000
 
 /-- Load `p` from address `lo` on, with `size` bytes of stack. -/
-def load [Caller] (p : Asm.Program) (lo size : Nat) : Option Loading :=
+def load [Caller] (soft : Bool) (p : Asm.Program) (lo size : Nat) : Option Loading :=
   let ge := Genv.globalenv p
   let mid := after (plan p lo 0).code 0
   let A := placeOf (plan p lo (mid + gap))
   ((functions ge).foldlM (fun t (b, f) => (A b).bind fun base =>
       (lowerFunction (addresses ge A) base f).map (storeCode t base)) (∅ : Table)).bind fun t =>
-    build p lo mid (mid + gap) size ((externals ge).foldl (storeStub A) t)
+    build soft p lo mid (mid + gap) size ((externals ge).foldl (storeStub soft A) t)
 
 /-! ## Correctness -/
 
-variable [Caller] {cfg : Config} {p : Asm.Program} {lo mid data size : Nat} {t₀ : Table} {r : Loading} {ge : Genv Asm.Fundef} {A : Place}
+variable [Caller] {soft : Bool} {cfg : Config} {p : Asm.Program} {lo mid data size : Nat} {t₀ : Table} {r : Loading} {ge : Genv Asm.Fundef} {A : Place}
   {lib : Library} {Z : Zones} {f : Function} {base : Address} {b : Block}
 
 theorem holdsCode_ok {mem : Memory} {l : List Item} {pc : Address} (h : holdsCode mem pc l = true) : Holds mem pc l := by
@@ -283,7 +284,7 @@ theorem addAll_mod (l : List Def) (c : Cursor) (data : c.data % 16 = 0) : (c.add
     refine ih (c.add d) ?_
     obtain ⟨_, _ | _⟩ := d <;> simp only [Cursor.add, after] <;> omega
 
-theorem build_launch (little : cfg.big_endian = false) (h : build p lo mid data size t₀ = some r) (hl : lib.entry = r.entry) {s : MState}
+theorem build_launch (little : cfg.big_endian = false) (h : build soft p lo mid data size t₀ = some r) (hl : lib.entry = r.entry) {s : MState}
     (launch : Launch Z r size s) : Loaded cfg size p Z r.address lib s := by
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -376,12 +377,12 @@ theorem build_launch (little : cfg.big_endian = false) (h : build p lo mid data 
         exact writes _ this.1 this.2
   · contradiction
 
-theorem load_launch (little : cfg.big_endian = false) (h : load p lo size = some r) (hl : lib.entry = r.entry) {s : MState}
+theorem load_launch (little : cfg.big_endian = false) (h : load soft p lo size = some r) (hl : lib.entry = r.entry) {s : MState}
     (launch : Launch Z r size s) : Loaded cfg size p Z r.address lib s := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   exact build_launch little h hl launch
 
-theorem load_start (h : load p lo size = some r) : Launch (r.zones size (r.start.x 13)) r size r.start := by
+theorem load_start (h : load soft p lo size = some r) : Launch (r.zones size (r.start.x 13)) r size r.start := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -414,19 +415,19 @@ theorem load_start (h : load p lo size = some r) : Launch (r.zones size (r.start
         omega
   · contradiction
 
-theorem load_loaded (little : cfg.big_endian = false) (h : load p lo size = some r) (hl : lib.entry = r.entry) :
+theorem load_loaded (little : cfg.big_endian = false) (h : load soft p lo size = some r) (hl : lib.entry = r.entry) :
     Loaded cfg size p (r.zones size (r.start.x 13)) r.address lib r.start := load_launch little h hl (load_start h)
 
 /-! ## Library functions -/
 
 /-- All functions that the program declares are in the library. -/
-def complete (ge : Genv Asm.Fundef) : Prop := ∀ x ∈ externals ge, stub x.2 ≠ none
+def complete (soft : Bool) (ge : Genv Asm.Fundef) : Prop := ∀ x ∈ externals ge, stub soft x.2 ≠ none
 
 omit [Caller] in
-theorem complete.known (h : complete ge) {ef : ExternalFunction} (hf : ge.find_funct_ptr b = some (.External ef)) : stub ef ≠ none :=
+theorem complete.known (h : complete soft ge) {ef : ExternalFunction} (hf : ge.find_funct_ptr b = some (.External ef)) : stub soft ef ≠ none :=
   h _ (mem_externals hf)
 
-theorem load_entries (h : load p lo size = some r) : r.mid < 2 ^ 32 ∧ r.entries.all (checkStub r) = true ∧
+theorem load_entries (h : load soft p lo size = some r) : r.mid < 2 ^ 32 ∧ r.entries.all (checkStub soft r) = true ∧
     ∀ x ∈ r.entries, ∃ b, (b, x.2) ∈ externals (Genv.globalenv p) := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
@@ -446,8 +447,8 @@ theorem load_entries (h : load p lo size = some r) : r.mid < 2 ^ 32 ∧ r.entrie
       exact ⟨b, hy⟩
   · contradiction
 
-theorem load_stocked (h : load p lo size = some r) (all : complete (Genv.globalenv p)) {s : MState} (launch : Launch Z r size s) :
-    Stocked Z r.entry s.mem := by
+theorem load_stocked (h : load soft p lo size = some r) (all : complete soft (Genv.globalenv p)) {s : MState} (launch : Launch Z r size s) :
+    Stocked soft Z r.entry s.mem := by
   obtain ⟨small, stubs, from_⟩ := load_entries h
   intro a ef he
   obtain ⟨⟨a', ef'⟩, hx, e⟩ := Option.map_eq_some_iff.mp he

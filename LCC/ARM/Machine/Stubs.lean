@@ -187,6 +187,41 @@ def longToDouble (signed : Bool) : List Item := toDouble signed ++ [always (.cor
 /-- The result is in S0 and in R0. -/
 def longToSingle (signed : Bool) : List Item := nudge signed ++ toDouble signed ++ [always (.fp1 .cvt true 0 0), always (.core true 0 0)]
 
+/-! ## Conversions from floating point -/
+
+/-- R1 and R0 are the integer part of D0, which is not negative: R1 that of
+    D0 divided by 2^32, and R0 that of the rest. -/
+def truncate : List Item := [
+  always (.alu .mov false 0 12 (.imm 4 0x3D)),
+  always (.alu .orr false 12 12 (.imm 8 0xF0)),
+  always (.alu .mov false 0 3 (.imm 0 0)),
+  always (.core2 false 3 12 1),
+  always (.fp2 .mul true 0 1 1),
+  always (.fp1 .toIntu true 1 1),
+  always (.core true 2 1),
+  always (.fp1 .ofIntu true 1 1),
+  always (.alu .mov false 0 12 (.imm 4 0x41)),
+  always (.alu .orr false 12 12 (.imm 8 0xF0)),
+  always (.core2 false 3 12 2),
+  always (.fp2 .mul true 1 1 2),
+  always (.fp2 .sub true 0 0 1),
+  always (.fp1 .toIntu true 0 0),
+  always (.core true 0 0)]
+
+/-- R2 is negative if D0 is, and D0 loses its sign. -/
+def magnitudeOf : List Item := [
+  always (.fcmpz true 0),
+  always .fflags,
+  always (.alu .mov false 0 12 (.imm 1 2)),
+  always (.alu .mov false 0 2 (.imm 0 0)),
+  .inst 4 (.alu .mov false 0 2 (reg 12)),
+  always (.fp1 .abs true 0 0)]
+
+/-- The argument is in D0, or, for the conventions without floating-point
+    registers, in R1 and R0. -/
+def doubleToLong (soft signed : Bool) : List Item :=
+  (if soft then [always (.core2 false 0 1 0)] else []) ++ if signed then magnitudeOf ++ truncate ++ negate 2 1 0 else truncate
+
 /-! ## The library -/
 
 /-- A function: its words and the number of steps that it takes. -/
@@ -197,7 +232,9 @@ structure Stub where
 def straight (l : List Item) : Stub := ⟨l ++ [ret], l.length + 1⟩
 def Dividing.stub (d : Dividing) : Stub := ⟨d.code, d.steps⟩
 
-def stubOf : standard_builtin → Option Stub
+/-- The code of a builtin. `soft` selects the calling convention without
+    floating-point registers. -/
+def stubOf (soft : Bool) : standard_builtin → Option Stub
   | .BI_i64_shl => some (straight shiftLeft)
   | .BI_i64_shr => some (straight shiftRight)
   | .BI_i64_sar => some (straight shiftSigned)
@@ -211,11 +248,16 @@ def stubOf : standard_builtin → Option Stub
   | .BI_i64_stod => some (straight (longToDouble true))
   | .BI_i64_utof => some (straight (longToSingle false))
   | .BI_i64_stof => some (straight (longToSingle true))
+  | .BI_i64_dtou => some (straight (doubleToLong soft false))
+  | .BI_i64_dtos => some (straight (doubleToLong soft true))
   | _ => none
 
+/-- The calling convention passes and returns numbers in core registers. -/
+def _root_.LCC.ARM.Config.soft (cfg : Config) : Bool := cfg.abi != .hardfloat
+
 /-- The code of a library function. -/
-def stub : ExternalFunction → Option Stub
-  | .EF_runtime name sg => (Builtins.known name sg).bind stubOf
+def stub (soft : Bool) : ExternalFunction → Option Stub
+  | .EF_runtime name sg => (Builtins.known name sg).bind (stubOf soft)
   | _ => none
 
 end LCC.ARM.A32
