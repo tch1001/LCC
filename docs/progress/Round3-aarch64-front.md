@@ -135,6 +135,7 @@ previous section, with the options and heuristics of the driver
 | `SourceHeapExecutable.lean`, `translateHeapExecutable_correct`, `compileHeapExecutable_correct` | the ELF file has code for `malloc` and `free` and an arena of one gigabyte; the process does the same as the text, or the beginning of it up to a call of `malloc` that finds no room (`RunsHeap`) |
 | `SourceHeapOverflow.lean`, `translateHeapAny_correct` | the same without a bound for the stack (`RunsHeapAny`) |
 | `AnyStack.lean` (lane aarch64-back), `translateAny_every`, `translateAny_linux`, `translateHeapAny_linux` | the two rows without a bound for every size of the stack at once, and with the rights to memory that Linux gives page by page |
+| `Signal.lean`, `translateAny_signal`, `translateHeapAny_signal` | the same with the way in which the process stops early: at an instruction that accesses memory without the right (`¬ Allowed`), for which Linux sends a signal; never at a system call with a buffer that the process may not use, where the kernel would return an error that the model does not describe. By `Rights.overflows_access` and `Rights.exhausted_access` of lane aarch64-back. `LinuxSignal.linux`: it implies the row above |
 
 So each accepted text has a theorem from its characters to the process. In the
 semantics of the text `malloc` always succeeds, as in CompCert. That it does
