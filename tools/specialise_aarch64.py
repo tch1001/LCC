@@ -650,6 +650,31 @@ MODULES["Cfrontend/C2CObjectFunction"]["edits"] = [
 MODULES["Cfrontend/C2CScalarMemory"]["edits"] = [
     ("  cases k <;> exact ⟨_, rfl, rfl, fun _ => rfl⟩\n",
      "  cases abi with\n  | mk a => cases a <;> cases k <;> exact ⟨_, rfl, rfl, fun _ => rfl⟩\n")]
+# An import for a call like `printf("%d", x)` has a parameter for each argument.
+# Apple passes the ones that the function does not declare on the stack, so
+# the convention of the import has the declared number.
+MODULES["Cparser/ObjectTypes"]["edits"] = [
+    ("""/-- Hints for the compiler, which have no meaning, and the mark above. -/
+def hint : C.attribute' → Bool
+""", """/-- The name has a space, so that no source has this attribute. The imports
+    of C2CObjectImports record in it how many parameters the function declares. -/
+def fixedMark : String := "fixed parameters"
+
+def fixedParams (n : Nat) : C.attributes → Nat
+  | .Attr s [.AInt i] :: a => if s == fixedMark then i.toNat else fixedParams n a
+  | _ :: a => fixedParams n a
+  | [] => n
+
+/-- Hints for the compiler, which have no meaning, and the marks above. -/
+def hint : C.attribute' → Bool
+"""),
+    ('"__structreturn"].contains s', '"__structreturn", fixedMark].contains s'),
+    ("cc_vararg := some ps.length", "cc_vararg := some (fixedParams ps.length a)")]
+MODULES["Cfrontend/C2CObjectImports"]["edits"] = [
+    ("""  let t' : C.typ := .TFun r (some (ps ++ more.map ((⟨"", 0⟩, ·)))) true a
+""", """  let t' : C.typ := .TFun r (some (ps ++ more.map ((⟨"", 0⟩, ·)))) true
+    (.Attr fixedMark [.AInt ps.length] :: a)
+""")]
 MODULES["Cfrontend/C2CObjectUnit"]["edits"] = [
     ("\nnamespace LCC.AArch64.Csyntax\n", "\nnamespace LCC.AArch64.Csyntax\nopen LCC.Csyntax\n")]
 MODULES["Cparser/ObjectConsole"]["edits"] = [("open LCC.Interp (", "open LCC.AArch64.Interp (")]

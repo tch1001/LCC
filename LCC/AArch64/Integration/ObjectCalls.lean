@@ -7,9 +7,10 @@
   code for the unit itself except for the names at these calls, which
   `restore` takes back.
 
-  This holds for Linux, where such arguments are passed like others. The
-  Apple ABI passes them on the stack, so the check refuses these units there;
-  units without such calls need no import.
+  Linux passes such arguments like others, and Apple passes them on the
+  stack. The signature of an import therefore records how many parameters the
+  function declares, as that of the call does. Units without such calls need
+  no import.
 -/
 import LCC.AArch64.Integration.ObjectWide
 

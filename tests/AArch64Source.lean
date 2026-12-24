@@ -24,30 +24,44 @@ open LCC.AArch64.Integration LCC.Cparser
 
 def budget : Nat := 1000000
 
-inductive Verdict where
+/-- An accepted text comes with the equation that the theorem needs. -/
+inductive Verdict [ABI] (X : Cparser.CSemantics.Objects.Model) (opts : FrontendHook.Options)
+    (env : Preprocess.Env) (name source candidate : String) where
   | refused (why : String)
-  | accepted (what : String) (r : Int32) (t : Trace)
+  /-- `Source.compileWith_correct` applies. -/
+  | expanded (N : Int) (c : Capture) (q : Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileWith X opts [] budget N env name source candidate = some (c, q, r, t))
+  /-- `Source.compileCalls_correct` applies. -/
+  | calls (N : Int) (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileCalls X opts [] budget N env name source candidate = some (c, q, r, t))
+  /-- `Source.compileAsm_correct` applies. -/
+  | assembly (c : Capture) (q : Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileAsm X opts [] budget env name source candidate = some (c, q, r, t))
+  /-- `Source.compileCallsAsm_correct` applies. -/
+  | callsAssembly (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileCallsAsm X opts [] budget env name source candidate = some (c, q, r, t))
 
-/-- The functions of the theorems; the reasons come from their parts. -/
-def verdict (abi : Archi.AbiKind) (flags : Clflags) (env : Preprocess.Env)
-    (name source candidate : String) : Verdict :=
-  letI : ABI := ⟨abi⟩
-  let opts : FrontendHook.Options := { flags }
-  let X := console.model
+/-- The text is evaluated once for all four functions. -/
+def verdict [ABI] (X : Cparser.CSemantics.Objects.Model) (opts : FrontendHook.Options)
+    (env : Preprocess.Env) (name source candidate : String) :
+    Verdict X opts env name source candidate :=
   let size (s : Pipeline.Source) := (Pipeline.stackSize (pipeline opts []) s).toOption.getD 0
-  match Source.compileAsm X opts [] budget env name source candidate with
-  | some (c, _, r, t) =>
+  match h : Source.read (Source.linked X) opts budget env name source candidate with
+  | some (c, r, t) =>
     let N := size (Pipeline.source c.tr)
-    match Source.compileWith X opts [] budget N env name source candidate with
-    | some (_, _, r, t) => .accepted s!"expanded {N}" r t
-    | none => .accepted "assembly" r t
-  | none =>
-  match Source.compileCallsAsm X opts [] budget env name source candidate with
-  | some (c, _, r, t) =>
+    match h' : compileLinked opts [] name c N with
+    | some q => .expanded N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none =>
+    match h' : compileAsm opts [] name c with
+    | some q => .assembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none =>
     let N := size (wideSource c.tr)
-    match Source.compileCalls X opts [] budget N env name source candidate with
-    | some (_, _, r, t) => .accepted s!"calls, expanded {N}" r t
-    | none => .accepted "calls, assembly" r t
+    match h' : compileWide (Pipeline.expanded (pipeline opts []) · N) opts name c with
+    | some q => .calls N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none =>
+    match h' : compileWide (Pipeline.compile (pipeline opts [])) opts name c with
+    | some q => .callsAssembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none => .refused (if objectPasses opts name c then "C2C" else "C-to-C passes")
   | none => .refused <| match Preprocess.validate env source candidate with
     | none => "preprocessor"
     | some text => match Parse.parse_string name text with
@@ -55,14 +69,9 @@ def verdict (abi : Archi.AbiKind) (flags : Clflags) (env : Preprocess.Env)
       | .ok ast => match capture opts name candidate with
         | none => "front end"
         | some c =>
-          if !(Source.linked X).validate ast c.typed then "Elab: outside of the fragment"
-          else match (Source.linked X).run budget c.typed with
-            | none => "undefined, or a function without a model"
-            | some _ =>
-              if !objectPasses opts name c then "C-to-C passes"
-              else match Integration.compileAsm opts [] name c with
-                | none => "C2C"
-                | some _ => "source evaluation"
+          if (Source.linked X).validate ast c.typed
+          then "undefined, or a function without a model"
+          else "Elab: outside of the fragment"
 
 def printed (t : Trace) : ByteArray :=
   (Cparser.CSemantics.Objects.Console.printed t).foldl (fun a n => a.push (.ofNat n)) .empty
@@ -89,14 +98,20 @@ def main (args : List String) : IO UInt32 := do
     if a.startsWith "-D__COMPCERT_WCHAR_TYPE__=" then "-D__COMPCERT_WCHAR_TYPE__=" ++ wchar else a
   let cmd :: args := command | throw (.userError "empty preprocessing command")
   let candidate := (← IO.Process.output { cmd, args := args.toArray }).stdout
-  match verdict abi flags env path (← IO.FS.readFile path) candidate with
-  | .refused why =>
-    IO.eprintln s!"refused: {why}"
-    return 125
-  | .accepted what r t =>
+  let source ← IO.FS.readFile path
+  let _ : ABI := ⟨abi⟩
+  let accept (what : String) (r : Int32) (t : Trace) : IO UInt32 := do
     (← IO.getStdout).write (printed t)
     IO.eprintln what
     return r.toNat.toUInt32 % 256
+  match verdict console.model { flags } env path source candidate with
+  | .refused why =>
+    IO.eprintln s!"refused: {why}"
+    return 125
+  | .expanded N _ _ r t _ => accept s!"expanded {N}" r t
+  | .calls N _ _ r t _ => accept s!"calls, expanded {N}" r t
+  | .assembly _ _ r t _ => accept "assembly" r t
+  | .callsAssembly _ _ r t _ => accept "calls, assembly" r t
 
 end LCC.AArch64.SourceTest
 

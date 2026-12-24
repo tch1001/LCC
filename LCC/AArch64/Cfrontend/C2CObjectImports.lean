@@ -83,7 +83,8 @@ def variantOf (st : C2C.State) (N : Names) (n s : Nat) (c : C.ident × C.typ × 
   let .Tfunction _ _ cc := ft | none
   let .TFun r (some ps) true a := N.unroll t | none
   let more ← (as.drop ps.length).mapM fun e => promoted N e.etyp
-  let t' : C.typ := .TFun r (some (ps ++ more.map ((⟨"", 0⟩, ·)))) true a
+  let t' : C.typ := .TFun r (some (ps ++ more.map ((⟨"", 0⟩, ·)))) true
+    (.Attr fixedMark [.AInt ps.length] :: a)
   return { base := id.stamp, args := us, id := ⟨id.name, s + n⟩, type := t',
            atom := Pos.ofNat2 (st.atoms.next_atom + n), fn := ← N.type t', cc }
 
