@@ -252,7 +252,7 @@ theorem Entered.byte (good : E.Good ge) (full : E.w.full = true) {rs m s e cs n 
       unfold World.addr
       rw [if_pos rfl, if_pos (by omega), hn]
       congr 1
-      omega)
+      omega) fun hb => (hb rfl).elim
     unfold cell at this
     rw [hc] at this
     exact this
@@ -262,7 +262,7 @@ theorem Entered.byte (good : E.Good ge) (full : E.w.full = true) {rs m s e cs n 
       exact nomatch this
     | some y =>
       obtain ⟨a,n⟩ := y
-      obtain ⟨lo,hi⟩ := h.data.bounded _ _ _ hpl _ _ _ hp
+      have hi := h.data.bounded _ _ _ hpl _ _ _ hp
       have range := good.fits.range _ _ _ hpl
       have hx : x + i = BitVec.ofNat 64 a + (o + i) := by
         rw [hr (BitVec.ofNat 64 a) (by unfold World.origin; rw [if_neg hs, hpl]; rfl), BitVec.add_assoc]
@@ -270,7 +270,9 @@ theorem Entered.byte (good : E.Good ge) (full : E.w.full = true) {rs m s e cs n 
         rw [hx, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := a) (by omega)]
         exact Nat.mod_eq_of_lt (by omega)
       refine ⟨.inr ⟨a,n,rfl,by omega,by omega⟩,?_⟩
-      have := (h.data.clean _ _ _ hpl (o + i).toNat (by omega)).cell
+      have := (h.data.clean _ _ _ hpl (o + i).toNat (by
+        rw [← hu]
+        exact Mem.perm_implies _ _ _ _ _ _ hp (.perm_any_N _))).cell
       unfold cell at this
       rw [← hu, hc, ← hn] at this
       exact this
@@ -477,8 +479,9 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     rw [ofs_unsigned (by omega) (by omega)] at h1
     omega
   have hmem : MemRel E.w (forget E.w.stk (fun i => decide (i < POfs.unsigned (ofs (e : Int)))) m) t.mem := by
-    refine ⟨fun b o p hp => ?_,fun o ho => ?_⟩
-    · by_cases hb : b = E.w.stk
+    refine ⟨fun b o p hp live => ?_,fun o ho => ?_⟩
+    · have hc := h.mem.cells _ _ _ hp live
+      by_cases hb : b = E.w.stk
       · subst hb
         by_cases hl : o < outer - e
         · have : cell (forget E.w.stk (fun i => decide (i < POfs.unsigned (ofs (e : Int)))) m) E.w.stk o = .Undef := by
@@ -487,7 +490,6 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
           rw [this]
           trivial
         · rw [cells _ o (.inr (by omega))]
-          have hc := h.mem.cells _ _ _ hp
           unfold World.addr at hp
           rw [if_pos rfl] at hp
           by_cases hin : outer - E.w.depth ≤ o ∧ o < outer
@@ -498,7 +500,6 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
           · rw [if_neg hin] at hp
             cases hp
       · rw [cells _ o (.inl hb)]
-        have hc := h.mem.cells _ _ _ hp
         unfold World.addr at hp
         rw [if_neg hb] at hp
         obtain ⟨a,n,hpl,_,_,rfl⟩ := World.data_some hp
@@ -507,13 +508,14 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     · unfold cell
       rw [forget_get, if_pos ⟨rfl,decide_eq_true (by omega)⟩]
   have hdata : Data E.w (forget E.w.stk (fun i => decide (i < POfs.unsigned (ofs (e : Int)))) m) t.mem := by
-    refine ⟨h.data.bounded,fun b a n hpl i hi => ?_,h.data.inert,h.data.rest,h.data.frozen⟩
+    refine ⟨h.data.bounded,fun b a n hpl i live => ?_,h.data.single,h.data.inert,h.data.rest,h.data.frozen⟩
     have hb : b ≠ E.w.stk := by
       intro e
       rw [e, fits.own] at hpl
       exact nomatch hpl
+    have hi := h.data.bounded _ _ _ hpl _ _ _ live
     rw [cells _ _ (.inl hb), data _ _ _ _ hpl (by omega) (by omega)]
-    exact h.data.clean _ _ _ hpl i hi
+    exact h.data.clean _ _ _ hpl i live
   have good' := good.renew (mm := t.mem) fun a h1 h2 => (code a h1 h2).trans (by
     obtain ⟨f,hf,y,hy,_⟩ := h2
     refine h.outside a h1 fun b x n hp => ?_

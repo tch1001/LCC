@@ -327,7 +327,7 @@ theorem written_put {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {m
   have len := hv.1
   have ha := stack_addr good.fits (k := (j : Int)) (n := cs.length) (by omega) (by omega)
   rw [show ((E.w.top : Int) - (j : Int)).toNat = E.w.top - j by omega] at ha
-  refine ⟨mem.put good.fits good.fits.solid hst hv ha,bounded.put hst,
+  refine ⟨mem.put good.fits data.single good.fits.solid hst hv ha,bounded.put hst,
     data.put good.fits good.fits.solid hst len ha (.inr good.fits.own),?_,
     fun e he => .put good.fits hst rfl len.symm hd he⟩
   intro a ha hf
