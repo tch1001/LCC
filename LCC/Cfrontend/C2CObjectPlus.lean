@@ -281,7 +281,10 @@ def plain (N : Names) : C.exp → C.exp
   | .mk (.EUnop op a) ty =>
       if op = .Oplus ∧ N.type ty = some type_int32s ∧ promotes N (plain N a) = true then plain N a
       else .mk (.EUnop op (plain N a)) ty
-  | .mk (.EBinop op a b u) ty => .mk (.EBinop op (plain N a) (plain N b) u) ty
+  | .mk (.EBinop op a b u) ty =>
+      -- A comma has the type of its second operand.
+      .mk (.EBinop op (plain N a) (plain N b) u)
+        (if op = .Ocomma ∧ N.type ty = some type_int32s ∧ promotes N (plain N b) = true then (plain N b).etyp else ty)
   | .mk (.EConditional c a b) ty => .mk (.EConditional (plain N c) (plain N a) (plain N b)) ty
   | .mk (.ECast u a) ty => .mk (.ECast u (plain N a)) ty
   | .mk (.ECall f as) ty => .mk (.ECall (plain N f) (plains N as)) ty
@@ -889,32 +892,72 @@ theorem loaded_promotes (hφ : Ranged Γ.call) {e : C.exp} {i : Item} {m m₁ : 
 termination_by sizeOf e
 decreasing_by all_goals simp_wf; omega
 
+theorem promotes_load (hφ : Ranged Γ.call) (hp : promotes Γ.names b = true) (hb : Γ.type b = some t) :
+    narrow t = true ∧ ∀ {m m₁ v X}, load Γ.names.toComposites t (eval Γ m b) = some (v, m₁, X) → Promotes t v := by
+  have hb : Γ.names.type b.etyp = some t := hb
+  unfold promotes at hp
+  rw [hb] at hp
+  split at hp <;> try contradiction
+  rename_i sz sg at' ht
+  cases ht
+  obtain ⟨hn, hl⟩ := (Bool.and_eq_true _ _).mp hp
+  refine ⟨hn, fun {m m₁ v X} hv => ?_⟩
+  rcases (Bool.or_eq_true _ _).mp hl with hl | hl
+  · cases eq_of_beq hl
+    refine ⟨_, _, _, rfl, ?_, nofun⟩
+    rintro rfl; cases hn
+  · obtain ⟨⟨j, m₃, A⟩, hj, hf⟩ := bind_some hv
+    obtain ⟨⟨w, B⟩, hw, hf⟩ := bind_some hf
+    obtain rfl : w = v := congrArg (·.1) (Option.some.inj hf)
+    rcases loaded_promotes hφ hl hb hn hj with hj | ⟨z, rfl, hz⟩
+    · exact fetch_promotes hn hj hw
+    · cases hw; exact hz
+
 /-- `+a` without the operator. -/
 theorem plus_alike (hφ : Ranged Γ.call) {ty : C.typ} (h : Alike Γ a b) (ht : Γ.names.type ty = some type_int32s)
     (hp : promotes Γ.names b = true) : Alike Γ (.mk (.EUnop .Oplus a) ty) b := by
-  unfold promotes at hp
-  split at hp <;> try contradiction
-  rename_i sz sg at' hb
-  obtain ⟨hn, hl⟩ := (Bool.and_eq_true _ _).mp hp
+  obtain ⟨t, hb⟩ : ∃ t, Γ.type b = some t := by
+    cases hb : Γ.type b with
+    | none =>
+      have hb : Γ.names.type b.etyp = none := hb
+      unfold promotes at hp; rw [hb] at hp; cases hp
+    | some t => exact ⟨t, rfl⟩
+  obtain ⟨hn, hl⟩ := promotes_load hφ hp hb
   refine .inr ⟨_, ht, hb, hn, fun m i m₁ X he => ?_⟩
   rw [eval] at he
   obtain ⟨s, hs, he⟩ := bind_some he
   obtain ⟨⟨v, m₂, Y⟩, hv, he⟩ := bind_some he
   cases he
   obtain ⟨t', hb', hg⟩ := h.gives hs
-  cases (show Γ.names.type b.etyp = _ from hb').symm.trans hb
+  cases hb'.symm.trans hb
   have hv' := (hg _ _ _ _ hv).1
-  refine ⟨v, rfl, ?_, hv'⟩
-  rcases (Bool.or_eq_true _ _).mp hl with hl | hl
-  · cases eq_of_beq hl
-    refine ⟨_, _, _, rfl, ?_, nofun⟩
-    rintro rfl; cases hn
-  · obtain ⟨⟨j, m₃, A⟩, hj, hf⟩ := bind_some hv'
-    obtain ⟨⟨w, B⟩, hw, hf⟩ := bind_some hf
-    obtain rfl : w = v := congrArg (·.1) (Option.some.inj hf)
-    rcases loaded_promotes hφ hl hb' hn hj with hj | ⟨z, rfl, hz⟩
-    · exact fetch_promotes hn hj hw
-    · cases hw; exact hz
+  exact ⟨v, rfl, hl hv', hv'⟩
+
+/-- A comma whose second operand has a type narrower than `int`. -/
+theorem comma_alike (hφ : Ranged Γ.call) {u ty : C.typ}
+    (hp : promotes Γ.names b = true) {e : C.exp} (he : Γ.type e = some type_int32s)
+    (h : ∀ m r, eval Γ m e = some r → eval Γ m (.mk (.EBinop .Ocomma a b u) ty) = some r) :
+    Alike Γ e (.mk (.EBinop .Ocomma a b u) b.etyp) := by
+  obtain ⟨t, hb⟩ : ∃ t, Γ.type b = some t := by
+    cases hb : Γ.type b with
+    | none =>
+      have hb : Γ.names.type b.etyp = none := hb
+      unfold promotes at hp; rw [hb] at hp; cases hp
+    | some t => exact ⟨t, rfl⟩
+  obtain ⟨hn, hl⟩ := promotes_load hφ hp hb
+  refine .inr ⟨t, he, hb, hn, fun m i m₁ X hx => ?_⟩
+  replace hx := h m _ hx
+  have hy : eval Γ m (.mk (.EBinop .Ocomma a b u) b.etyp) = some (i, m₁, X) := by rw [eval] at hx ⊢; exact hx
+  rw [eval] at hx
+  obtain ⟨s, _, hx⟩ := bind_some hx
+  obtain ⟨t', hb', hx⟩ := bind_some hx
+  cases hb'.symm.trans hb
+  obtain ⟨⟨_, m₂, A⟩, _, hx⟩ := bind_some hx
+  obtain ⟨⟨w, m₃, B⟩, hw, hx⟩ := bind_some hx
+  cases hx
+  refine ⟨w, rfl, hl hw, ?_⟩
+  rw [hy]
+  simp only [load, fetch, Option.bind_eq_bind, Option.bind_some, Option.pure_def, List.append_nil]
 
 /-- Both types are promoted to the same type as further arguments. -/
 theorem Alike.further (h : Alike Γ a b) : (Γ.type b).map default_argument_conversion =
@@ -948,13 +991,20 @@ theorem plain_alike (hφ : Ranged Γ.call) : ∀ e : C.exp, Alike Γ e (plain Γ
     have iha := plain_alike hφ a
     have ihb := plain_alike hφ b
     rw [plain]
-    refine .inl ⟨rfl, fun m r h => ?_⟩
-    rw [eval] at h ⊢
-    obtain ⟨s, hs, h⟩ := bind_some h
-    obtain ⟨t, ht, h⟩ := bind_some h
-    obtain ⟨t', ht', hg⟩ := ihb.gives ht
-    obtain ⟨s', hs', h⟩ := binary_left iha hs (binary_right hg h)
-    exact Option.bind_eq_some_iff.mpr ⟨s', hs', Option.bind_eq_some_iff.mpr ⟨t', ht', h⟩⟩
+    have key : ∀ ty' m r, eval Γ m (.mk (.EBinop op a b u) ty) = some r →
+        eval Γ m (.mk (.EBinop op (plain Γ.names a) (plain Γ.names b) u) ty') = some r := by
+      intro ty' m r h
+      rw [eval] at h ⊢
+      obtain ⟨s, hs, h⟩ := bind_some h
+      obtain ⟨t, ht, h⟩ := bind_some h
+      obtain ⟨t', ht', hg⟩ := ihb.gives ht
+      obtain ⟨s', hs', h⟩ := binary_left iha hs (binary_right hg h)
+      exact Option.bind_eq_some_iff.mpr ⟨s', hs', Option.bind_eq_some_iff.mpr ⟨t', ht', h⟩⟩
+    split
+    · rename_i h
+      obtain ⟨rfl, ht, hp⟩ := h
+      exact comma_alike hφ hp ht (key ty)
+    · exact .inl ⟨rfl, key ty⟩
   | .mk (.EConditional c a b) ty => by
     have ihc := plain_alike hφ c
     have iha := plain_alike hφ a
