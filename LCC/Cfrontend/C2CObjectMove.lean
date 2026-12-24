@@ -127,6 +127,9 @@ def Flat (N : Names) (code : Block → Option Callee) : Prop :=
 structure Global (Λ' : Layout) (code' : Block → Option Callee) (w : World) (Λ : Layout)
     (code : Block → Option Callee) : Prop where
   layout : LayoutRel w Λ Λ'
+  /-- Each named function of the program is one of the typed run. -/
+  back : ∀ i b' f, Λ'.symbol i = some b' → code' b' = some f →
+    ∃ b, Λ.symbol i = some b ∧ w.maps b b' ∧ code b = some f
   code : ∀ b f, code b = some f → ∃ b', w.maps b b' ∧ code' b' = some f
   symbols : ∀ i b, Λ'.symbol i = some b → valid_block w.right b
   literals : ∀ c b, Λ'.literal c = some b → valid_block w.right b
@@ -139,6 +142,7 @@ theorem Global.mono {u : World} (hw : w ≤ u) (h : Global Λ' code' w Λ code) 
   symbols i b hb := hw.right (h.symbols i b hb)
   literals c b hb := hw.right (h.literals c b hb)
   codes b f hf := hw.right (h.codes b f hf)
+  back i b' f hb hf := let ⟨b, hs, hm, hc⟩ := h.back i b' f hb hf; ⟨b, hs, hm.mono hw, hc⟩
 
 theorem Global.flat (h : Global Λ' code' w Λ code) (hp : Flat N code') : Flat N code :=
   fun b f hf => let ⟨b', _, hf'⟩ := h.code b _ hf; hp b' f hf'
@@ -152,6 +156,7 @@ theorem Global.own (h : Global Λ' code' w Λ code) (hm : ∀ {b}, valid_block w
   symbols i b hb := hm (h.symbols i b hb)
   literals c b hb := hm (h.literals c b hb)
   codes b f hf := hm (h.codes b f hf)
+  back _ b' _ hb hf := ⟨b', hb, if_pos (hm (h.symbols _ b' hb)), hf⟩
 
 /-- Functions without inner declarations stay as they are. -/
 theorem call_lower (hp : Flat N code) : ∀ n,
@@ -316,10 +321,11 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
     rw [hw₁, known_of (hu.incr h)]
     exact hr.incr _ _ _ h
   have hg₁ : Global Λ' code' w₁ Λ code := by
-    refine ⟨⟨fun i b h => ?_, fun c b h => ?_⟩, fun b f h => ?_, fun i b h => ?_, fun c b h => ?_,
-      fun b f h => ?_⟩
+    refine ⟨⟨fun i b h => ?_, fun c b h => ?_⟩, fun i b' f h k => ?_, fun b f h => ?_, fun i b h => ?_,
+      fun c b h => ?_, fun b f h => ?_⟩
     · obtain ⟨b', h', k⟩ := hg.layout.symbol i b h; exact ⟨b', h', hglobal k⟩
     · obtain ⟨b', h', k⟩ := hg.layout.literal c b h; exact ⟨b', h', hglobal k⟩
+    · obtain ⟨b, h₁, h₂, h₃⟩ := hg.back i b' f h k; exact ⟨b, h₁, hglobal h₂, h₃⟩
     · obtain ⟨b', k, h'⟩ := hg.code b f h; exact ⟨b', hglobal k, h'⟩
     · rw [hr₁]; exact hr.right (hg.symbols i b h)
     · rw [hr₁]; exact hr.right (hg.literals c b h)
