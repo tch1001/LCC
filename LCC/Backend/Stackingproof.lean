@@ -473,6 +473,40 @@ theorem contains_callee_saves_exten {j : Meminj} {sp : Block}
 
 /-! ### Complete activation-frame assertions -/
 
+/-- A pointer-sized slot with the bytes that a store of `v` leaves. -/
+def encoded (b : Block) (ofs : Int) (v : Val) : Massert where
+  m_pred m := (hasvalue Mptr b ofs v).m_pred m ∧
+    Mem.loadbytes m b ofs (size_chunk Mptr) = some (encode_val Mptr v)
+  m_footprint := (hasvalue Mptr b ofs v).m_footprint
+  m_invar := fun m m' h hunch =>
+    ⟨(hasvalue Mptr b ofs v).m_invar m m' h.1 hunch,
+      (Mem.loadbytes_unchanged_on_1 hunch
+        ((hasvalue Mptr b ofs v).m_valid m b ofs h.1
+          ⟨rfl, Int.le_refl _, by have := size_chunk_pos Mptr; omega⟩)
+        fun _ hlo hhi => ⟨rfl, hlo, hhi⟩).trans h.2⟩
+  m_valid := fun m b' ofs' h => (hasvalue Mptr b ofs v).m_valid m b' ofs' h.1
+
+theorem encoded_position {b : Block} {ofs : Int} {v : Val} {m : Mem}
+    (h : (hasvalue Mptr b ofs v).m_pred m) : POfs.unsigned (POfs.repr ofs) = ofs := by
+  have top : I64.modulus = 18446744073709551616 := rfl
+  have pos := size_chunk_pos Mptr
+  have small := h.2.1
+  exact I64.unsigned_repr ofs h.1 (by unfold I64.max_unsigned; omega)
+
+theorem sepconj_encoded {m m' : Mem} {b : Block} {ofs : Int} {v : Val} {P : Massert}
+    (hstore : Mach.store_stack m (.Vptr b POfs.zero) Tptr (POfs.repr ofs) v = some m')
+    (h : (sepconj (hasvalue Mptr b ofs v) P).m_pred m') :
+    (sepconj (encoded b ofs v) P).m_pred m' := by
+  refine ⟨⟨h.1, ?_⟩, h.2.1, h.2.2⟩
+  have hv : Mem.storev Mptr m (.Vptr b (POfs.repr ofs)) v = some m' := by
+    unfold Mach.store_stack at hstore
+    change Mem.storev Mptr m (.Vptr b (POfs.add POfs.zero (POfs.repr ofs))) v = some m' at hstore
+    rw [POfs.add_commut, POfs.add_zero] at hstore
+    exact hstore
+  have hs := Mem.storev_store _ _ _ _ _ _ hv
+  rw [encoded_position h.1] at hs
+  exact Mem.loadbytes_store_same _ _ _ _ _ _ hs
+
 /-- The five disjoint logical components of a translated activation frame. -/
 def frame_contents_1 (f : Linear.Function) (j : Meminj) (sp : Block)
     (ls ls₀ : Locmap.t) (parent retaddr : Val) : Massert :=
@@ -486,7 +520,7 @@ def frame_contents_1 (f : Linear.Function) (j : Meminj) (sp : Block)
       (sepconj
         (hasvalue Mptr sp fe.fe_ofs_link parent)
         (sepconj
-          (hasvalue Mptr sp fe.fe_ofs_retaddr retaddr)
+          (encoded sp fe.fe_ofs_retaddr retaddr)
           (contains_callee_saves j sp fe.fe_ofs_callee_save
             b.used_callee_save ls₀))))
 
@@ -575,9 +609,22 @@ theorem frame_get_retaddr {f : Linear.Function} {j : Meminj} {sp : Block}
       some retaddr := by
   have hfirst := mconj_proj1 hframe
   simp only [frame_contents_1] at hfirst
-  have hval := sep_pick4 (sep_proj1 hfirst)
+  have hval := (sep_pick4 (sep_proj1 hfirst)).1
   rw [← chunk_of_Tptr] at hval
   exact hasvalue_get_stack hval
+
+/-- The bytes of the saved return address in a complete frame. -/
+theorem frame_get_slot {f : Linear.Function} {j : Meminj} {sp : Block}
+    {ls ls₀ : Locmap.t} {parent retaddr : Val} {m : Mem} {P : Massert}
+    (hframe : (sepconj (frame_contents f j sp ls ls₀ parent retaddr) P).m_pred m) :
+    Mem.loadbytes m sp (POfs.unsigned (POfs.repr
+        (Stacklayout.make_env (Bounds.function_bounds f)).fe_ofs_retaddr)) (size_chunk Mptr) =
+      some (encode_val Mptr retaddr) := by
+  have hfirst := mconj_proj1 hframe
+  simp only [frame_contents_1] at hfirst
+  have hval := sep_pick4 (sep_proj1 hfirst)
+  rw [encoded_position hval.1]
+  exact hval.2
 
 /-- Store a bounded valid local slot in a complete frame. -/
 theorem frame_set_local {f : Linear.Function} {ofs : Int} {ty : Typ}
@@ -602,7 +649,7 @@ theorem frame_set_local {f : Linear.Function} {ofs : Int} {ty : Typ}
       (contains_locations j sp Stacklayout.fe_ofs_arg b.bound_outgoing
         .Outgoing ls)
       (sepconj (hasvalue Mptr sp fe.fe_ofs_link parent)
-        (sepconj (hasvalue Mptr sp fe.fe_ofs_retaddr retaddr)
+        (sepconj (encoded sp fe.fe_ofs_retaddr retaddr)
           (contains_callee_saves j sp fe.fe_ofs_callee_save
             b.used_callee_save ls₀)))
   have hfc : (sepconj (frame_contents_1 f j sp ls ls₀ parent retaddr) P).m_pred m :=
@@ -684,7 +731,7 @@ theorem frame_set_outgoing {f : Linear.Function} {ofs : Int} {ty : Typ}
     contains_locations j sp fe.fe_ofs_local b.bound_local .Local ls
   let rest : Massert :=
     sepconj (hasvalue Mptr sp fe.fe_ofs_link parent)
-      (sepconj (hasvalue Mptr sp fe.fe_ofs_retaddr retaddr)
+      (sepconj (encoded sp fe.fe_ofs_retaddr retaddr)
         (contains_callee_saves j sp fe.fe_ofs_callee_save
           b.used_callee_save ls₀))
   let outgoingA : Massert :=
@@ -1626,7 +1673,7 @@ theorem function_prologue_correct
         (spec₁ := fun _ => True) (v := ra) (ty := Tptr)
         (by simpa [chunk_of_Tptr, retRange] using hretContains)
         (by simpa [chunk_of_Tptr] using hraResult)
-    let retValue := hasvalue Mptr sp' fe.fe_ofs_retaddr ra
+    let retValue := encoded sp' fe.fe_ofs_retaddr ra
     have hraOrder :
         (sepconj localRange
           (sepconj outgoingRange
@@ -1634,7 +1681,8 @@ theorem function_prologue_correct
               (sepconj retValue (sepconj saveRange R))))).m_pred m₄' :=
       (sep_swap4 retValue outgoingRange linkValue localRange
         (sepconj saveRange R)).1.1 m₄'
-        (by simpa [retValue, retRange, hasvalue, chunk_of_Tptr] using hafterRa)
+        (sepconj_encoded hstoreRa
+          (by simpa [retRange, hasvalue, chunk_of_Tptr] using hafterRa))
     have hsaveFront :
         (sepconj saveRange
           (sepconj outgoingRange
@@ -2101,6 +2149,8 @@ theorem function_epilogue_correct
     ∃ rs₁ m₁',
       Mach.load_stack m' (.Vptr sp' POfs.zero) Tptr tf.fn_link_ofs = some pa ∧
       Mach.load_stack m' (.Vptr sp' POfs.zero) Tptr tf.fn_retaddr_ofs = some ra ∧
+      Mem.loadbytes m' sp' (POfs.unsigned tf.fn_retaddr_ofs) (size_chunk Mptr) =
+        some (encode_val Mptr ra) ∧
       Mem.free m' sp' 0 tf.fn_stacksize = some m₁' ∧
       Smallstep.Star (Mach.Step return_address_offset) tge
         (.State cs fb (.Vptr sp' POfs.zero)
@@ -2162,7 +2212,7 @@ theorem function_epilogue_correct
         | Local => rfl
         | Incoming => rfl
         | Outgoing => exact (hl rfl).elim
-  refine ⟨rs₁, m₁', ?_, ?_, ?_, ?_, hagregs', hagcallee', hsep'⟩
+  refine ⟨rs₁, m₁', ?_, ?_, frame_get_slot hsep, ?_, ?_, hagregs', hagcallee', hsep'⟩
   · simpa [fe, b] using hloadParent
   · simpa [fe, b] using hloadRa
   · simpa [fe, b] using hfree'
@@ -2238,7 +2288,7 @@ theorem return_slot_footprint {tge : Mach.genv} {j : Meminj} {cs : List Linear.S
       cases hmem with
       | head =>
           cases hf.symm.trans hfind
-          obtain ⟨pos, small, _⟩ := hsep.1.1.2.1.2.1.2.1.1
+          obtain ⟨pos, small, _⟩ := hsep.1.1.2.1.2.1.2.1.1.1
           rw [unfold_transf_function htrans] at lo hi
           have whole : size_chunk Mptr = 8 := rfl
           have top : I64.modulus = 18446744073709551616 := rfl
@@ -4013,7 +4063,7 @@ private theorem simulate_Lreturn [ExternalCalls]
         (Mach.parent_sp cs') (retaddr f cs')
       have hsepEp := (sep_swap23 frameA (stack_contents j cs cs')
         (minjection j m) (globalenv_inject (ge prog) j)).1.1 m' hsep
-      obtain ⟨rs₁, m₁', hlink, hra, hfree', hrestore, hagregs', hcallee,
+      obtain ⟨rs₁, m₁', hlink, hra, hslot, hfree', hrestore, hagregs', hcallee,
           hsep'⟩ := function_epilogue_correct return_address_offset
         (tge tprog) htrans hsepEp hagregs haglocs hinjsp hfree
       have hstep : Mach.Step return_address_offset (tge tprog)
@@ -4021,7 +4071,8 @@ private theorem simulate_Lreturn [ExternalCalls]
             (.Mreturn :: Stacking.transl_code fe c) rs₁ m') E0
           (.Returnstate cs' rs₁ m₁') :=
         .exec_Mreturn cs' fb sp' POfs.zero (Stacking.transl_code fe c)
-          rs₁ m' tf m₁' hfind hlink (hra.trans (congrArg some (retaddr_eq htrans cs').symm)) hfree'
+          rs₁ m' tf m₁' hfind hlink (hra.trans (congrArg some (retaddr_eq htrans cs').symm))
+          (fun _ => hslot.trans (congrArg (fun v => some (encode_val Mptr v)) (retaddr_eq htrans cs').symm)) hfree'
       have hplus : Smallstep.Plus (Mach.Step return_address_offset)
           (tge tprog)
           (.State cs' fb (.Vptr sp' POfs.zero)
@@ -4068,7 +4119,7 @@ private theorem simulate_Ltailcall [ExternalCalls]
         (Mach.parent_sp cs') (retaddr f cs')
       have hsepEp := (sep_swap23 frameA (stack_contents j cs cs')
         (minjection j m) (globalenv_inject (ge prog) j)).1.1 m' hsep
-      obtain ⟨rs₁, m₁', hlink, hra, hfree', hrestore, hagregs', hcallee,
+      obtain ⟨rs₁, m₁', hlink, hra, hslot, hfree', hrestore, hagregs', hcallee,
           hsep'⟩ := function_epilogue_correct return_address_offset
         (tge tprog) htrans hsepEp hagregs haglocs hinjsp hfree
       obtain ⟨targetFb, targetFd, hros, htargetFind, hfdTrans⟩ :=
@@ -4080,7 +4131,8 @@ private theorem simulate_Ltailcall [ExternalCalls]
           (.Callstate cs' targetFb rs₁ m₁') :=
         .exec_Mtailcall cs' fb sp' POfs.zero sig ros
           (Stacking.transl_code fe c) rs₁ m' tf targetFb m₁'
-          hros hfind hlink (hra.trans (congrArg some (retaddr_eq htrans cs').symm)) hfree'
+          hros hfind hlink (hra.trans (congrArg some (retaddr_eq htrans cs').symm))
+          (fun _ => hslot.trans (congrArg (fun v => some (encode_val Mptr v)) (retaddr_eq htrans cs').symm)) hfree'
       have hplus : Smallstep.Plus (Mach.Step return_address_offset)
           (tge tprog)
           (.State cs' fb (.Vptr sp' POfs.zero)
@@ -4401,7 +4453,7 @@ private theorem simulate_function_external [ExternalCalls]
           targetArgs m' t targetResult m₁' :=
         external_call_symbols_preserved ef _ _ _ _ _ _ _
           (senv_preserved prog tprog TRANSF) hext'
-      have hblind : ∀ m₀, Mem.unchanged_on
+      have hstrict : ∀ m₀, Mem.unchanged_on
           (fun b x => ¬Mach.return_slot (tge tprog) cs' b x) m' m₀ →
           ∃ result₀ m₀', external_call ef (Genv.to_senv (tge tprog))
             targetArgs m₀ t result₀ m₀' := by
@@ -4440,7 +4492,7 @@ private theorem simulate_function_external [ExternalCalls]
       refine ⟨.Returnstate cs' targetRs m₁', ?_, ?_⟩
       · exact Smallstep.plus_one (Mach.Step return_address_offset)
           (.exec_function_external cs' fb rs m' t targetRs ef targetArgs
-            targetResult m₁' hfind htargetArgs hextTarget (fun _ => hblind) rfl)
+            targetResult m₁' hfind htargetArgs hextTarget (fun _ => hstrict) rfl)
       · exact .return cs _ m₁ cs' targetRs m₁' j' (ef_sig ef)
           (match_stacks_change_meminj hincr hstacks) hagregs' hsepFinal
 

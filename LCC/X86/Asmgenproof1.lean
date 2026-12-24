@@ -8364,7 +8364,7 @@ theorem step_simulation [ExternalCalls]
       exact .inl (step_simulation_Mcall prog tprog TRANSF
         hcallee hfun hra hmatch)
   | exec_Mtailcall s fb stackBlock stackOfs sig ros c rs m f ftarget m₂
-      hcallee hfun hlink hret hfree =>
+      hcallee hfun hlink hret _ hfree =>
       let hp : TailcallPremises prog s fb stackBlock ftarget stackOfs f ros
           rs m m₂ := ⟨hcallee, hfun, hlink, hret, hfree⟩
       cases match_states_state_data hmatch with
@@ -8391,7 +8391,7 @@ theorem step_simulation [ExternalCalls]
       hfun hlabel hregs =>
       exact .inl (step_simulation_Mjumptable prog tprog TRANSF
         harg hnth hfun hlabel hregs hmatch)
-  | exec_Mreturn s fb stackBlock stackOfs c rs m f m₂ hfun hlink hret
+  | exec_Mreturn s fb stackBlock stackOfs c rs m f m₂ hfun hlink hret _
       hfree =>
       exact .inl (step_simulation_Mreturn prog tprog TRANSF
         hfun hlink hret hfree hmatch)

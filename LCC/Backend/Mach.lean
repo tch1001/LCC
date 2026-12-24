@@ -274,15 +274,17 @@ inductive State : Type where
     stored the return address outside the frame, and then the slot of the
     frame is unused.
 
-    With `blind`, a call of an external function must also be defined in every
-    memory which differs only in the return addresses of the callers. The
-    default instance does not ask for this. -/
+    With `strict`, two more facts are part of the semantics. A function that
+    returns finds the bytes in the slot for its return address which were
+    stored on entry. A call of an external function is also defined in every
+    memory which differs only in these slots of the callers. The default
+    instance does not ask for this. -/
 class Origin where
   sp : Val
   sp_type : Val.has_type sp Tptr
   saved : Int → Val → Val
   saved_type : ∀ size v, Val.has_type v Tptr → Val.has_type (saved size v) Tptr
-  blind : Prop
+  strict : Prop
 
 @[reducible] instance (priority := low) Origin.null : Origin :=
   ⟨Vnullptr, Val.Vnullptr_has_type, fun _ v => v, fun _ _ h => h, False⟩
@@ -304,6 +306,12 @@ def return_slot (ge : genv) (s : List Stackframe) (b : Block) (x : Int) : Prop :
   ∃ fb f ra c, .Stackframe fb (.Vptr b POfs.zero) ra c ∈ s ∧
     Genv.find_funct_ptr ge fb = some (.Internal f) ∧
     POfs.unsigned f.fn_retaddr_ofs ≤ x ∧ x < POfs.unsigned f.fn_retaddr_ofs + size_chunk Mptr
+
+/-- The slot for the return address of `f` in `b` has the bytes which were
+    stored on entry. -/
+def slot_intact [Origin] (f : Function) (s : List Stackframe) (m : Mem) (b : Block) : Prop :=
+  Mem.loadbytes m b (POfs.unsigned f.fn_retaddr_ofs) (size_chunk Mptr) =
+    some (encode_val Mptr (Origin.saved f.fn_stacksize (parent_ra s)))
 
 /-! ## Small-step semantics -/
 
@@ -370,6 +378,7 @@ inductive Step [ExternalCalls] [Origin]
         some (parent_sp s))
       (hretaddr : load_stack m (.Vptr stackBlock stackOfs) Tptr
         f.fn_retaddr_ofs = some (Origin.saved f.fn_stacksize (parent_ra s)))
+      (hslot : Origin.strict → slot_intact f s m stackBlock)
       (hfree : Mem.free m stackBlock 0 f.fn_stacksize = some m') :
       Step return_address_offset ge
         (.State s fb (.Vptr stackBlock stackOfs)
@@ -418,6 +427,7 @@ inductive Step [ExternalCalls] [Origin]
         some (parent_sp s))
       (hretaddr : load_stack m (.Vptr stackBlock stackOfs) Tptr
         f.fn_retaddr_ofs = some (Origin.saved f.fn_stacksize (parent_ra s)))
+      (hslot : Origin.strict → slot_intact f s m stackBlock)
       (hfree : Mem.free m stackBlock 0 f.fn_stacksize = some m') :
       Step return_address_offset ge
         (.State s fb (.Vptr stackBlock stackOfs) (.Mreturn :: c) rs m) E0
@@ -436,7 +446,7 @@ inductive Step [ExternalCalls] [Origin]
       (hfun : Genv.find_funct_ptr ge fb = some (.External ef))
       (hargs : extcall_arguments rs m (parent_sp s) (ef_sig ef) args)
       (hext : external_call ef (Genv.to_senv ge) args m t result m')
-      (hblind : Origin.blind → ∀ m₀, Mem.unchanged_on (fun b x => ¬return_slot ge s b x) m m₀ →
+      (hstrict : Origin.strict → ∀ m₀, Mem.unchanged_on (fun b x => ¬return_slot ge s b x) m m₀ →
         ∃ result₀ m₀', external_call ef (Genv.to_senv ge) args m₀ t result₀ m₀')
       (hrs : rs' = set_pair (loc_result (ef_sig ef)) result
         (undef_caller_save_regs rs)) :

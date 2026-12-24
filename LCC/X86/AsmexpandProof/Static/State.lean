@@ -155,7 +155,7 @@ def saved (size : Int) (v : Val) : Val := if size % 16 = 0 then v else .Vundef
     split
     · exact h
     · trivial
-  blind := True
+  strict := True
 
 attribute [local instance] origin
 
