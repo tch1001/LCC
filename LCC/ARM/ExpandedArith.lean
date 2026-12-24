@@ -28,6 +28,14 @@ theorem neg_sub (h l : Int32) : I64.neg (I64.ofwords h l) = I64.sub (I64.ofwords
   rw [this]
   exact (BitVec.zero_sub _).symm
 
+/-- The meaning of the byte-order builtins does not depend on the byte order. -/
+theorem reversed (cfg : Config) (n : Nat) (x : Int) :
+    @Upper.decode_int ⟨cfg⟩ (@Upper.encode_int ⟨cfg⟩ n x).reverse = decode_int (encode_int n x).reverse := by
+  unfold Upper.decode_int Upper.encode_int Upper.rev_if_be
+  cases @Upper.Archi.big_endian ⟨cfg⟩
+  · rfl
+  · simp only [if_true,List.reverse_reverse]; rfl
+
 theorem swap_words (n : Int64) :
     I64.repr (decode_int (encode_int 8 (I64.unsigned n)).reverse) =
       I64.ofwords (byteswap (I64.loword n)) (byteswap (I64.hiword n)) := by
@@ -290,10 +298,10 @@ private theorem addl_run (H : Here cfg te xe fb f xf) {hh hl kk kl ra rb : Ireg}
     fun q ok n14 na nb => o.rest q ok nb na n14⟩
   · cases rs (IR hh) <;> cases rs (IR hl) <;> cases rs (IR kk) <;> cases rs (IR kl) <;> first
       | exact .inl rfl
-      | (refine .inr ?_; simp only [Builtins.addl,Val.longofwords,carry_add,Val.loword,I64.lo_ofwords,Val.add])
+      | (refine .inr ?_; simp only [Upper.Val.addl,Val.longofwords,carry_add,Val.loword,I64.lo_ofwords,Val.add])
   · cases rs (IR hh) <;> cases rs (IR hl) <;> cases rs (IR kk) <;> cases rs (IR kl) <;> first
       | exact .inl rfl
-      | (refine .inr ?_; simp only [Builtins.addl,Val.longofwords,carry_add,Val.hiword,I64.hi_ofwords,Val.add,
+      | (refine .inr ?_; simp only [Upper.Val.addl,Val.longofwords,carry_add,Val.hiword,I64.hi_ofwords,Val.add,
           addFlags,set_flags])
 
 private theorem subl_pair {hh hl kk kl ra rb : Ireg} (h₁ : hh ≠ IR14) (h₂ : kk ≠ IR14) :
@@ -329,11 +337,11 @@ private theorem subl_run (H : Here cfg te xe fb f xf) {hh hl kk kl ra rb : Ireg}
     fun q ok n14 na nb => o.rest q ok nb na n14⟩
   · cases rs (IR hh) <;> cases rs (IR hl) <;> cases rs (IR kk) <;> cases rs (IR kl) <;> first
       | exact .inl rfl
-      | (refine .inr ?_; simp only [Builtins.subl,Val.longofwords,carry_sub,Val.loword,I64.lo_ofwords,Val.sub])
+      | (refine .inr ?_; simp only [Upper.Val.subl,Val.longofwords,carry_sub,Val.loword,I64.lo_ofwords,Val.sub])
   · cases rs (IR hh) <;> cases rs (IR hl) <;> cases rs (IR kk) <;> cases rs (IR kl) <;> first
       | exact .inl rfl
       | (refine .inr ?_
-         simp only [Builtins.subl,Val.longofwords,carry_sub,Val.hiword,I64.hi_ofwords,
+         simp only [Upper.Val.subl,Val.longofwords,carry_sub,Val.hiword,I64.hi_ofwords,
            subFlags,compare_int,set_flags,subCarry,Val.cmpu,Val.cmpu_bool,Val.sub,Vone]
          split <;> simp_all [Val.of_optbool,Val.sub,Vtrue,Vfalse])
 
@@ -365,12 +373,15 @@ private theorem negl_run (H : Here cfg te xe fb f xf) {hh hl ra rb : Ireg} (ne :
   have p := negl_pair (cfg := cfg) (xf := xf) (rs := rs) (m := m) (hl := hl) (ra := ra) (rb := rb)
     (not_ra da.1)
   obtain ⟨rs',o⟩ := p.run H (not_ra dr.1) ne a
-  have shape : ∃ p q, rs (IR hh) = Vint p ∧ rs (IR hl) = Vint q ∧ v = Vlong (I64.neg (I64.ofwords p q)) := by
+  have shape : v = .Vundef ∨
+      ∃ p q, rs (IR hh) = Vint p ∧ rs (IR hl) = Vint q ∧ v = Vlong (I64.neg (I64.ofwords p q)) := by
     revert fn
-    cases rs (IR hh) <;> cases rs (IR hl) <;> intro fn <;> first
-      | (cases fn; done)
-      | (cases fn; exact ⟨_,_,rfl,rfl,rfl⟩)
-  obtain ⟨p,q,ep,eq,rfl⟩ := shape
+    cases rs (IR hh) <;> cases rs (IR hl) <;> intro fn <;> cases fn <;> first
+      | exact .inl rfl
+      | exact .inr ⟨_,_,rfl,rfl,rfl⟩
+  rcases shape with rfl|⟨p,q,ep,eq,rfl⟩
+  · exact ⟨rs',o.run,o.here,lessdef_split (.inl rfl) (.inl rfl) o.high o.low
+      fun q ok n14 na nb => o.rest q ok nb na n14⟩
   refine ⟨rs',o.run,o.here,lessdef_split ?_ ?_ o.high o.low
     fun q ok n14 na nb => o.rest q ok nb na n14⟩
   · refine .inr ?_
@@ -397,10 +408,10 @@ private theorem mull_run (H : Here cfg te xe fb f xf) {rx ry ra rb : Ireg} (ne :
     (hi := Val.mulhu (rs (IR rx)) (rs (IR ry))) ?_ ?_ ?_ ?_ ?_⟩
   · cases rs (IR rx) <;> cases rs (IR ry) <;> first
       | exact .inl rfl
-      | (refine .inr ?_; simp only [Builtins.mull,Val.loword,I64.mul'_mulhu,I64.lo_ofwords,Val.mul])
+      | (refine .inr ?_; simp only [Upper.Val.mull',Val.loword,I64.mul'_mulhu,I64.lo_ofwords,Val.mul])
   · cases rs (IR rx) <;> cases rs (IR ry) <;> first
       | exact .inl rfl
-      | (refine .inr ?_; simp only [Builtins.mull,Val.hiword,I64.mul'_mulhu,I64.hi_ofwords,Val.mulhu])
+      | (refine .inr ?_; simp only [Upper.Val.mull',Val.hiword,I64.mul'_mulhu,I64.hi_ofwords,Val.mulhu])
   · simp
   · rw [next_ir,set_other _ _ _ _ (by simpa using Ne.symm ne),set_same]
   · intro q ok _ na nb
@@ -419,7 +430,9 @@ private theorem bswap_run (H : Here cfg te xe fb f xf) {rx ry : Ireg} :
     (fun _ => rfl) rfl rfl rfl (by simp)
   refine ⟨_,s,b,?_⟩
   have ev : v = onInt byteswap (rs (IR rx)) := by
-    revert fn; cases rs (IR rx) <;> intro fn <;> first | (cases fn; done) | (cases fn; rfl)
+    revert fn; cases rs (IR rx) <;> intro fn <;> cases fn <;> first
+      | rfl
+      | exact congrArg (fun x => Vint (I32.repr x)) (reversed cfg ..)
   subst ev
   exact .of_eq fun q ok _ => by cases q <;> first | (cases ok; done) | rfl
 
@@ -450,13 +463,15 @@ private theorem bswap64_run (H : Here cfg te xe fb f xf) {hh hl ra rb : Ireg} (n
   have p := bswap64_pair (cfg := cfg) (xf := xf) (rs := rs) (m := m) (hh := hh) (ra := ra) (rb := rb)
     (not_ra da.2)
   obtain ⟨rs',o⟩ := p.run H (not_ra dr.1) ne a
-  have shape : ∃ p q, rs (IR hh) = Vint p ∧ rs (IR hl) = Vint q ∧
+  have shape : v = .Vundef ∨ ∃ p q, rs (IR hh) = Vint p ∧ rs (IR hl) = Vint q ∧
       v = Vlong (I64.repr (decode_int (encode_int 8 (I64.unsigned (I64.ofwords p q))).reverse)) := by
     revert fn
-    cases rs (IR hh) <;> cases rs (IR hl) <;> intro fn <;> first
-      | (cases fn; done)
-      | (cases fn; exact ⟨_,_,rfl,rfl,rfl⟩)
-  obtain ⟨p,q,ep,eq,rfl⟩ := shape
+    cases rs (IR hh) <;> cases rs (IR hl) <;> intro fn <;> cases fn <;> first
+      | exact .inl rfl
+      | exact .inr ⟨_,_,rfl,rfl,congrArg (fun x => Vlong (I64.repr x)) (reversed cfg ..)⟩
+  rcases shape with rfl|⟨p,q,ep,eq,rfl⟩
+  · exact ⟨rs',o.run,o.here,lessdef_split (.inl rfl) (.inl rfl) o.high o.low
+      fun q ok n14 na nb => o.rest q ok nb na n14⟩
   refine ⟨rs',o.run,o.here,lessdef_split ?_ ?_ o.high o.low
     fun q ok n14 na nb => o.rest q ok nb na n14⟩
   · refine .inr ?_
@@ -480,7 +495,7 @@ private theorem fsqrt_run (H : Here cfg te xe fb f xf) {rx ry : Freg} :
   have ev : v = (match rs (FR rx) with
     | .Vfloat x => .Vfloat (Target.fp64.sqrt cfg.target x)
     | _ => .Vundef : Val) := by
-    revert fn; cases rs (FR rx) <;> intro fn <;> first | (cases fn; done) | (cases fn; rfl)
+    revert fn; cases rs (FR rx) <;> intro fn <;> cases fn <;> rfl
   rw [ev]
   exact .of_eq fun q ok _ => by cases q <;> first | (cases ok; done) | rfl
 

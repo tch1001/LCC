@@ -677,11 +677,11 @@ theorem builtin_ok (cfg : Config) (b : standard_builtin) : SemOk (builtin cfg b)
   max_perm := by rintro _ _ _ _ _ _ ⟨⟩ _ _ _ _ p; exact p
   extend := by
     rintro _ _ _ _ _ _ targs tm ⟨h⟩ l x
-    obtain ⟨v',h',l⟩ := Builtins.function_refines .lessdef h l
+    obtain ⟨v',h',l⟩ := Builtins.function_lessdef h l
     exact ⟨_,_,.intro h',l,x⟩
   inject := by
     rintro se _ _ _ _ _ j tm targs s ⟨h⟩ i l
-    obtain ⟨v',h',l⟩ := Builtins.function_refines .inject h l
+    obtain ⟨v',h',l⟩ := Builtins.function_inject h l
     exact quiet_inject i (.intro h') l
   receptive := by rintro _ _ _ _ _ _ _ ⟨h⟩ mt; cases mt; exact ⟨_,_,.intro h⟩
   determinate := by

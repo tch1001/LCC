@@ -4,6 +4,7 @@
    and statements follow `LCC/X86/Op.lean`. -/
 import LCC.ARM.EvalInject
 import LCC.ARM.OpTyping
+import LCC.ARM.Upper.Inject
 import LCC.ARM.Upper.Globalenvs
 
 namespace LCC.ARM.Upper
@@ -95,25 +96,6 @@ theorem eval_operation_preserved {F₁ F₂ V₁ V₂ : Type u}
   rw [funext agreeOnSymbols]
 
 /-! ## Compatibility with injections and with the less-defined relation -/
-
-namespace OpInject
-
-variable {f : Val.Meminj} {v v' : Val} {vl vl' : List Val}
-
-theorem down (h : Val.inject f v v') : ARM.Val.inject f v v' := by
-  cases h <;> constructor <;> assumption
-
-theorem up (h : ARM.Val.inject f v v') : Val.inject f v v' := by
-  cases h
-  case ptr => exact .inject_ptr _ _ _ _ _ ‹_› ‹_›
-  all_goals constructor
-
-theorem downs (h : Val.inject_list f vl vl') : ARM.Val.inject_list f vl vl' := by
-  induction h with
-  | inject_list_nil => exact .nil
-  | inject_list_cons h _ ih => exact .cons (down h) ih
-
-end OpInject
 
 section Injection
 variable {f : Val.Meminj} {m₁ m₂ : Mem}
