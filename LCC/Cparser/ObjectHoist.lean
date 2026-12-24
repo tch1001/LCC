@@ -325,9 +325,8 @@ theorem fixed_quiet : ∀ {a : C.exp}, fixed a → Quiet (eval Γ · a)
       simp only [eval]; cases Γ.find id.stamp <;> rfl
   | .mk (.EUnop (.Odot f) e) _, h => by
       obtain ⟨r, hr⟩ := fixed_quiet (a := e) (by simpa only [fixed] using h)
-      refine ⟨(Γ.type e).bind fun t => r.bind fun
-        | .place b o => member Γ.names.toComposites f t b o
-        | _ => none, fun m => ?_⟩
+      refine ⟨(Γ.type e).bind fun t => r.bind fun i => i.base.bind fun p =>
+        member Γ.names.toComposites f t p.1 p.2, fun m => ?_⟩
       have hr := hr m
       dsimp only at hr
       simp only [eval, hr, evalUnary]
@@ -335,11 +334,13 @@ theorem fixed_quiet : ∀ {a : C.exp}, fixed a → Quiet (eval Γ · a)
       | none => rfl
       | some t => cases r with
         | none => rfl
-        | some i => cases i with
-          | value | bits => rfl
-          | place b o =>
-            simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some]
-            cases member Γ.names.toComposites f t b o <;> rfl
+        | some i =>
+          simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some]
+          cases i.base with
+          | none => rfl
+          | some p =>
+            simp only [Option.bind_some]
+            cases member Γ.names.toComposites f t p.1 p.2 <;> rfl
 
 theorem quiet_quiet {a : C.exp} (h : quiet Γ.names a) {t : Ctypes.type} (ht : Γ.type a = some t) :
     Quiet (fun m => load Γ.names.toComposites t (eval Γ m a)) := by

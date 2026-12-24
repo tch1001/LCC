@@ -18,6 +18,10 @@ structure Env where
   aliases : List (String × String) := []
   /-- Initial definitions of any form, such as those of a host compiler. -/
   macros : Macros := []
+  /-- The name of the source for `__FILE__`. -/
+  file : Option String := none
+  /-- The names of the headers for `__FILE__`, by include key. -/
+  paths : List (String × String) := []
   /-- Maximum height, not a bound on total work. -/
   fuel : Nat := 4096
   deriving Repr
@@ -26,13 +30,13 @@ def initialDefs (env : Env) : Macros :=
   (env.predefined.map fun (k, n) => (k, .object [toString n])) ++
   (env.aliases.map fun (k, v) => (k, .object [v])) ++ env.macros
 
-def readSource (source : String) : Option (List Directive) :=
-  (tokens source).bind lines
+def readSource (file : Option String) (source : String) : Option (List Directive) :=
+  (numbered source).bind fun ts => lines (placed file ts)
 
 /-- The macros that a text of nothing but `#define` lines defines, such as
     the output of `gcc -dM -E`. -/
 def definitions (text : String) : Option Macros := do
-  let ds ← readSource text
+  let ds ← readSource none text
   let defs ← (ds.filter fun | .text ts => !ts.all (·.isEmpty) | _ => true).mapM fun
     | .define name value => some (name, value)
     | _ => none
@@ -41,7 +45,7 @@ def definitions (text : String) : Option Macros := do
 
 /-- The conditional stack belongs to one file, while the definition
     table passes into and back out of every included source. -/
-def process (headers : Headers) (budget : Nat) :
+def process (headers paths : Headers) (budget : Nat) :
     Nat → State → List Directive → Option (Macros × Tokens)
   | _, s, [] =>
     if s.stack.isEmpty then some (s.defs, []) else none
@@ -50,20 +54,20 @@ def process (headers : Headers) (budget : Nat) :
     let (s', act) ← step budget s d
     match act with
     | .emit ts =>
-      let (final, rest) ← process headers budget fuel s' ds
+      let (final, rest) ← process headers paths budget fuel s' ds
       return (final, ts ++ rest)
     | .includeFile name =>
       let source ← headers.lookup name
-      let included ← readSource source
-      let (defs, ts) ← process headers budget fuel ⟨s'.defs, []⟩ included
-      let (final, rest) ← process headers budget fuel ⟨defs, s'.stack⟩ ds
+      let included ← readSource (paths.lookup name) source
+      let (defs, ts) ← process headers paths budget fuel ⟨s'.defs, []⟩ included
+      let (final, rest) ← process headers paths budget fuel ⟨defs, s'.stack⟩ ds
       return (final, ts ++ rest)
 
 def preprocess (env : Env) (source : String) : Option Tokens := do
   guard (env.predefined.all (fun (name, _) => macroName name) &&
     env.aliases.all (fun (name, value) => macroName name && macroName value))
-  let ds ← readSource source
-  let (_, out) ← process env.headers env.fuel env.fuel ⟨initialDefs env, []⟩ ds
+  let ds ← readSource env.file source
+  let (_, out) ← process env.headers env.paths env.fuel env.fuel ⟨initialDefs env, []⟩ ds
   return out
 
 /-- Always separate adjacent token spellings and terminate the file. -/

@@ -78,8 +78,20 @@ struct P add(struct P a,struct P b){a.x+=b.x; a.y+=b.y; return a;} int sum(struc
 #guard stuck (P ++ "int printf(const char *, ...); struct P say(int n){printf(\"%d;\",n); return mk(n,n);} int main(void){return sum(add(say(1),say(2)));}")
 #guard stuck (P ++ "struct P none(void){} int main(void){return sum(none());}")
 #guard stuck (P ++ "int main(void){struct P p=mk(1,2); return sum(p)/0;}")
--- A field of a result has no meaning here.
-#guard stuck (P ++ "int main(void){return mk(1,2).x;}")
+
+/-! ## Members of values -/
+
+#guard prints (P ++ "int main(void){return mk(1,2).x*10+mk(3,4).y;}") 14
+#guard prints (P ++ "int main(void){struct P p; return add(mk(mk(1,2).y,3),mk(4,mk(5,6).x)).x;}") 6
+#guard prints (P ++ "int main(void){struct P a=mk(1,2),b=mk(3,4),c; int r=(c=b).x*100; r+=(a.x?a:b).y*10; r+=(a.x=5,a).x; return r+c.y;}") 329
+#guard prints "struct A{int v[3]; char c;}; struct A mk(int n){struct A a={{n,n+1,n+2},7}; return a;} int main(void){int i=1; return mk(4).v[i]*10+mk(2).v[2]+mk(0).c;}" 61
+#guard prints "struct Q{struct {int x; union {int i; unsigned u;} w;} s; int *p;}; int g=5; struct Q mk(void){static struct Q q={{1,{-2}}}; q.p=&g; return q;}
+int main(void){int r=mk().s.w.u; *mk().p=9; mk().p[0]++; return r+g+*mk().p;}" 18
+#guard prints "union U{int i; float f;}; union U mk(float x){union U u; u.f=x; return u;} int main(void){return mk(1.5f).f*4+(mk(1).i>>29);}" 7
+-- A result that nobody has written, and a division by zero after it.
+#guard stuck "struct P{int x,y;}; struct P mk(int x){struct P p; p.x=x; return p;} int main(void){return mk(1).y;}"
+#guard prints "struct P{int x,y;}; struct P mk(int x){struct P p; p.x=x; return p;} int main(void){return mk(1).x;}" 1
+#guard stuck (P ++ "int main(void){return 1/mk(0,2).x;}")
 
 /-! ## Results that go to a computed place
 

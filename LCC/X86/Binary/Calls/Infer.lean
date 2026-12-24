@@ -75,6 +75,8 @@ structure Promise where
   given : List Reg
   brief : List Reg
   result : Yield
+  /-- An external function. -/
+  outside : Bool := false
   deriving DecidableEq
 
 def promised (P : List Promise) (id : Ident) : Yield :=
@@ -82,8 +84,8 @@ def promised (P : List Promise) (id : Ident) : Yield :=
   | some p => p.result
   | none => .outside
 
-/-- What every function guarantees. -/
-def shared (P : List Promise) : Yield := ⟨P.all (·.result.clean),P.all (·.result.short)⟩
+/-- What every function of the program guarantees. -/
+def shared (P : List Promise) : Yield := ⟨P.all fun p => p.outside || p.result.clean,P.all fun p => p.outside || p.result.short⟩
 
 /-- Facts passed to each successor, by instruction index. -/
 def flow (P : List Promise) (marks : Nat → Bool) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instruction) : List (Nat × Abs) :=
@@ -175,7 +177,7 @@ def leaves (code : Asm.code) (facts : List (Option Abs)) : List (Goal × Bool ×
 /-- Remove what some call or return does not support. An indirect call may
     reach every function in `taken`. -/
 def weaken (main : Ident) (taken : List Ident) (P : List Promise) (all : List (Ident × List (Goal × Bool × Abs))) : List Promise :=
-  P.map fun p => {
+  P.map fun p => if p.outside then p else {
     id := p.id
     given := p.given.filter fun r => all.all fun g => g.2.all fun x =>
       !(decide (x.1 = .function p.id) || decide (x.1 = .any ∧ p.id ∈ taken)) || r ∈ x.2.2.clean
@@ -240,11 +242,17 @@ def taken (p : Asm.program) : List Ident :=
     | .Pleaq _ (.Addrmode _ _ (.inr (id,_))) => some id
     | _ => none
 
+/-- External functions which may return an address in the stack. -/
+def outsiders (p : Asm.program) : List Promise :=
+  p.prog_defs.filterMap fun d => match d.2 with
+    | .Gfun (.External (.EF_external _ sg)) => if sg.sig_res = .Xptr then some ⟨d.1,[],[],{},true⟩ else none
+    | _ => none
+
 def proposals (p : Asm.program) (marks : Ident → Nat → Bool := fun _ _ => false) : List Proposal :=
   let codes := codes p
   let all : List Reg := (List.finRange 16).filter (· ≠ rsp)
-  let P := fixpoint marks p.prog_main (taken p) codes (34 * codes.length + 1) (codes.map fun c => ⟨c.1,all,all,⟨true,true⟩⟩)
-  P.map fun p => ⟨p.id,p.given,p.brief,p.result,
+  let P := fixpoint marks p.prog_main (taken p) codes (34 * codes.length + 1) (outsiders p ++ codes.map fun c => ⟨c.1,all,all,⟨true,true⟩,false⟩)
+  (P.filter (!·.outside)).map fun p => ⟨p.id,p.given,p.brief,p.result,
     match codes.find? fun c => decide (c.1 = p.id) with
     | some c => infer P (marks p.id) p.given p.brief c.2
     | none => []⟩

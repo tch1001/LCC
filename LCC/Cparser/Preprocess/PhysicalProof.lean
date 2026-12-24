@@ -55,6 +55,13 @@ theorem Splices.unique (h : Splices xs ys) : splice xs = ys := by
   | join _ ih => rw [splice, ih]
   | copy _ _ ih => rw [splice] <;> grind
 
+/-- Every character that is left has a line. -/
+theorem numbers_length (n : Nat) (cs : List Char) : (numbers n cs).length = (splice cs).length := by
+  induction cs using splice.induct generalizing n with
+  | case1 => rfl
+  | case2 cs ih => rw [numbers, splice, ih]
+  | case3 c cs no ih => rw [numbers.eq_3 _ _ _ no, splice.eq_3 _ _ no]; simp [ih]
+
 def Physical (source : String) (out : List Char) : Prop :=
   (∀ c ∈ source.toList, admitted c = true) ∧
   ∃ cs, Normalizes source.toList cs ∧ '\r' ∉ cs ∧ endsLine cs = true ∧ Splices cs out

@@ -335,7 +335,73 @@ A store into a carrier that was never written has no behaviour in CompCert C. So
 objects have values.
 
 The type of `x.a` in the tree must be the one that C2C gives to the member (`memberTyped`). It differs
-only in the assignments that come from the initializer of a local object, which have no value anyway for
-a fresh object. Such units are refused.
+only in the assignments that Elab makes of the initializer of a local object: they have the declared
+type, `unsigned` for `unsigned a : 3`. The value of such an assignment is dropped and its effect does not
+depend on this type (`value_settled`, `C2CObjectDrop.lean`), so the check puts the type of the values
+there.
 
 Tests: `tests/integration/ObjectStatic.lean`.
+
+## 2026-12-24 · `malloc` and `free` in every evaluation order
+
+Units that call `malloc` and `free` are covered from Elab to the expanded Asm, without a run and without a
+premise about the two functions. `malloc` and `free` are the functions of CompCert's memory model (`EF_malloc`,
+`EF_free`), and the typed semantics gives them the same meaning (`Objects.heap`, lane typed).
+
+- `compileStaticHeap_behaviors` (`LCC/Driver/Integration/ObjectHeap.lean`): with a static stack bound, the
+  only behaviour of the expanded program in `Heap.semantics` is the typed one. `compileCodeHeap_behaviors`:
+  for recursive programs, this or `Heap.Overflows`. `agrees_heap`: the premise on the external functions
+  holds for every honest library with `malloc` and `free` next to it.
+- `malloc` takes a fresh block and `free` one that the program owns, so what is special? Two things that
+  no earlier function did. The block of `malloc` outlives the activation that made it, so the memory
+  after an operand has new live blocks, whose numbers depend on the order. And `free` takes
+  permissions away, and an operator elsewhere in the expression may ask for them: `p == q` has a value
+  only while both blocks are alive.
+- The rules in `C2CObjectExpr.lean` describe memory by cells. A cell has the contents **and the permissions**
+  of a byte. The cell before the start of a block (at `-8`, where CompCert keeps the size, `margin`)
+  also has the permissions of the whole block. `free` writes this cell, and the typed evaluator puts a read
+  of it into the log of each use of a pointer (`look`). So `f(p) + (p == q)`, with `free(p)` in `f`, is a
+  conflict like any other.
+- `Casts`, `Truth`, `Unary`, `Binary` (`C2CObjectExpr.lean`): an operator has the same value in every memory
+  that agrees on the cells it looks at. `call_moved` (`C2CObjectMove.lean`): the effect of a call does not
+  depend on the moment at which it starts, also when it makes or frees blocks. `Reach`
+  (`C2CObjectReach.lean`) composes the memories of operands that ran interleaved, up to the names of new
+  blocks.
+- `Agrees X` is `AgreesAs X {}`. `AgreesAs X calm` says in `calm` whether external functions may leave new
+  blocks (`next`) and whether they may take permissions (`same`). `AgreesAs.heap` proves it for
+  `heap X`, `AgreesAs.allocator` for `malloc` alone.
+
+`malloc` always succeeds here, as in CompCert. Lane machine adds the case of a real `malloc` that returns
+null. The static expansion with the two functions is `ExpandedCompiler.heap_backward` and
+`heap_terminates_or_overflows` (`LCC/Driver/ExpandedCompiler.lean`): the code before the call of `free` leaves
+the size at `-8` alone because only `EF_malloc` and `EF_free` may touch it.
+
+Tests: `tests/integration/ObjectHeap.lean` (lists, trees, structures with pointers, blocks that outlive a
+function, use after free, double free, `free` against uses in one expression).
+
+## 2026-12-24 · What the result needs to be unique: sufficient, not necessary
+
+A typed result exists only if operands without an order between them have logs without a conflict. Then
+all evaluation orders of Csem have this one result. This is a theorem in one direction. Programs
+without a typed result can be of three kinds:
+
+1. Csem has several results, or some order is undefined: `f() - f()` with `++g` in `f`, `i = i++`,
+   `use(p) + release(p)`. Refusing is right.
+2. Csem has one result, because the effects commute. `f() + f()` with `++g` gives 3 in both orders. In
+   `tests/c/37_binarytrees.c` two calls in one expression both do `allocated++`. Nothing here proves such
+   programs. A proof would need updates as a third kind of access beside reads and writes, with a law
+   that `+= c` commutes with itself, and the values of the calls must not depend on the old contents.
+3. C sees no conflict, but the log is coarser: two bit-fields with one carrier.
+
+## 2026-12-24 · Unary plus, functions without a prototype, incomplete structures
+
+- Unary plus (`C2CObjectPlus.lean`): C2C leaves the operator out, so the tree has the narrow type where Elab has
+  `int`. No operator tells the two apart as long as an unsigned value is in the range of its type
+  (`Promotes`). This is known for objects, casts, assignments, `x++`, commas, conditionals, and
+  calls: a function of the unit converts its result (`runFun_promotes`, `C2CObjectResult.lean`), and CompCert asks
+  external functions for a value of the type in the signature (`AgreesAs.sound`).
+- `int f();` has the type of C2C (`cc_unproto`). A call without arguments has a value if the environment has
+  a function of this type. A call `f(1)` has no behaviour in CompCert C, nor has the call of a function
+  that the unit defines, since its type differs. Both are refused or have no typed result.
+- A pointer to a structure that is only declared (`struct _IO_FILE` has some) gets the atom that C2C
+  gives to the tag (`tags`, `C2CObjectProgram.lean`).

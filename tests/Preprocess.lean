@@ -51,7 +51,8 @@ private def exampleEnv : Env :=
 #guard run {} "#if 1\n#else\n#else\n#endif\n" == none
 #guard run {} "#if 1\n" == none
 #guard run {} "#pragma once\n" == none
-#guard run {} "int x = __LINE__;\n" == none
+#guard run {} "int x = __LINE__;\n" == some "int x = 1 ;\n"
+#guard run {} "int x = __DATE__;\n" == none
 #guard run {} "#define F(a) a\nF\n(1)\n" == some "1\n"
 #guard run {} "x#y\n" == none
 #guard run {} "\"?\\\n?=\"\n" == none
@@ -159,8 +160,26 @@ private def exampleEnv : Env :=
 /-! ## Headers of the system -/
 
 -- Only the use of an operator without a meaning here is refused.
-#guard run {} "#define W(x) _Pragma(#x)\n#define L __LINE__\n1\n" == some "1\n"
-#guard run {} "#define L __LINE__\nL\n" == none
+#guard run {} "#define W(x) _Pragma(#x)\n#define L __TIME__\n1\n" == some "1\n"
+#guard run {} "#define L __TIME__\nL\n" == none
+-- The line of a token, or of the name whose replacement has it. Comments and
+-- lines that go on count. The values are those of gcc.
+#guard run {} "#define L __LINE__\nL\n" == some "2\n"
+#guard run {} "/* a\n b */ __LINE__ \\\n__LINE__\n\n__LINE__\n" == some "2 3 5\n"
+#guard run {} "#define L __LINE__\n#define F(x) __LINE__ x L\nF(\n__LINE__\n)\nF\n(__LINE__\nL\n)\n" ==
+  some "3 4 3 6 7 8 6\n"
+#guard run {} "#define C(a,b) a##b\nC(__LI,NE__)\n" == some "2\n"
+#guard run {} "#define S(x) #x\nS(__LINE__)\n" == some "\"__LINE__\"\n"
+#guard run {file := some "a\\b\".c"} "__FILE__\n" == some "\"a\\\\b\\\".c\"\n"
+#guard run {} "__FILE__\n" == none
+#guard run {file := some "a.c", headers := [("\"b.h\"", "#define F __FILE__ __LINE__\n\nF\n")], paths := [("\"b.h\"", "d/b.h")]}
+  "#include \"b.h\"\nF\n" == some "\"d/b.h\" 3 \"a.c\" 2\n"
+#guard run {file := some "a.c", headers := [("\"b.h\"", "__FILE__\n")]} "#include \"b.h\"\n" == none
+-- They are no macros of a directive.
+#guard run {} "#define __LINE__ 1\n" == none
+#guard run {} "#undef __LINE__\n" == none
+#guard run {} "#if __LINE__ == 1\n#endif\n" == none
+#guard run {} "#line 7\n" == none
 -- Skipped directives need no meaning, except for the conditional ones.
 #guard run {} "#if 0\n#pragma once\n#warning no\n#include X\n#define 1\n#frob\n#else\n1\n#endif\n" == some "1\n"
 #guard run {} "#if 0\n#if\n#endif\n#endif\n" == none

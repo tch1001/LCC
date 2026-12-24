@@ -50,10 +50,11 @@ def rewrite (later : List System.FilePath) (text : String) : IO String := do
 /-- Read headers until no included name is new. The work list has a name with
     the directory of the file that includes it. A header that does not exist
     is left out. The key of a header is the spelled name, so one name cannot
-    stand for two files. -/
+    stand for two files. The second list has the names of the files. -/
 partial def collect (dirs : List System.FilePath) :
-    List (String × System.FilePath) → List (String × System.FilePath × String) → IO Headers
-  | [], seen => return seen.reverse.map fun (name, _, text) => (name, text)
+    List (String × System.FilePath) → List (String × System.FilePath × String) → IO (Headers × Headers)
+  | [], seen => return (seen.reverse.map fun (name, _, text) => (name, text),
+      seen.reverse.map fun (name, path, _) => (name, path.toString))
   | (name, dir) :: todo, seen => do
     let file := ((name.drop 1).dropEnd 1).toString
     let some (path, later) ← find file (if name.startsWith "\"" then dir :: dirs else dirs)
@@ -89,7 +90,10 @@ def environment (config : Configuration.Config) (flags : Clflags) (path source :
     | throw (IO.userError "a predefined macro of the host preprocessor is not supported")
   let dirs := searchPath (← host "-v").stderr
   let here := (System.FilePath.mk path).parent.getD "."
-  let headers ← collect dirs ((included source).map (·, here)) []
-  return { predefined := [], macros, headers, fuel := 1000000 }
+  let (headers, paths) ← collect dirs ((included source).map (·, here)) []
+  -- The host leaves out the directory of the file if the path has none.
+  let paths := if (System.FilePath.mk path).parent.isSome then paths else
+    paths.map fun (key, name) => (key, if name.startsWith "./" then (name.drop 2).toString else name)
+  return { predefined := [], macros, headers, file := some path, paths, fuel := 1000000 }
 
 end LCC.Driver.Preprocess

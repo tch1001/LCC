@@ -9,10 +9,10 @@ namespace LCC.Cparser.Preprocess
 theorem Parses.unique (a : Parses input ds) (b : Parses input ds') : ds = ds' := by
   induction a generalizing ds' <;> cases b <;> grind
 
-theorem Reads.unique (a : Reads source ds) (b : Reads source ds') : ds = ds' := by
+theorem Reads.unique (a : Reads file source ds) (b : Reads file source ds') : ds = ds' := by
   obtain ⟨_, _, lexical, parse, rfl⟩ := a
   obtain ⟨_, _, lexical', parse', rfl⟩ := b
-  cases lexical.unique lexical'
+  cases Option.some.inj ((numbered_iff.mpr lexical).symm.trans (numbered_iff.mpr lexical'))
   rw [parse.unique parse']
 
 theorem Arguments.unique (a : Arguments n cur done input args last tail)
@@ -36,8 +36,8 @@ theorem Step.unique (a : Step s d next act) (b : Step s d next' act') :
     next = next' ∧ act = act' := by
   cases a <;> cases b <;> grind [cases Skippable, → Chooses.unique, → Rescans.unique]
 
-theorem Processes.unique (a : Processes headers s ds final ts)
-    (b : Processes headers s ds final' ts') : final = final' ∧ ts = ts' := by
+theorem Processes.unique (a : Processes headers paths s ds final ts)
+    (b : Processes headers paths s ds final' ts') : final = final' ∧ ts = ts' := by
   induction a generalizing final' ts' <;> cases b <;>
     grind [→ Step.unique, → Reads.unique]
 
