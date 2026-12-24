@@ -140,25 +140,29 @@ theorem part_fits (hN : Γ.names = Γ'.names) (h : Known w Γ Γ' σ b b' n) : �
         | none => rfl
         | some t => cases r with
           | none => rfl
-          | some i => cases i with
-            | value | bits => rfl
-            | place b o =>
-              simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
-              cases Objects.member Γ.names.toComposites f t b o <;> rfl
+          | some i =>
+            simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
+            cases i.base with
+            | none => rfl
+            | some p =>
+              simp only [Option.bind_some]
+              cases Objects.member Γ.names.toComposites f t p.1 p.2 <;> rfl
       · simp only [into, Objects.eval, hr', evalUnary, Ctx.type, into_etyp, ← hN]
         cases Γ.names.type e.etyp with
         | none => rfl
         | some t => cases r' with
           | none => rfl
-          | some i => cases i with
-            | value | bits => rfl
-            | place b o =>
-              simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
-              cases Objects.member Γ.names.toComposites f t b o <;> rfl
+          | some i =>
+            simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
+            cases i.base with
+            | none => rfl
+            | some p =>
+              simp only [Option.bind_some]
+              cases Objects.member Γ.names.toComposites f t p.1 p.2 <;> rfl
       · refine Fits.step fun t _ => hf.bind fun _ _ hi => ?_
-        cases hi with
-        | place hb => exact member_fits hb _ _ _
-        | bits | value => exact .none
+        refine (base_fits hi).bind ?_
+        rintro ⟨b, o⟩ ⟨b', _⟩ ⟨hb, rfl⟩
+        exact member_fits hb _ _ _
 
 /-! ## The address -/
 

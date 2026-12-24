@@ -279,9 +279,8 @@ theorem reading_pass : ∀ {a : C.exp} (k : Nat), reading a → pass N base k a 
       · rfl
 
 /-- The member of an object. -/
-def Item.member (K : Composites) (f : String) (t : Ctypes.type) : Item → Option Item
-  | .place b o => Objects.member K f t b o
-  | _ => none
+def Item.member (K : Composites) (f : String) (t : Ctypes.type) (i : Item) : Option Item :=
+  i.base.bind fun p => Objects.member K f t p.1 p.2
 
 /-- A fixed object is found without a change. -/
 theorem fixed_fits (hΓ : CtxT w Γ Γ') : ∀ {a : C.exp}, fixed a → ∃ r r' : Option Item,
@@ -304,25 +303,29 @@ theorem fixed_fits (hΓ : CtxT w Γ Γ') : ∀ {a : C.exp}, fixed a → ∃ r r'
         | none => rfl
         | some t => cases r with
           | none => rfl
-          | some i => cases i with
-            | value | bits => rfl
-            | place b o =>
-              simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
-              cases Objects.member Γ.names.toComposites f t b o <;> rfl
+          | some i =>
+            simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
+            cases i.base with
+            | none => rfl
+            | some p =>
+              simp only [Option.bind_some]
+              cases Objects.member Γ.names.toComposites f t p.1 p.2 <;> rfl
       · simp only [Objects.eval, hr', evalUnary, hΓ.type, ← hΓ.names]
         cases Γ.type e with
         | none => rfl
         | some t => cases r' with
           | none => rfl
-          | some i => cases i with
-            | value | bits => rfl
-            | place b o =>
-              simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
-              cases Objects.member Γ.names.toComposites f t b o <;> rfl
+          | some i =>
+            simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
+            cases i.base with
+            | none => rfl
+            | some p =>
+              simp only [Option.bind_some]
+              cases Objects.member Γ.names.toComposites f t p.1 p.2 <;> rfl
       · refine Fits.step fun t _ => hf.bind fun _ _ hi => ?_
-        cases hi with
-        | place hb => exact member_fits hb _ _ _
-        | bits | value => exact .none
+        refine (base_fits hi).bind ?_
+        rintro ⟨b, o⟩ ⟨b', _⟩ ⟨hb, rfl⟩
+        exact member_fits hb _ _ _
 
 theorem further_types (Γ : Ctx) (t : Ctypes.type) (as : List C.exp) :
     Γ.further t as = match Cop.classify_fun t with

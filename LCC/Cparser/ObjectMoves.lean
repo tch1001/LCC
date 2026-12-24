@@ -475,10 +475,7 @@ theorem evalUnary_moves {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     cases i with
     | place => logs_moves
     | _ => exact .none
-  · refine MovesAfter.bind h fun i _ => ?_
-    cases i with
-    | place => exact MovesAfter.fixed fun _ _ => by logs_moves
-    | _ => exact .none
+  · exact MovesAfter.bind h fun i _ => MovesAfter.fixed fun _ _ => MovesAfter.fixed fun _ _ => by logs_moves
   · refine MovesAfter.bind (load_moves h) fun v _ => ?_
     cases v with
     | Vptr b o =>
