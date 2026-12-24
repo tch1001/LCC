@@ -143,16 +143,21 @@ theorem map_ok {A : Type} (o : Option A) {g : A → Val} (h : ∀ a, Val.inject 
 end EvalInject
 open EvalInject
 
-theorem eval_condition_inject {c : Condition} {r : Bool} (mem : Inject j m tm)
-    (args : Val.inject_list j xs ys)
-    (ev : eval_condition c xs (Mem.valid_pointer m) = some r) :
-    eval_condition c ys (Mem.valid_pointer tm) = some r := by
+/-- Pointer comparisons agree on injected values. This is all that operators
+    need to know about the two memories. -/
+def ComparesInjected (j : Meminj) (vp vp' : ValidPtr) : Prop :=
+  ∀ {c : Comparison} {u u' v v' : Val} {r : Bool}, cmpu_bool vp c u v = some r →
+    Val.inject j u u' → Val.inject j v v' → cmpu_bool vp' c u' v' = some r
+
+theorem eval_condition_inject_of {vp vp' : ValidPtr} {c : Condition} {r : Bool}
+    (mem : ComparesInjected j vp vp') (args : Val.inject_list j xs ys)
+    (ev : eval_condition c xs vp = some r) : eval_condition c ys vp' = some r := by
   cases c <;> simp only [eval_condition] at ev ⊢ <;>
     rcases args with _|⟨hx,_|⟨hy,_|_⟩⟩ <;> try contradiction
   all_goals first
-    | exact mem.cmpu_bool ev hx hy
-    | exact mem.cmpu_bool ev hx (shift_inj _ hy)
-    | exact mem.cmpu_bool ev hx (.int _)
+    | exact mem ev hx hy
+    | exact mem ev hx (shift_inj _ hy)
+    | exact mem ev hx (.int _)
     | exact cmp_bool_inj hx hy ev
     | exact cmp_bool_inj hx (shift_inj _ hy) ev
     | exact cmp_bool_inj hx (.int _) ev
@@ -164,6 +169,12 @@ theorem eval_condition_inject {c : Condition} {r : Bool} (mem : Inject j m tm)
     | exact not_inj (fun _ => cmpf_bool_inj hx (.float _)) ev
     | exact not_inj (fun _ => cmpfs_bool_inj hx hy) ev
     | exact not_inj (fun _ => cmpfs_bool_inj hx (.single _)) ev
+
+theorem eval_condition_inject {c : Condition} {r : Bool} (mem : Inject j m tm)
+    (args : Val.inject_list j xs ys)
+    (ev : eval_condition c xs (Mem.valid_pointer m) = some r) :
+    eval_condition c ys (Mem.valid_pointer tm) = some r :=
+  eval_condition_inject_of mem.cmpu_bool args ev
 
 theorem eval_addressing_inject {sp sp' v : Val} {addr : Addressing}
     (stack : Val.inject j sp sp') (args : Val.inject_list j xs ys)
@@ -179,16 +190,19 @@ theorem eval_addressing_inject {sp sp' v : Val} {addr : Addressing}
       | exact ok (add_inj hx (shift_inj _ hy))
       | exact ok (stack.offset _)
 
-theorem eval_operation_inject {ge : Symbols} {sp sp' v : Val} {op : Operation}
-    (sym : ∀ id b, ge id = some b → j b = some (b, 0)) (mem : Inject j m tm)
+theorem eval_operation_inject_of {ge ge' : Symbols} {vp vp' : ValidPtr} {sp sp' v : Val}
+    {op : Operation}
+    (sym : ∀ id o, id ∈ globals_operation op →
+      Val.inject j (symbol_address ge id o) (symbol_address ge' id o))
+    (mem : ComparesInjected j vp vp')
     (stack : Val.inject j sp sp') (args : Val.inject_list j xs ys)
-    (ev : eval_operation cfg ge sp op xs (Mem.valid_pointer m) = some v) :
-    ∃ w, eval_operation cfg ge sp' op ys (Mem.valid_pointer tm) = some w ∧ Val.inject j v w := by
+    (ev : eval_operation cfg ge sp op xs vp = some v) :
+    ∃ w, eval_operation cfg ge' sp' op ys vp' = some w ∧ Val.inject j v w := by
   revert ev
-  suffices h : OptInj j (eval_operation cfg ge sp op xs (Mem.valid_pointer m))
-    (eval_operation cfg ge sp' op ys (Mem.valid_pointer tm)) from h v
+  suffices h : OptInj j (eval_operation cfg ge sp op xs vp)
+    (eval_operation cfg ge' sp' op ys vp') from h v
   have cond := fun c {xs ys} (a : Val.inject_list j xs ys) r e =>
-    eval_condition_inject (c := c) (r := r) mem a e
+    eval_condition_inject_of (c := c) (r := r) mem a e
   cases op <;> simp only [eval_operation]
   case Omove => un args hx => ok hx
   case Ointconst => nul args => ok (.int _)
@@ -196,12 +210,7 @@ theorem eval_operation_inject {ge : Symbols} {sp sp' v : Val} {op : Operation}
   case Osingleconst => nul args => ok (.single _)
   case Oaddrsymbol s o =>
     refine (?_ : OptInj j _ _)
-    have h : Val.inject j (symbol_address ge s o) (symbol_address ge s o) := by
-      unfold symbol_address
-      split
-      · next b e => exact .ptr _ _ _ _ _ (sym _ _ e) (by simp [I32.add, I32.repr])
-      · exact .undef _
-    nul args => ok h
+    nul args => ok (sym s o (by simp [globals_operation]))
   case Oaddrstack => nul args => ok (stack.offset _)
   case Ocast8signed => un args hx => ok (by cases hx <;> scalar)
   case Ocast16signed => un args hx => ok (by cases hx <;> scalar)
@@ -268,17 +277,27 @@ theorem eval_operation_inject {ge : Symbols} {sp sp' v : Val} {op : Operation}
     rcases args with _|⟨hx,_|⟨hy,tl⟩⟩ <;> first
       | exact no | exact ok (select_inj t (cond c tl) hx hy)
 
+theorem symbol_address_inject {ge : Symbols}
+    (sym : ∀ id b, ge id = some b → j b = some (b, 0)) (s : Ident) (o : Ptrofs) :
+    Val.inject j (symbol_address ge s o) (symbol_address ge s o) := by
+  unfold symbol_address
+  split
+  · next b e => exact .ptr _ _ _ _ _ (sym _ _ e) (by simp [I32.add, I32.repr])
+  · exact .undef _
+
+theorem eval_operation_inject {ge : Symbols} {sp sp' v : Val} {op : Operation}
+    (sym : ∀ id b, ge id = some b → j b = some (b, 0)) (mem : Inject j m tm)
+    (stack : Val.inject j sp sp') (args : Val.inject_list j xs ys)
+    (ev : eval_operation cfg ge sp op xs (Mem.valid_pointer m) = some v) :
+    ∃ w, eval_operation cfg ge sp' op ys (Mem.valid_pointer tm) = some w ∧ Val.inject j v w :=
+  eval_operation_inject_of (fun s o _ => symbol_address_inject sym s o) mem.cmpu_bool stack args ev
+
 theorem eval_builtin_arg_inject {A : Type} {ge : Symbols} {rs rs' : A → Val} {sp sp' v : Val}
     {a : BuiltinArg A} (sym : ∀ id b, ge id = some b → j b = some (b, 0)) (mem : Inject j m tm)
     (stack : Val.inject j sp sp') (regs : ∀ r ∈ params_of_builtin_arg a, Val.inject j (rs r) (rs' r))
     (ev : eval_builtin_arg cfg ge rs sp m a = some v) :
     ∃ w, eval_builtin_arg cfg ge rs' sp' tm a = some w ∧ Val.inject j v w := by
-  have glob : ∀ s o, Val.inject j (symbol_address ge s o) (symbol_address ge s o) := by
-    intro s o
-    unfold symbol_address
-    split
-    · next b e => exact .ptr _ _ _ _ _ (sym _ _ e) (by simp [I32.add, I32.repr])
-    · exact .undef _
+  have glob := symbol_address_inject sym
   induction a generalizing v <;> simp only [eval_builtin_arg] at ev ⊢
   case BA r => cases ev; exact ⟨_, rfl, regs r (by simp [params_of_builtin_arg])⟩
   case BA_int => cases ev; exact ⟨_, rfl, .int _⟩
