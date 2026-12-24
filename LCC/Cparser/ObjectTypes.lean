@@ -17,9 +17,11 @@ def aligning : C.attribute' → Bool
 
 /-- `const` and `restrict` do not change the meaning of an access that is
     allowed. The same holds for `volatile`, unless the object is a volatile
-    global (see `Names.add`). An alignment is part of the type (see `aligned`). -/
+    global (see `Names.add`). An alignment is part of the type (see `aligned`).
+    CompCert C allows every access that `may_alias` allows. -/
 def plainAttr (a : C.attributes) : Bool := a.all fun
   | .AConst | .ARestrict | .AVolatile => true
+  | .Attr s [] => s == "may_alias" || s == "__may_alias__"
   | a => aligning a
 
 /-- The alignment in a list of attributes, as a power of two. -/
