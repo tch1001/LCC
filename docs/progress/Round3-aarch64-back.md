@@ -2,10 +2,13 @@
 
 Branch `round3/aarch64-back`. Everything is in `LCC/AArch64` and additive.
 
-## What is proved
+The verified AArch64 range now ends at machine words: Linear, Stacking, Asmgen, expansion of all
+pseudo-instructions, branch relaxation, encoding, and loading into the memory of an A64 machine.
+The first section covers expanded assembly, the second machine words.
 
-The verified AArch64 range now ends at expanded assembly: Linear, Stacking, Asmgen, expansion
-of all pseudo-instructions, branch relaxation. `LCC/AArch64/ExpandedBackend.lean`:
+## Expanded assembly
+
+`LCC/AArch64/ExpandedBackend.lean`:
 
 - `compileBounded a syms N p` compiles a Linear program for the ABI `a` and checks that every
   builtin function is covered and that `N` bytes of stack are enough (call graph without
@@ -52,7 +55,8 @@ bound, on both systems (`tests/AArch64Compare.lean coverage`).
 - Volatile accesses are events in the source and ordinary loads and stores in expanded code.
 - `clz` and the other listed builtins are external functions without a known meaning in LCC.
 
-Below expanded assembly: the printer, the assembler, the linker and `crt0` are not verified.
+The printed text is not verified, nor are the assembler and linker that read it. The machine words of
+the next section do not pass through them.
 
 ### Why the proof starts from Mach
 
@@ -68,6 +72,57 @@ The proof therefore goes from Mach to expanded code, with return addresses of ex
 and an undefined caller stack pointer for `main` (`Mach.Origin`, a class whose default
 instance is the null pointer that all earlier theorems use). It reuses the per-instruction
 theorems of `Asmgen` by replaying them on the target registers.
+
+## Machine words
+
+`LCC/AArch64/Machine` has an encoder, a decoder and a machine that fetches words from memory and
+executes them. `LCC/AArch64/MachineBackend.lean` composes this with the previous section:
+
+- `compile a syms N lo p` compiles a Linear program with `compileBounded`, encodes it, lays out code,
+  constants, data and stack from address `lo` on, and returns the first state of the machine. When it
+  succeeds, `compile_correct` is a backward simulation between the Linear program and the words in
+  memory, and `compile_behavior` says that each behavior of the machine improves one of the Linear
+  program. The premise is `Faithful`: library functions do what the semantics of external functions says.
+- `closed_behavior`: a program without external functions needs no premise.
+- `machine_forward`, `machine_backward`, `behavior_improves` and `same_behaviors` are the same for any
+  loader, with the premise `Loaded` about the first state.
+
+| module (in `Machine/`) | content |
+|---|---|
+| `Encoding.lean`, `RoundTrip.lean` | `Inst`, its words, the decoder; `decode_encode` for all of `Inst`: integer, branch, load/store, constants, floating point |
+| `Exec.lean` | execution of an instruction, `fetch`, `advance`; 2^64 bytes of memory that also hold the code |
+| `Lower.lean` | assembly instructions to `Inst`, with immediate encodings, symbol addresses, literals and jump tables |
+| `Values.lean`, `Layout.lean`, `Access.lean`, `State.lean` | CompCert values and memory against registers and bytes |
+| `Arith.lean`, `Flags.lean`, `Integer.lean`, `Operands.lean`, `Compare.lean`, `LoadStore.lean`, `Transfer.lean`, `Floating.lean`, `Jumps.lean`, `Sequences.lean` | one simulation for each instruction; `Steps.lean` collects them in `instruction_step` |
+| `Position.lean`, `World.lean`, `Program.lean`, `Simulation.lean` | program counters, code in memory, whole programs |
+| `Data.lean`, `Loader.lean` | data as `Genv.init_mem` has them, the loader and its proof |
+| `Copy*.lean` | the copying sequences of `__builtin_memcpy_aligned`; `copy_step` proves them from `ExtcallMemcpySem` |
+
+`tests/AArch64Machine.lean` prints the axioms (`propext`, `Classical.choice`, `Quot.sound`) and compares
+single encodings with LLVM's.
+
+### Limits
+
+- The compiler refuses what `ExpandedBackend.compile` refuses, and annotations, inline assembly, `CMN` with a
+  register and block sizes for which a branch or an address does not fit its field. All 66 programs that
+  pass the expansion are also encoded and loaded.
+- `copy_step` is not connected yet: `Expanded` has to give copies a meaning first (in progress with the
+  lane `aarch64-front`).
+- The machine is sequential. Accesses never fault, caches and the upper halves of vector registers are left out,
+  and floating-point results are those of LCC's IEEE-754 library with the AArch64 rules for NaN.
+- `Faithful` asks that a library function keeps the memory of the caller as the semantics says. The
+  semantics also remembers old contents below the stack pointer, so for now the premise only holds for a
+  library that runs on its own stack or leaves those bytes alone.
+- The start-up code and the library are outside: `Exit` is a return to address 0 with the status in `W0`.
+
+### Tests of the machine
+
+| check | result |
+|---|---|
+| `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
+| `tests/aarch64-exec.py`: single random instructions against QEMU's CPU in Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
+| the same with 20,000 conversions, `FMAX` and `FMIN` | 11,444 agree, none differ, 8,556 are not instructions of the subset |
+| `tests/aarch64-load.sh`: programs loaded and run by `Machine.advance` in Lean | 66 of 88 load on each system; 25 finish with the exit status of clang, 34 reach a library function, 7 hit the limit of 20,000 steps, none is stuck or differs |
 
 ## Printing
 

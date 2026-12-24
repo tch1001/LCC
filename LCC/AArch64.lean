@@ -19,3 +19,5 @@ import LCC.AArch64.LinearRun
 import LCC.AArch64.LinearLink
 import LCC.AArch64.PrintAsm
 import LCC.AArch64.ExpandedBackend
+import LCC.AArch64.Machine.CopyStep
+import LCC.AArch64.MachineBackend
