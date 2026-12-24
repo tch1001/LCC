@@ -3,7 +3,7 @@
   Checking is optional and may reject. The semantics are unbounded.
 -/
 import LCC.Driver.PipelineProof
-import LCC.X86.AsmexpandProof
+import LCC.X86.AsmexpandProof.Fast
 
 namespace LCC.Integration
 
@@ -22,7 +22,8 @@ def expand (opts : Pipeline.Options) (tr : Translation) (p : Asm.program) : Res 
     (Atoms.Table.toOracle tr.c2cState.atoms) {} p
 
 /-- Check the actual result of expansion, refusing debug builds and cases
-    outside the terminating, silent fragment accepted by the validator. -/
+    outside the terminating, silent fragment accepted by the validator.
+    `fastCheck` equals `check`. -/
 def compileExpanded (opts : Pipeline.Options) (tr : Translation) (fuel : Nat) :
     Option Asm.program :=
   if opts.flags.option_g then none else
@@ -31,7 +32,7 @@ def compileExpanded (opts : Pipeline.Options) (tr : Translation) (fuel : Nat) :
   | .ok p =>
     match expand opts tr p with
     | .error _ => none
-    | .ok q => if AsmexpandProof.check fuel p q then some q else none
+    | .ok q => if AsmexpandProof.fastCheck fuel p q then some q else none
 
 variable {opts : Pipeline.Options} {tr : Translation} {fuel : Nat} {q : Asm.program}
 
@@ -40,6 +41,7 @@ theorem compileExpanded_iff :
       ∃ p, traceResult opts tr = .ok p ∧ expand opts tr p = .ok q ∧
         AsmexpandProof.check fuel p q = true := by
   unfold compileExpanded
+  simp only [AsmexpandProof.fastCheck_eq]
   constructor
   · intro h
     split at h

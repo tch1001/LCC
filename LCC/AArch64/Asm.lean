@@ -301,6 +301,16 @@ def set (rs : Regset) (r : Preg) (v : Val) : Regset :=
 
 def nextinstr (rs : Regset) := set rs .PC (Val.offset_ptr (rs .PC) POfs.one)
 
+/-- `nextinstr` for compiled code, which would otherwise compute the next
+    program counter whenever some register is read. -/
+def nextinstr_lazy (rs : Regset) : Regset
+  | .PC => Val.offset_ptr (rs .PC) POfs.one
+  | r => rs r
+
+@[csimp] theorem nextinstr_eq_lazy : @nextinstr = @nextinstr_lazy := by
+  funext rs r
+  cases r <;> rfl
+
 def undef_flags (rs : Regset) : Preg → Val
   | .CR _ => .Vundef
   | r => rs r

@@ -1,43 +1,11 @@
 /- Separate compilation at the Linear and unexpanded Asm boundaries.
    Linking here is CompCert's program linker, before object emission. -/
 import LCC.AArch64.LinearRun
+import LCC.Target.VerifiedPass
 
 namespace LCC.AArch64.LinearBackend
 
-section PartialPrograms
-variable {A B V : Type} [Linker A] [Linker V]
-
-private theorem matched_defs (f : A → Res B) (p : Program A V)
-    {xs : List (Ident × Globdef A V)} {ys : List (Ident × Globdef B V)}
-    (h : ListForall2 (match_ident_globdef (fun _ x y => f x = .ok y) Eq p) xs ys) :
-    transf_globdefs (fun _ x => f x) (fun _ (v : V) => .ok v) xs = .ok ys := by
-  induction h with
-  | nil => rfl
-  | @cons x y xs ys head _ ih =>
-    rcases x with ⟨i, g⟩
-    rcases y with ⟨i', g'⟩
-    change i = i' ∧ match_globdef (fun _ x y => f x = .ok y) Eq p g g' at head
-    obtain ⟨rfl, head⟩ := head
-    cases head with
-    | fun_def _ translated =>
-      simp only [transf_globdefs, translated, ih, Res.bind_def, Res.bind, Res.pure_def]
-    | var_def preserved =>
-      cases preserved with
-      | intro eq =>
-        cases eq
-        simp only [transf_globdefs, transf_globvar, ih, Res.bind_def, Res.bind, Res.pure_def]
-
-/-- For a context-independent partial program transformation the matching
-    relation recovers the actual successful translation. -/
-theorem matched_translation (f : A → Res B) {p : Program A V} {q : Program B V}
-    (h : match_program (fun _ x y => f x = .ok y) Eq p q) :
-    transform_partial_program f p = .ok q := by
-  obtain ⟨defs, entry, publicEq⟩ := h
-  have tr := matched_defs f p defs
-  simp only [transform_partial_program, transform_partial_program2, tr, Res.bind_def, Res.bind,
-    Res.pure_def, ← publicEq, ← entry]
-
-end PartialPrograms
+export Target (matched_translation)
 
 variable {a : Archi.AbiKind} {syms : Asmgen.Symbols}
 

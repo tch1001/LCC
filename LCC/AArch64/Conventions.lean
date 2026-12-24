@@ -10,6 +10,19 @@ import LCC.AArch64.Locations
 
 namespace LCC.AArch64
 
+/-- `Conventions1.loc_result_pair`. Results use a single register here. -/
+theorem loc_result_pair (sg : Signature) :
+    match loc_result sg with
+    | .One _ => True
+    | .Twolong r₁ r₂ =>
+        r₁ ≠ r₂ ∧ proj_sig_res sg = .Tlong ∧
+        subtype .Tint (mreg_type r₁) = true ∧
+        subtype .Tint (mreg_type r₂) = true ∧
+        Archi.ptr64 = false := by
+  obtain ⟨r, h⟩ := loc_result_one sg
+  rw [h]
+  trivial
+
 /-- A single selected ABI is used for argument allocation, stack
     checks, lowering, and the Linear semantics. There is deliberately
     no default instance. -/
