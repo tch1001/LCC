@@ -222,12 +222,18 @@ theorem validate_runLinked (hX : X.Natural) {p q : C.program} {N₀ : Names} (hc
     obtain ⟨⟨⟨⟨hd, ho⟩, he⟩, hl⟩, hm⟩ := hc
     have hK := names_same hp hq hd
     have ho := validateObjects_append ho he
-    have none : ∀ (p : C.program) (us ss : List Nat), (imported us ss p).flatMap objectLiterals = [] := by
-      intro p us ss
-      fun_induction imported us ss p <;> simp_all [objectLiterals]
+    have none : ∀ (p : C.program) (os : List Object),
+        (externals p os).flatMap objectLiterals = [] := by
+      intro p os
+      have (us ss : List Nat) : (imported us ss p).flatMap objectLiterals = [] := by
+        fun_induction imported us ss p <;> simp_all [objectLiterals]
+      simp only [externals, List.flatMap_append, this, List.nil_append]
+      simp only [List.flatMap_eq_nil_iff, builtins, List.mem_filterMap, Option.map_eq_some_iff]
+      rintro _ ⟨_, _, _, _, rfl⟩
+      rfl
     have hl : ((as ++ externals p as).flatMap objectLiterals).eraseDups =
         ((bs ++ externals q bs).flatMap objectLiterals).eraseDups := by
-      simp only [externals, List.flatMap_append, none, List.append_nil, hl]
+      simp only [List.flatMap_append, none, List.append_nil, hl]
     obtain ⟨I, f, hI, hf, h⟩ := runLinked_iff.mp h
     have hI₀ := hI
     simp only [link, hp, ha, Option.bind_eq_bind, Option.bind_some] at hI

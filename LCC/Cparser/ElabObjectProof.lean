@@ -258,6 +258,8 @@ theorem names_atom {p N N'} (h : CSemantics.Objects.names p N = some N') : N'.at
         split at h₁ <;> cases h₁
         rfl
       · cases h₁
+      · split at h₁ <;> cases h₁
+        rfl
       · cases h₁; rfl
 
 /-- The objects `os` of a unit in their places. -/
@@ -403,10 +405,12 @@ theorem table_externals {src T} (h : table src = some T) :
   simp only [table, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
   obtain ⟨T, _, rfl⟩ := h
   intro a ha
-  simp only [Table.prune, List.mem_filterMap] at ha
-  obtain ⟨⟨x, t⟩, _, h⟩ := ha
-  split at h
+  simp only [Table.prune, List.mem_append, List.mem_filterMap] at ha
+  rcases ha with ⟨⟨x, t⟩, _, h⟩ | ⟨x, _, h⟩ <;> split at h
   · cases h; exact ⟨x, t, rfl⟩
+  · cases h
+  · obtain ⟨t, _, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨x, t, rfl⟩
   · cases h
 
 theorem TypedProgram.sound {src p N} (h : TypedProgram src p N)
@@ -477,7 +481,7 @@ theorem numbered_distinct (src : List definition) (p : C.program) :
   dsimp only
   split
   · rename_i nodup
-    refine ⟨fun {i j} h => ?_, CSemantics.Objects.Distinct.default.atom, rfl, rfl, rfl⟩
+    refine ⟨fun {i j} h => ?_, CSemantics.Objects.Distinct.default.atom, rfl, rfl, rfl, rfl⟩
     have bound := (le_foldl_max (knownTags src p) 0).2
     dsimp only at h
     cases hi : (knownTags src p).lookup i with

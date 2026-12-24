@@ -386,6 +386,7 @@ import LCC.Cparser.ObjectLinkProof
 import LCC.Cparser.ObjectLinkAtoms
 import LCC.Cparser.ObjectModel
 import LCC.Cparser.ObjectConsole
+import LCC.Cparser.ObjectBuiltin
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter
@@ -548,6 +549,9 @@ import LCC.Driver.Integration.ObjectLanguage
 import LCC.Cparser.ElabLoopAdequacy
 import LCC.Cparser.ElabLoopTermination
 import LCC.Cparser.ElabScopedComplete
+import LCC.Cparser.ElabFunComplete
+import LCC.Cparser.ElabFunConservative
+import LCC.Cparser.ElabScalarComplete
 import LCC.Cfrontend.C2CScalarExpr
 import LCC.Cfrontend.C2CScalarOrder
 import LCC.Cfrontend.C2CScalarTree
@@ -591,3 +595,4 @@ import LCC.Driver.Integration.ObjectTyped
 import LCC.Cparser.ElabFunComplete
 import LCC.Cparser.ElabFunConservative
 import LCC.Cparser.ElabScalarComplete
+import LCC.Driver.Integration.ObjectPipeline
