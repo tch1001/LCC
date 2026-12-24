@@ -197,10 +197,38 @@ def lowerProgram (p : C.program) : C.program := p.map fun g => match g.gdesc wit
   | .Gfundef f => { g with gdesc := .Gfundef (lower N base f) }
   | _ => g
 
+/-- The objects of the function are below `base`, and those for the results
+    have a size. -/
+def placed (f : C.fundef) : Bool :=
+  (frame f ++ nested f.fd_body).all (fun p => decide (p.1.stamp < base)) &&
+    (stmtTemps N f.fd_body).all fun t => (N.type t).isSome
+
+def lowerObject : Object → Object
+  | .function f => .function (lower N base f)
+  | o => o
+
+/-- The stamps in the declarations of a unit. -/
+def declarations (p : C.program) : List Nat := p.filterMap fun g => match g.gdesc with
+  | .Gdecl d => some d.id.stamp
+  | _ => none
+
+/-- The normal form has the same names, literals and external functions, and
+    the new objects have stamps and sizes. `os` are the definitions of `p`. -/
+def fits (p : C.program) (os : List Object) : Bool :=
+  let all := os ++ externals p os
+  let used := os.flatMap Object.mentions
+  let used' := (os.map (lowerObject N base)).flatMap Object.mentions
+  all.all (fun o => decide (o.stamp < base)) && (functions p).all (placed N base) &&
+    ((all.map (lowerObject N base)).flatMap objectLiterals).eraseDups ==
+      (all.flatMap objectLiterals).eraseDups &&
+    (declarations p).all fun i => used'.contains i == used.contains i
+
 /-- The unit from Elab in normal form. -/
 def normal (p : C.program) (N₀ : Names := {}) : Option C.program := do
   let q := hide (← names p N₀) p
-  return lowerProgram (← names q N₀) (top q) q
+  let N ← names q N₀
+  guard (fits N (top q) q (← objects q))
+  return lowerProgram N (top q) q
 
 /-- The driver's output is this normal form, up to the differences that
     `Objects.validate` allows. -/
