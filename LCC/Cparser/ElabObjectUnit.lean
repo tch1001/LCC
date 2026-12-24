@@ -12,7 +12,8 @@ import LCC.Cparser.ObjectProgram
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open CSemantics.Objects (Out Model reserve protect bytes events)
+open CSemantics.Objects (Out Model reserve protect bytes events builtinNames)
+open Scalars (machineType)
 
 /-! ## Declarations at file scope -/
 
@@ -28,12 +29,36 @@ def Object.symbol : Object → Symbol
   | .variable s _ _ _ _ => s
   | .external x _ => .file x
 
+/-- The type of a builtin function. -/
+def builtinType (x : String) : Option Ty :=
+  let double : Ty := .Tfloat .F64 Ctypes.noattr
+  let single : Ty := .Tfloat .F32 Ctypes.noattr
+  let function (ts : List Ty) (t : Ty) : Option Ty := some (.Tfunction ts t cc_default)
+  match x with
+  | "__builtin_bswap" | "__builtin_bswap32" => function [machineType .IUInt] (machineType .IUInt)
+  | "__builtin_bswap16" => function [machineType .IUShort] (machineType .IUShort)
+  | "__builtin_bswap64" => function [machineType .IULongLong] (machineType .IULongLong)
+  | "__builtin_clz" | "__builtin_ctz" => function [machineType .IUInt] int
+  | "__builtin_clzl" | "__builtin_ctzl" => function [machineType .IULong] int
+  | "__builtin_clzll" | "__builtin_ctzll" => function [machineType .IULongLong] int
+  | "__builtin_fabs" | "__builtin_fsqrt" | "__builtin_sqrt" => function [double] double
+  | "__builtin_fabsf" => function [single] single
+  | "__builtin_fmax" | "__builtin_fmin" => function [double, double] double
+  | "__builtin_expect" => function [machineType .ILong, machineType .ILong] (machineType .ILong)
+  | "__builtin_membar" => function [] .Tvoid
+  | _ => none
+
+/-- The builtin functions are known at the start of every unit. -/
+def builtinScope : Scope where
+  names := builtinNames.filterMap fun x => do return (x, .object (← builtinType x) (.symbol (.file x)))
+
 /-- What the text of a unit has defined so far. `defs` has the structures
     and unions, also those of blocks, `hidden` the names with internal
     linkage, and `prototypes` the declarations of functions. Those that are used
-    without a definition are the `externals`. -/
+    without a definition are the `externals`, and so are the builtin
+    functions in use. -/
 structure Table where
-  scope : Scope := {}
+  scope : Scope := builtinScope
   defs : Defs := []
   objects : List Object := []
   functions : Nat := 0
@@ -326,8 +351,11 @@ def Table.prune (T : Table) : Table :=
     | _ => none
   { T with
     objects := T.objects.filter fun o => us.contains (.object o.symbol)
-    externals := (firsts defined T.prototypes).filterMap fun (x, t) =>
-      if us.contains (.object (.file x)) then some (.external x t) else none
+    externals := ((firsts defined T.prototypes).filterMap fun (x, t) =>
+        if us.contains (.object (.file x)) then some (.external x t) else none) ++
+      builtinNames.filterMap fun x =>
+        if us.contains (.object (.file x)) && !defined.contains x &&
+          !(T.prototypes.lookup x).isSome then (builtinType x).map (.external x) else none
     defs := T.defs.filter fun d => us.contains (.tag (definitionId d)) }
 
 /-! ## String literals -/

@@ -1,4 +1,5 @@
 import LCC.Cparser.ElabObjectComplete
+import LCC.Cparser.ObjectBuiltin
 import LCC.Cparser.ObjectConsole
 import LCC.Driver.FrontendHook
 
@@ -10,7 +11,10 @@ import LCC.Driver.FrontendHook
 -/
 
 open LCC LCC.Cparser LCC.Cparser.ElabProof.Objects
-open CSemantics.Objects.Console (model printed)
+open CSemantics.Objects.Console (library printed)
+
+/-- Console functions and builtin functions. -/
+def model : CSemantics.Objects.Model := library.builtins.model
 
 def result (o : LCC.Int32 × Trace) : ByteArray :=
   ⟨((printed o.2).map Nat.toUInt8).toArray⟩ ++ s!"exit {o.1.toInt}\n".toUTF8

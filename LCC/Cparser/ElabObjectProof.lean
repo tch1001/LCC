@@ -403,10 +403,12 @@ theorem table_externals {src T} (h : table src = some T) :
   simp only [table, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
   obtain ⟨T, _, rfl⟩ := h
   intro a ha
-  simp only [Table.prune, List.mem_filterMap] at ha
-  obtain ⟨⟨x, t⟩, _, h⟩ := ha
-  split at h
+  simp only [Table.prune, List.mem_append, List.mem_filterMap] at ha
+  rcases ha with ⟨⟨x, t⟩, _, h⟩ | ⟨x, _, h⟩ <;> split at h
   · cases h; exact ⟨x, t, rfl⟩
+  · cases h
+  · obtain ⟨t, _, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨x, t, rfl⟩
   · cases h
 
 theorem TypedProgram.sound {src p N} (h : TypedProgram src p N)
