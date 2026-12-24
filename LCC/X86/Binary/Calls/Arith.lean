@@ -86,6 +86,41 @@ theorem Rel.not (hz : low z = ~~~low x) (ha : Rel w a x) : Rel w (Val.notint a) 
        rw [show low x = _ from ha]
        exact (BitVec.xor_allOnes).symm)
 
+private theorem reversed_bytes (n x : Nat) :
+    int_of_bytes (bytes_of_int n (x : Int)).reverse = (unsigned (digits n x).reverse : Int) := by
+  have key : ∀ (n x : Nat), (bytes_of_int n (x : Int)).map BitVec.toNat = digits n x := by
+    intro n
+    induction n with
+    | zero => exact fun _ => rfl
+    | succ n ih =>
+      intro x
+      rw [bytes_of_int, digits, List.map_cons, show ((x : Int) / 256) = ((x/256 : Nat) : Int) by simp, ih,
+        BitVec.ofInt_natCast]
+      congr 1
+  rw [int_of_bytes_eq, List.map_reverse, key]
+
+private theorem swap32_value (n : LCC.Int32) : AsmexpandProof.swap32 (.Vint n) = .Vint (reversed n) := by
+  have h := reversed_bytes 4 n.toNat
+  have hr : reversed n = BitVec.ofNat 32 (unsigned (digits 4 n.toNat).reverse) := rfl
+  rw [hr, ← BitVec.ofInt_natCast, ← h]
+  rfl
+
+private theorem swap64_value (n : LCC.Int64) : AsmexpandProof.swap64 (.Vlong n) = .Vlong (reversed n) := by
+  have h := reversed_bytes 8 n.toNat
+  have hr : reversed n = BitVec.ofNat 64 (unsigned (digits 8 n.toNat).reverse) := rfl
+  rw [hr, ← BitVec.ofInt_natCast, ← h]
+  rfl
+
+theorem Rel.swap32 (hz : low z = reversed (low x)) (ha : Rel w a x) : Rel w (AsmexpandProof.swap32 a) z := by
+  cases a with
+  | Vint n => rw [swap32_value]; exact hz.trans (congrArg reversed ha)
+  | _ => trivial
+
+theorem Rel.swap64 (hz : z = reversed x) (ha : Rel w a x) : Rel w (AsmexpandProof.swap64 a) z := by
+  cases a with
+  | Vlong n => rw [swap64_value]; exact hz.trans (congrArg reversed ha)
+  | _ => trivial
+
 theorem Rel.zero_ext {n : Nat} (hz : low z = ((low x).setWidth n).setWidth 32) (ha : Rel w a x) :
     Rel w (Val.zero_ext n a) z := by
   cases a <;> first

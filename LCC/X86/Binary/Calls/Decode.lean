@@ -30,6 +30,8 @@ inductive Alu where
 
 inductive Unary where
   | not | neg
+  /-- BSWAP reverses the order of the bytes. -/
+  | swap
   deriving DecidableEq, Repr
 
 inductive Shift where
@@ -459,6 +461,8 @@ def decode : Parse Instruction := do
       if 0x80 ≤ cc ∧ cc < 0x90 then
         need (hasRex = false)
         return ⟨6,.jmp (some (cc % 16)) (← immediate 2 4)⟩
+      if 0xc8 ≤ cc ∧ cc < 0xd0 then
+        return ⟨i+2,.unary wide .swap (register (cc % 8 + (rex % 2) * 8))⟩
       decodeEscape (i+1) rex hasRex wide
     else decodeModrm op (i+1) rex hasRex wide
 

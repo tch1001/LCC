@@ -157,6 +157,8 @@ private def valid (path : String) : IO Unit := do
 #eval accept "aligned-structure.c" "struct __attribute__((aligned(8))) B { int x; char y; }; struct C { char c; struct B b; } v; int main(void) { return sizeof(struct C) * 10 + _Alignof(struct B); }" 168
 #eval accept "aligned-type.c" "typedef int T __attribute__((aligned(16))); struct B { char c; T x; } b; int main(void) { return sizeof b; }" 32
 #eval accept "alignment-of-type.c" "_Alignas(0) char c; struct B { char a; _Alignas(long) _Alignas(int) char c; } b; int main(void) { return sizeof b; }" 16
+#eval accept "aliases.c" "typedef int __attribute__((__may_alias__)) t; struct __attribute__((may_alias)) S { short x; }; int main(void) { float x = 1; int y = 7; return (*(t *)&x == 0x3f800000) * 10 + ((struct S *)&y)->x; }" 17
+#eval accept "infinite.c" "double huge = 1e10000; int main(void) { float y = 1e39f; return (huge > 1.7e308) * 4 + (huge == huge + 1) * 2 + (y == huge); }" 7
 #eval accept "attributes.c" "__attribute__((noinline, noreturn)) void quit(void); int f(void) __attribute__((const)); int f(void) { return 3; } int main(void) { return f(); }" 3
 
 /-- The real elaborator and checker accept the program, but no budget has a
