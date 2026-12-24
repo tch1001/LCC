@@ -101,7 +101,9 @@ def checkWorld (r : Loading) (ge : Genv) (A : Place) (lits : Constants) : Bool :
   (functions ge).all (fun (b, f) => (A b).any (checkFunction r f)) &&
   (externals ge).all (fun (b, ef) => (A b).any fun a => a != 0 && decide (r.entry a = some ef) &&
     checkStub r a (r.image.stub ef)) &&
-  lits.all (checkConstant r)
+  lits.all (checkConstant r) &&
+  ((functions ge).all (fun (_, f) => !f.fn_code.any volatileAccess) ||
+    (PTree.elements ge.genv_defs).all fun | (_, .Gvar v) => !v.gvar_volatile | _ => true)
 
 /-! ## Loading -/
 
@@ -245,8 +247,8 @@ theorem mem_externals {b : Block} {ef : ExternalFunction} (h : LCC.Genv.find_fun
 theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 64) (hi : r.image = imageOf ge A lits stub) :
     World A (textZones r.lo r.mid) r.image r.entry ge r.start.mem := by
   simp only [checkWorld, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨fns, exts⟩, consts⟩ := h
-  refine ⟨?_, ?_, ?_, ?_⟩
+  obtain ⟨⟨⟨fns, exts⟩, consts⟩, devices⟩ := h
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro id b a hb ha
     rw [hi] at ha
     simpa [imageOf, hb] using ha
@@ -271,6 +273,16 @@ theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (smal
       rw [Reserved, add_toNat h₃ hk small]
       omega
     exact ⟨h₁, fun k hk => ⟨textZones_fixed.mpr (text k hk), text k hk⟩⟩
+  · intro b f hf used b'
+    rcases Bool.or_eq_true _ _ |>.mp devices with h | h
+    · have := List.all_eq_true.mp h _ (mem_functions hf)
+      simp only [used, Bool.not_true, Bool.false_eq_true] at this
+    · unfold LCC.Genv.block_is_volatile
+      split
+      · rename_i gv hv
+        have := List.all_eq_true.mp h _ (PTree.elements_correct _ _ _ (LCC.Genv.find_var_info_iff.mp hv))
+        simpa using this
+      · rfl
 
 /-! ## The address of the stack -/
 
@@ -278,7 +290,7 @@ theorem World.move {A' : Place} {zones : Zones} {img : Image} {library : Address
     (h : World A zones img library ge mem) (same : ∀ b a, Pos.lt b ge.genv_next → A b = some a → A' b = some a) :
     World A' zones img library ge mem := by
   refine ⟨fun id b a hs ha => same _ _ (ge.genv_symb_range hs) (h.symbol id b a hs ha), fun b f hf => ?_, fun b ef hf => ?_,
-    h.literal⟩
+    h.literal, h.devices⟩
   · obtain ⟨base, hb, hp⟩ := h.internal b f hf
     exact ⟨base, same _ _ (ge.genv_defs_range (LCC.Genv.find_funct_ptr_iff.mp hf)) hb, hp⟩
   · obtain ⟨a, ha, ho⟩ := h.external b ef hf

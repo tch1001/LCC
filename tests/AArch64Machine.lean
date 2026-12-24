@@ -5,7 +5,7 @@
    the comments. -/
 import LCC.AArch64.Executable
 import LCC.AArch64.Machine.CopyStep
-import LCC.AArch64.Machine.ExtraStep
+import LCC.AArch64.Machine.VolatileStep
 
 namespace LCC.AArch64
 
@@ -13,6 +13,8 @@ namespace LCC.AArch64
 #print axioms Machine.instruction_step
 #print axioms Machine.copy_step
 #print axioms Machine.extra_step
+#print axioms Machine.vload_step
+#print axioms Machine.vstore_step
 #print axioms Machine.machine_forward
 #print axioms Machine.load_loaded
 #print axioms MachineBackend.machine_backward

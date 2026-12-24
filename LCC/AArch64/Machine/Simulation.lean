@@ -1,6 +1,6 @@
 /- Simulation of expanded assembly by the machine. -/
 import LCC.AArch64.Machine.CopyStep
-import LCC.AArch64.Machine.ExtraStep
+import LCC.AArch64.Machine.VolatileStep
 
 namespace LCC.AArch64.Machine
 open Asm Smallstep
@@ -11,9 +11,48 @@ variable {A : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {
 
 variable [ExternalCalls]
 
-/-- Notes for a debugger have no code. The mark in front of a block copy or of
-    a builtin without a meaning in CompCert has none either, and the code
-    after it does what the mark says. -/
+omit [ExternalCalls] in
+theorem undef_regs_other {r : Preg} {l : List Preg} (h : r ∉ l) (rs : Regset) : undef_regs l rs r = rs r := by
+  induction l generalizing rs with
+  | nil => rfl
+  | cons q l ih =>
+    rw [undef_regs, List.foldl_cons]
+    exact (ih (fun hm => h (List.mem_cons_of_mem _ hm)) _).trans (if_neg (by rintro rfl; exact h List.mem_cons_self))
+
+omit [ExternalCalls] in
+/-- The program counter behind the code of a builtin. -/
+theorem mark_pc {ef : ExternalFunction} {res : BuiltinRes Preg} {v : Val} {n : Nat} (hpc : rs .PC = .Vptr b o)
+    (hres : (∃ r, res = .BR r ∧ r ≠ .PC) ∨ res = .BR_none) :
+    Expanded.pass n (set_res res v (undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs)) .PC =
+      .Vptr b (o + BitVec.ofNat 64 (n + 1)) := by
+  have undef : undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs .PC = rs .PC := by
+    refine undef_regs_other ?_ _
+    simp only [List.mem_cons, reduceCtorEq, List.mem_map, false_or, not_exists, not_and]
+    intro r _ h
+    cases r <;> contradiction
+  have same : set_res res v (undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs) .PC = rs .PC := by
+    rcases hres with ⟨r, rfl, hr⟩ | rfl
+    · exact (if_neg (Ne.symm hr)).trans undef
+    · exact undef
+  rw [Expanded.pass, Asm.set, if_pos rfl, same, hpc]
+  exact congrArg (fun k => Val.Vptr b (o + k)) (BitVec.ofInt_natCast 64 (n + 1))
+
+omit [ExternalCalls] in
+theorem lower_volatile {e : Env} {pc : Address} {ef : ExternalFunction} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg}
+    (h : lower e pc (.Pbuiltin ef args res) = some l) (v : volatileAccess (.Pbuiltin ef args res) = true) :
+    args.all accessible = true ∧ ((∃ r, res = .BR r ∧ r ≠ .PC) ∨ res = .BR_none) := by
+  unfold lower at h
+  split at h <;> first | contradiction | skip
+  all_goals rename_i heq; cases heq
+  all_goals first
+    | contradiction
+    | (split at h
+       · exact ⟨by assumption, by simp⟩
+       · contradiction)
+
+/-- Notes for a debugger have no code. The mark in front of a block copy, of a
+    volatile access or of a builtin without a meaning in CompCert has none
+    either, and the code after it does what the mark says. -/
 theorem builtin_simulation {size' : Int} {p : Asm.Program} (lib_ok : Faithful abi zones img lib size' p)
     (program : ge = LCC.Genv.globalenv p) {ef : ExternalFunction} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg}
     {vargs : List Val} {t : Trace} {vres : Val} {lbl : Label} {body : Code}
@@ -31,7 +70,67 @@ theorem builtin_simulation {size' : Int} {p : Asm.Program} (lib_ok : Faithful ab
   obtain ⟨A, base, st, here, stack⟩ := internal_step h hpc hfun hinstr
   obtain ⟨l, hl, size, -⟩ := here.lower
   obtain ⟨len, -⟩ := checkCode_some here.placed.check
+  rw [unsigned_toNat] at hcode
+  have ho : (o + BitVec.ofNat 64 (body.length + 1)).toNat = o.toNat + 1 + body.length := by
+    have := hcode.length_le
+    rw [List.length_drop] at this
+    have := here.lt
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat]
+    omega
+  have finish : Expand.specified ef = true → (∃ s', Star (Step zones) lib s E0 s' ∧ Matches zones img lib ge (.State rs' m') s') → t = E0 →
+      rs' .PC = .Vptr b (o + BitVec.ofNat 64 (body.length + 1)) →
+      (∃ s', Plus (Step zones) lib s t s' ∧ Matches zones img lib ge (.State rs' m') s') ∨
+        (distance (.State rs' m') < distance (.State rs m) ∧ t = E0 ∧ Matches zones img lib ge (.State rs' m') s) := by
+    rintro - ⟨s', star, m⟩ rfl pc
+    rcases star_inv (Step zones) star with ⟨rfl, -⟩ | plus
+    · refine .inr ⟨?_, rfl, m⟩
+      simp only [distance, pc, hpc]
+      have := hcode.length_le
+      rw [List.length_drop] at this
+      have := here.lt
+      omega
+    · exact .inl ⟨s', plus, m⟩
+  have quiet : volatileAccess (.Pbuiltin ef args res) = true → ∀ b', LCC.Genv.block_is_volatile ge b' = false := fun v =>
+    here.world.devices b f hfun (by
+      obtain ⟨pre, suf, code, -⟩ := find_split hinstr
+      rw [code, List.any_append, List.any_cons, v, Bool.true_or, Bool.or_true])
   cases ef <;> try contradiction
+  case EF_vload chunk =>
+    obtain ⟨a, rfl⟩ : ∃ a, args = [a] := by
+      match args, hbody with
+      | [a], _ => exact ⟨a, rfl⟩
+    obtain ⟨ok, hres⟩ := lower_volatile hl rfl
+    have pc := hrs ▸ mark_pc (ef := .EF_vload chunk) (v := vres) (n := body.length) hpc hres
+    have hext : VolatileLoadSem chunk _ vargs m t vres m' := hext
+    cases hext with
+    | intro bl ofs _ _ _ hload =>
+      cases hargs with
+      | cons harg rest =>
+        cases rest
+        cases hload with
+        | volatile_load_vol _ _ _ hvol => exact absurd ((quiet rfl bl).symm.trans hvol) (by simp)
+        | volatile_load_nonvol _ _ loaded =>
+          exact finish rfl (vload_step h hpc hfun hinstr rfl rfl hbody hcode (haligned rfl) (by simpa using ok) harg loaded hrs pc ho) rfl pc
+  case EF_vstore chunk =>
+    obtain ⟨a, src, rfl⟩ : ∃ a src, args = [a, src] := by
+      match args, hbody with
+      | [a, src], _ => exact ⟨a, src, rfl⟩
+    obtain ⟨ok, hres⟩ := lower_volatile hl rfl
+    obtain rfl : res = .BR_none := by cases res <;> first | rfl | contradiction
+    have pc := hrs ▸ mark_pc (ef := .EF_vstore chunk) (v := vres) (n := body.length) hpc hres
+    have hext : VolatileStoreSem chunk _ vargs m t vres m' := hext
+    simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at ok
+    cases hext with
+    | intro bl ofs _ _ _ _ hstore =>
+      cases hargs with
+      | cons harg rest =>
+        cases rest with
+        | cons hsrc rest =>
+          cases rest
+          cases hstore with
+          | volatile_store_vol _ _ _ hvol => exact absurd ((quiet rfl bl).symm.trans hvol) (by simp)
+          | volatile_store_nonvol _ _ _ stored =>
+            exact finish rfl (vstore_step h hpc hfun hinstr rfl rfl hbody hcode (haligned rfl) ok.1 ok.2 harg hsrc stored hrs pc ho) rfl pc
   case EF_debug =>
     cases res <;> try contradiction
     have hext : ExtcallDebugSem _ vargs m t vres m' := hext
@@ -56,56 +155,25 @@ theorem builtin_simulation {size' : Int} {p : Asm.Program} (lib_ok : Faithful ab
     rw [builtin_or_external_sem, ExtraBuiltin.unknown hx] at hext
     obtain ⟨pre, suf, code, -⟩ := find_split hinstr
     obtain ⟨rfl, rfl, value⟩ := (lib_ok.extra (program ▸ hfun) (by rw [code]; exact List.mem_append_right _ List.mem_cons_self) hx hext).inv
-    rw [unsigned_toNat] at hcode
-    have inside : o.toNat + 1 + body.length ≤ f.fn_code.length := by
-      have := hcode.length_le
-      rw [List.length_drop] at this
-      have := here.lt
-      omega
-    have ho : (o + BitVec.ofNat 64 (body.length + 1)).toNat = o.toNat + 1 + body.length := by
-      rw [BitVec.toNat_add, BitVec.toNat_ofNat]
-      omega
-    have pc : rs' .PC = .Vptr b (o + BitVec.ofNat 64 (body.length + 1)) := by
-      have next : rs' .PC = Val.offset_ptr (rs .PC) (POfs.repr (body.length + 1)) := by
-        rw [hrs]
-        cases res with
-        | BR r => cases r <;> first | contradiction | rfl
-        | BR_none => rfl
-        | BR_splitlong => contradiction
-      rw [next, hpc]
-      exact congrArg (fun k => Val.Vptr b (o + k)) (BitVec.ofInt_natCast 64 (body.length + 1))
-    obtain ⟨s', star, m⟩ := extra_step h hpc hfun hinstr rfl rfl hbody hcode hargs value hrs pc ho
-    rcases star_inv (Step zones) star with ⟨rfl, -⟩ | plus
-    · refine .inr ⟨?_, rfl, m⟩
-      simp only [distance, pc, hpc]
-      have := here.lt
-      omega
-    · exact .inl ⟨s', plus, m⟩
+    have pc := hrs ▸ mark_pc (ef := .EF_builtin name sg) (v := vres) (n := body.length) hpc (by
+      cases res with
+      | BR r => cases r <;> first | contradiction | simp
+      | BR_none => exact .inr rfl
+      | BR_splitlong => contradiction)
+    exact finish hkept (extra_step h hpc hfun hinstr rfl rfl hbody hcode hargs value hrs pc ho) rfl pc
   case EF_memcpy sz al =>
     cases res <;> try contradiction
     obtain ⟨dst, src, rfl⟩ : ∃ dst src, args = [dst, src] := by
       match args, hbody with
       | [dst, src], _ => exact ⟨dst, src, rfl⟩
-    rw [unsigned_toNat] at hcode
     have ok := copiesOk_at (checkCode_copies here.placed.check) (n := o.toNat) (k := f.fn_code) (pos := 0) (by
       obtain ⟨pre, suf, e, hn, -⟩ := find_split hinstr
       have : o.toNat = pre.length := by have := unsigned_toNat o; omega
       rw [e, this, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
       rfl)
     rw [Nat.zero_add] at ok
-    have inside : o.toNat + 1 + body.length ≤ f.fn_code.length := by
-      have := hcode.length_le
-      rw [List.length_drop] at this
-      have := here.lt
-      omega
-    have ho : (o + BitVec.ofNat 64 (body.length + 1)).toNat = o.toNat + 1 + body.length := by
-      rw [BitVec.toNat_add, BitVec.toNat_ofNat]
-      omega
-    have pc : rs' .PC = .Vptr b (o + BitVec.ofNat 64 (body.length + 1)) := by
-      rw [hrs]
-      simp [Expanded.pass, set_res, undef_regs, destroyed_by_builtin, preg_of, Asm.set, hpc, Val.offset_ptr]
-      exact congrArg (o + ·) (BitVec.ofInt_natCast 64 (body.length + 1))
-    obtain ⟨rfl, s', star, m⟩ := copy_step h hpc hfun hinstr hbody hcode ok (haligned rfl) hargs hext pc ho
+    have pc := hrs ▸ mark_pc (ef := .EF_memcpy sz al) (v := vres) (n := body.length) hpc (.inr rfl)
+    obtain ⟨rfl, moved⟩ := copy_step h hpc hfun hinstr hbody hcode ok (haligned rfl) hargs hext pc ho
       (by
         intro r hr
         simp only [copyTemps, List.mem_cons, List.not_mem_nil, or_false] at hr
@@ -119,12 +187,7 @@ theorem builtin_simulation {size' : Int} {p : Asm.Program} (lib_ok : Faithful ab
         have h17 := hi .X17 (by decide)
         have h30 := hi .X30 (by decide)
         simp [hrs, Expanded.pass, set_res, undef_regs, destroyed_by_builtin, preg_of, Asm.set, hr, h14, h15, h16, h17, h30])
-    rcases star_inv (Step zones) star with ⟨rfl, -⟩ | plus
-    · refine .inr ⟨?_, rfl, m⟩
-      simp only [distance, pc, hpc]
-      have := here.lt
-      omega
-    · exact .inl ⟨s', plus, m⟩
+    exact finish rfl moved rfl pc
 
 theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi zones img lib size p) {st st' : State} {t : Trace}
     (reach : Reachable abi img.relocation size p st)
