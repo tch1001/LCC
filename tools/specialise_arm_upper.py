@@ -26,7 +26,10 @@ IMPORTS["LCC.Backend.Locations"] = "import LCC.ARM.Upper.LocationsOrder"
 IMPORTS |= {f"LCC.Backend.{m}": f"import LCC.ARM.Upper.{m}"
             for m in """Registers RTL RTLtyping Liveness LTL Allocation XTL Splitting IRC
                 Regalloc Renumber Tailcall Inlining Inliningspec Unusedglob Cminor CminorSel
-                Cminortyping RTLgen RTLgenspec""".split()}
+                Cminortyping RTLgen RTLgenspec Selection Selectionaux""".split()}
+IMPORTS |= {f"LCC.X86.{m}": f"import LCC.ARM.Upper.{m}"
+            for m in """SelectOp SelectOpproof SplitLong SplitLongproof SelectLong SelectLongproof
+                SelectDiv SelectDivproof""".split()}
 
 REGEXES = []
 
@@ -57,6 +60,10 @@ WIDTHS = {
 
 # Where a module uses I64 only for pointer offsets.
 OFFSETS = [(r"\bI64\.", "I32.")]
+
+# The addressing of symbols does not depend on their relocation.
+ORACLE = [(r"omit \[SelectOp\.SymbolRelocationOracle\] in\n", ""),
+          (r"\[SelectOp\.SymbolRelocationOracle\]\s*", "")]
 
 # As in the backend, a block copy does not cross the end of the address space.
 MEMCPY = [
@@ -276,4 +283,97 @@ abbrev program := LCC.ARM.LTL.Program
     "RTLgenaux": {},
     "RTLgenspec": {},
     "RTLgenproof": {"regexes": [*OFFSETS, (r"\bLCC\.EvalBuiltinArg\b", "Upper.EvalBuiltinArg")]},
+    "SplitLong": {"dir": "LCC/X86", "prelude": "\n"},
+    # On x86-64 the statements for 32-bit pointers are vacuous.
+    "SplitLongproof": {
+        "dir": "LCC/X86",
+        "drop_ranges": [("eval_cmplu", "eval_cmplu")],
+        "patch": "tools/arm_upper/SplitLongproof.lean",
+        "imports": ["LCC.Flocq.FloatConv"],
+        "edits": [
+            ("(.Vfloat (Float32'.to_double f))", "(.Vfloat (Conf.cfg.target.of_single f))", 6),
+            ("(Float.to_long (Float32'.to_double f)).map", "(Float.to_long (Conf.cfg.target.of_single f)).map"),
+            ("(Float.to_longu (Float32'.to_double f)).map", "(Float.to_longu (Conf.cfg.target.of_single f)).map"),
+            ("rw [float32_to_long_double f n hto]", "rw [of_single_to_long f n hto]"),
+            ("rw [float32_to_longu_double f n hto]", "rw [of_single_to_longu f n hto]"),
+            ("/-- `SplitLongproof.helper_functions_declared`. -/\n", """/-- The NaN results of the target do not matter for a conversion that is defined. -/
+private theorem of_single_to_long (f : Float32') (n : Int64)
+    (h : Float32'.to_long f = some n) :
+    Float.to_long (Conf.cfg.target.of_single f) = some n := by
+  cases f with
+  | B754_nan s p hp =>
+      simp [Float32'.to_long, BinaryFloat.ZofB_range, BinaryFloat.ZofB] at h
+  | _ => exact float32_to_long_double _ n h
+
+private theorem of_single_to_longu (f : Float32') (n : Int64)
+    (h : Float32'.to_longu f = some n) :
+    Float.to_longu (Conf.cfg.target.of_single f) = some n := by
+  cases f with
+  | B754_nan s p hp =>
+      simp [Float32'.to_longu, BinaryFloat.ZofB_range, BinaryFloat.ZofB] at h
+  | _ => exact float32_to_longu_double _ n h
+
+/-- `SplitLongproof.helper_functions_declared`. -/
+""")],
+    },
+    "SelectDiv": {"dir": "LCC/X86", "prelude": "\n"},
+    # The arithmetic is that of the shared proof. The 64-bit operators, for which
+    # that proof has its own lemmas, are those of SplitLong; they call the helpers.
+    "SelectDivproof": {
+        "dir": "LCC/X86",
+        "drop": """eval_andlimm64 eval_addlimm64 eval_oleal1_inv addl_zero_lessdef eval_shllimm64
+            val_mull_shl_one eval_mullimm_base64""".split(),
+        "proofs": {
+            f"{op}64{sound}": "by\n  obtain ⟨prog, rfl, H⟩ := HelpersDeclared.declared (ge := ge)\n"
+                f"  exact SplitLongproof.{op}{sound} prog {args}"
+            for ops, sound, args in (
+                ("eval_longconst", "", "sp e mem le n"),
+                ("is_longconst", "_sound", "sp e mem le a v n hc ha"),
+                ("eval_divlu_base eval_divls_base", "", "_ sp e mem H le a b x y z ha hb hdiv"),
+                ("eval_modlu_base eval_modls_base", "", "_ sp e mem H le a b x y z ha hb hmod"),
+                ("eval_shrluimm eval_shrlimm eval_mullhu eval_mullhs eval_mullimm", "",
+                 "_ sp e mem n H le a x ha"),
+                ("eval_shrxlimm", "", "_ sp e mem le a n x z H ha hshift"),
+                ("eval_andl", "", "sp e mem le a x b y ha hb"),
+                ("eval_addl eval_subl", "", "sp e mem rfl le a x b y ha hb"))
+            for op in ops.split()
+        },
+        "regexes": [
+            (r"omit \[CompilerOptions\] \[SplitLong\.HelperFunctions\] in\n"
+             r"(private theorem eval_(?:andl|addl|subl)64)", r"omit [CompilerOptions] in\n\1"),
+            (r"\[SplitLong\.HelperFunctions\] in\n", "[HelpersDeclared ge] [SplitLong.HelperFunctions] in\n")],
+        "edits": [
+            ("import LCC.ARM.Upper.SplitLongproof\n", "import LCC.ARM.Upper.SelectLongproof\n"),
+            ("variable [SplitLong.HelperFunctions]\n\n", ""),
+            ("omit [CompilerOptions] in\nprivate theorem eval_longconst64",
+             "variable [SplitLong.HelperFunctions] [HelpersDeclared ge]\n\n"
+             "omit [CompilerOptions] in\nprivate theorem eval_longconst64"),
+            ("section SmartConstructors\n", "section SmartConstructors\n\nopen SelectLongproof (HelpersDeclared)\n"),
+            ("    Float.div x y = Float.mul x z",
+             "    Target.fp64.div Conf.cfg.target x y = Target.fp64.mul Conf.cfg.target x z"),
+            ("    Float32'.div x y = Float32'.mul x z",
+             "    Target.fp32.div Conf.cfg.target x y = Target.fp32.mul Conf.cfg.target x z"),
+            ("unfold Float.div Float.mul BinaryFloat.Bdiv", "unfold Target.Format.div Target.Format.mul BinaryFloat.Bdiv"),
+            ("unfold Float32'.div Float32'.mul BinaryFloat.Bdiv", "unfold Target.Format.div Target.Format.mul BinaryFloat.Bdiv")],
+    },
+    "Selection": {"regexes": ORACLE},
+    "Selectionaux": {
+        "namespace": "LCC.Backend.Selectionaux",
+        "prelude": "\n",
+        "edits": [("LCC targets x86-64, so the architecture-dependent `fast_cmove` decision\n"
+                   "  is specialized to the existing `Archi.ptr64` definition.",
+                   "The architecture-dependent `fast_cmove` decision is the one for ARM."),
+                  ("\nopen LCC\n", ""),
+                  ("  | .Tint => true\n  | .Tlong => Archi.ptr64\n",
+                   "  | .Tint | .Tfloat | .Tsingle => true\n"),
+                  ("LCC.Selection.", "Selection.", 2)],
+    },
+    "Selectionproof": {
+        "regexes": ORACLE,
+        "edits": [
+            ("LCC.Selectionproof.", "Selectionproof.", None)]
+            + [(f"exact SelectDivproof.eval_{op} (opsGe",
+                "haveI : SelectLongproof.HelpersDeclared (opsGe tprog) := ⟨tprog, rfl, HELPERS⟩\n"
+                f"      exact SelectDivproof.eval_{op} (opsGe") for op in ("divls", "divlu", "modls", "modlu")],
+    },
 }
