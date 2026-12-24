@@ -30,6 +30,8 @@ structure Table where
   global : Nat → Option Ident
   literal : C.constant → Option Ident
   variants : List Variant := []
+  /-- The stamps of `__builtin_fabs`. -/
+  absolutes : List Nat := []
 
 def Table.variant (T : Table) (i : Nat) (us : List Ctypes.type) : Option Variant :=
   T.variants.find? fun x => x.base == i && x.args = us
@@ -56,6 +58,24 @@ def Table.scope (T : Table) (vs : Vars) : Scope where
     | none => do
         let x ← T.variant id.stamp us
         return (← visible vs x.atom, x.fn)
+  absolute f := match f with
+    | .mk (.EVar id) ty => T.absolutes.contains id.stamp && (vs.lookup id.stamp).isNone &&
+        match T.names.type ty with
+        | some (.Tfunction ..) => true
+        | _ => false
+    | _ => false
+
+theorem Table.scope_absolute {T : Table} {vs : Vars} {f : C.exp} (h : (T.scope vs).absolute f = true) :
+    ∃ id ty, f = .mk (.EVar id) ty ∧ id.stamp ∈ T.absolutes ∧ vs.lookup id.stamp = none ∧
+      ∃ ts r cc, T.names.type ty = some (.Tfunction ts r cc) := by
+  unfold Table.scope at h
+  dsimp only at h
+  split at h <;> try contradiction
+  rename_i id ty
+  simp only [Bool.and_eq_true, List.contains_iff_mem, Option.isNone_iff_eq_none] at h
+  obtain ⟨⟨h₁, h₂⟩, h₃⟩ := h
+  split at h₃ <;> try contradiction
+  exact ⟨id, ty, rfl, h₁, h₂, _, _, _, by assumption⟩
 
 /-- The mark of functions that get the address for their result. -/
 def convention (f : C.fundef) : CallingConvention :=
