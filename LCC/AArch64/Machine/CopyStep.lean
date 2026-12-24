@@ -130,12 +130,6 @@ theorem ofInt_natCast' (n : Nat) : BitVec.ofInt 32 (n : Int) = BitVec.ofNat 32 n
 
 /-! ## The builtin -/
 
-/-- The first label of a code sequence, with the number of instructions before it. -/
-def firstLabel : Code → Option (Label × Nat)
-  | [] => none
-  | .Plabel l :: _ => some (l, 0)
-  | _ :: c => (firstLabel c).map fun (l, n) => (l, n + 1)
-
 theorem firstLabel_append {pre c : Code} {l : Label} (h : NoLabel pre) : firstLabel (pre ++ .Plabel l :: c) = some (l, pre.length) := by
   induction pre with
   | nil => rfl
@@ -149,15 +143,6 @@ theorem firstLabel_append {pre c : Code} {l : Label} (h : NoLabel pre) : firstLa
     · contradiction
     · rename_i e; cases e; exact absurd rfl (hi _).1
     · rename_i e; cases e; rw [ih]; rfl
-
-/-- Conditions under which the copying sequence after position `pos` is
-    correct: the arguments are not in registers that it uses, the count of its
-    loop fits a word register, and its label leads to the loop. -/
-def copyOk (c : Code) (pos : Nat) (sz : Int) (args : List (BuiltinArg Preg)) : Bool :=
-  args.all argumentOk && (decide (sz < 64) || decide (sz < 2 ^ 36) &&
-    match firstLabel (c.drop (pos + 1)) with
-    | some (lbl, k) => labelOffset lbl c == some (Expand.bytes (c.take (pos + 1 + k)))
-    | none => false)
 
 /-- The expansion of the builtin. -/
 def copyBody (sz : Int) (src dst : BuiltinArg Preg) (lbl : Label) : Res Code :=
@@ -231,9 +216,7 @@ theorem copy_step {sz al : Int} {src dst : BuiltinArg Preg} {lbl : Label} {ge' :
       · simp [hi]
     · rw [ho, e₁, List.length_append, Nat.add_assoc]
   · rename_i ge64
-    have big : (n : Int) < 2 ^ 36 ∧ (match firstLabel (f.fn_code.drop (o.toNat + 1)) with
-        | some (lbl, k) => labelOffset lbl f.fn_code == some (Expand.bytes (f.fn_code.take (o.toNat + 1 + k)))
-        | none => false) = true := by
+    have big : (n : Int) < 2 ^ 36 ∧ loopOk f.fn_code o.toNat = true := by
       simpa [ge64] using size
     obtain ⟨small, label⟩ := big
     obtain ⟨pre, t, rfl, run, a₁, a₂, count, keep, plain⟩ := big_addresses (rel := img.relocation) (ge := ge)
@@ -250,11 +233,11 @@ theorem copy_step {sz al : Int} {src dst : BuiltinArg Preg} {lbl : Label} {ge' :
     obtain ⟨q, hq⟩ : ∃ q, n / 16 = q + 1 := ⟨n / 16 - 1, by omega⟩
     have loop : labelOffset lbl f.fn_code = some (Expand.bytes (f.fn_code.take o''.toNat)) := by
       obtain ⟨rest, e⟩ := seg
-      rw [← succ, ← e] at label
-      simp only [copyLoop, List.append_assoc, List.cons_append] at label
-      rw [firstLabel_append plain] at label
-      rw [e₁]
-      exact eq_of_beq label
+      rw [e₁, succ]
+      refine loopOk_label label ?_
+      rw [← succ, ← e]
+      simp only [copyLoop, List.append_assoc, List.cons_append]
+      exact firstLabel_append plain
     obtain ⟨s₂, run₂, at₂, mv⟩ := copyLoop_runs (s₀ := s₁) ready.placed ranges (k := 0) loop seg₁.left q (by omega)
       (by simp only [Int.toNat_natCast]; omega) ready.at_
       ⟨⟨copied_zero.symm, fun _ _ => rfl, rfl, rfl, rfl⟩, by rw [es]; simp, by rw [ed]; simp⟩

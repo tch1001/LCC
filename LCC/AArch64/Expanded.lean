@@ -13,6 +13,12 @@
   `Asm`. Return addresses are different: they are values that a program can
   store and compute with, so they are byte offsets, as on hardware.
 
+  Three builtins are specified rather than executed: `__builtin_memcpy_aligned`
+  and volatile loads and stores. Expansion leaves the builtin as a mark in
+  front of its code; the mark has the effect that the semantics of external
+  functions gives to it, and control passes over the code. That this code
+  does what the mark says is a matter for the level below.
+
   Not modelled: the size limit of the stack is a parameter, condition flags
   set by nothing in the expansion, and hardware effects of `Pnop`.
 -/
@@ -214,11 +220,18 @@ def exec (rel : Relocation) (ge : Genv) (f : Function) (i : Instruction)
 
 /-! ## Whole programs -/
 
-/-- Builtins that expansion leaves in the code: they stand for text that the
-    printer emits, and their events come from the external semantics. -/
+/-- Builtins that expansion leaves in the code. Some stand for text that the
+    printer emits, the others for the code after them. Their events come from
+    the external semantics. -/
 def kept : ExternalFunction → Bool
   | .EF_annot .. | .EF_debug .. | .EF_inline_asm .. => true
-  | _ => false
+  | ef => Expand.specified ef
+
+/-- The program counter moves over a mark and the `n` instructions of its body. -/
+def pass (n : Nat) (rs : Regset) : Regset :=
+  set rs .PC (Val.offset_ptr (rs .PC) (POfs.repr (n + 1)))
+
+theorem pass_zero (rs : Regset) : pass 0 rs = nextinstr rs := rfl
 
 inductive Step [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (ge : Genv) :
     State → Trace → State → Prop where
@@ -232,14 +245,17 @@ inductive Step [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (ge : Ge
       Step abi rel ge (.State rs m) E0 (.State rs' m')
   | builtin (b : Block) (ofs : Ptrofs) (f : Function) (ef : ExternalFunction)
       (args : List (BuiltinArg Preg)) (res : BuiltinRes Preg) (rs : Regset) (m : Mem)
-      (vargs : List Val) (t : Trace) (vres : Val) (rs' : Regset) (m' : Mem)
+      (vargs : List Val) (t : Trace) (vres : Val) (rs' : Regset) (m' : Mem) (lbl : Label) (body : Code)
       (hpc : rs .PC = .Vptr b ofs)
       (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f))
       (hinstr : find_instr (POfs.unsigned ofs) f.fn_code = some (.Pbuiltin ef args res))
       (hkept : kept ef = true)
+      (hbody : Expand.builtinBody lbl ef args res = .ok body)
+      (hcode : body <+: f.fn_code.drop ((POfs.unsigned ofs).toNat + 1))
+      (haligned : Expand.specified ef = true → Aligned (rs .SP))
       (hargs : EvalBuiltinArgs (LCC.Genv.to_senv ge) rs (rs .SP) m args vargs)
       (hext : external_call ef (LCC.Genv.to_senv ge) vargs m t vres m')
-      (hrs : rs' = nextinstr (set_res res vres
+      (hrs : rs' = pass body.length (set_res res vres
         (undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs))) :
       Step abi rel ge (.State rs m) t (.State rs' m')
   | external (b : Block) (ef : ExternalFunction) (args : List Val) (result : Val)
@@ -266,6 +282,28 @@ def semantics [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : I
   Smallstep.Semantics.ofGenv (Step abi rel) (InitialState size p) FinalState (LCC.Genv.globalenv p)
 
 /-! ## Code addresses -/
+
+theorem _root_.LCC.AArch64.Expand.builtinBody_length {l l' : Label} {ef : ExternalFunction}
+    {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg} {c c' : Code}
+    (h : Expand.builtinBody l ef args res = .ok c) (h' : Expand.builtinBody l' ef args res = .ok c') :
+    c.length = c'.length := by
+  have e : Expand.builtinBody l ef args res = Expand.builtinBody l' ef args res ∨
+      ∃ sz al dst src, ef = .EF_memcpy sz al ∧ args = [dst, src] ∧ ¬ sz < 64 := by
+    unfold Expand.builtinBody
+    split <;> try exact .inl rfl
+    split <;> try exact .inl rfl
+    split
+    · exact .inl rfl
+    · exact .inr ⟨_, _, _, _, rfl, rfl, by assumption⟩
+  rcases e with e | ⟨sz, al, dst, src, rfl, rfl, big⟩
+  · cases h.symm.trans (e.trans h')
+    rfl
+  · simp only [Expand.builtinBody, if_neg big, Expand.memcpyBig, Res.bind_def] at h h'
+    cases hs : Expand.memcpy_big_arg src .X30 <;> simp only [hs, Res.bind] at h h' <;> try contradiction
+    cases hd : Expand.memcpy_big_arg dst .X14 <;> simp only [hd] at h h' <;> try contradiction
+    cases h
+    cases h'
+    simp [Expand.copyLoop]
 
 theorem position_zero (c : Code) : position c 0 = some 0 := by cases c <;> rfl
 
@@ -333,21 +371,21 @@ private theorem step_determ [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocat
       cases ins.symm.trans ins'
       cases ex.symm.trans ex'
       exact ⟨.match_traces_E0, fun _ => rfl⟩
-    | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' ins' _ _ _ _ =>
+    | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' ins' _ _ _ _ _ _ _ =>
       obtain ⟨rfl, h⟩ := same_code pc pc' fn fn'
       cases h
       cases ins.symm.trans ins'
       cases ex
     | external _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ =>
       cases (same_code pc pc' fn fn').2
-  | builtin b ofs f ef args res rs m vargs t v rs' m' pc fn ins _ ha hc hr =>
+  | builtin b ofs f ef args res rs m vargs t v rs' m' lbl body pc fn ins _ hb _ _ ha hc hr =>
     cases h₂ with
     | internal _ _ _ _ _ _ _ _ pc' fn' ins' _ ex' =>
       obtain ⟨rfl, h⟩ := same_code pc pc' fn fn'
       cases h
       cases ins.symm.trans ins'
       cases ex'
-    | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' ins' _ ha' hc' hr' =>
+    | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' ins' _ hb' _ _ ha' hc' hr' =>
       obtain ⟨rfl, h⟩ := same_code pc pc' fn fn'
       cases h
       cases ins.symm.trans ins'
@@ -355,13 +393,13 @@ private theorem step_determ [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocat
       obtain ⟨tm, eq⟩ := (external_call_spec ef).ec_determ _ _ _ _ _ _ _ _ _ hc hc'
       refine ⟨tm, fun ht => ?_⟩
       obtain ⟨rfl, rfl⟩ := eq ht
-      rw [hr, hr']
+      rw [hr, hr', Expand.builtinBody_length hb hb']
     | external _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ =>
       cases (same_code pc pc' fn fn').2
   | external b ef args v rs m t rs' m' pc fn _ ha hc hr =>
     cases h₂ with
     | internal _ _ _ _ _ _ _ _ pc' fn' _ _ _ => cases (same_code pc pc' fn fn').2
-    | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ _ => cases (same_code pc pc' fn fn').2
+    | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ _ _ _ _ => cases (same_code pc pc' fn fn').2
     | external _ _ _ _ _ _ _ _ _ pc' fn' _ ha' hc' hr' =>
       obtain ⟨_, h⟩ := same_code pc pc' fn fn'
       cases h
@@ -378,7 +416,7 @@ theorem semantics_determinate [ExternalCalls] (abi : Archi.AbiKind) (rel : Reloc
   · intro s t s' h
     cases h with
     | internal => simp [E0]
-    | builtin _ _ _ ef _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc _ =>
+    | builtin _ _ _ ef _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc _ =>
       exact (external_call_spec ef).ec_trace_length _ _ _ _ _ _ hc
     | external _ ef _ _ _ _ _ _ _ _ _ _ _ hc _ =>
       exact (external_call_spec ef).ec_trace_length _ _ _ _ _ _ hc

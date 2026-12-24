@@ -25,9 +25,60 @@ def relocation (img : Image) : Relocation :=
 
 end Image
 
+/-- Registers that hold an argument are not used by the copy. -/
+def argumentOk : BuiltinArg Preg → Bool
+  | .BA (.IR r) => r != .X16 && r != .X30
+  | .BA_addrstack _ => true
+  | _ => false
+
+/-- The first label of a code sequence, with the number of instructions before it. -/
+def firstLabel : Code → Option (Label × Nat)
+  | [] => none
+  | .Plabel l :: _ => some (l, 0)
+  | _ :: c => (firstLabel c).map fun (l, n) => (l, n + 1)
+
+/-- The loop of a large copy after position `pos` jumps to its own label. -/
+def loopOk (c : Code) (pos : Nat) : Bool :=
+  match firstLabel (c.drop (pos + 1)) with
+  | some (lbl, k) => labelOffset lbl c == some (Expand.bytes (c.take (pos + 1 + k)))
+  | none => false
+
+theorem loopOk_label {c : Code} {pos k : Nat} {lbl : Label} (h : loopOk c pos = true)
+    (first : firstLabel (c.drop (pos + 1)) = some (lbl, k)) : labelOffset lbl c = some (Expand.bytes (c.take (pos + 1 + k))) := by
+  rw [loopOk, first] at h
+  exact eq_of_beq h
+
+/-- Conditions under which the copying sequence after position `pos` is
+    correct: the arguments are not in registers that it uses, the count of its
+    loop fits a word register, and its label leads to the loop. -/
+def copyOk (c : Code) (pos : Nat) (sz : Int) (args : List (BuiltinArg Preg)) : Bool :=
+  args.all argumentOk && (decide (sz < 64) || decide (sz < 2 ^ 36) && loopOk c pos)
+
+/-- The block copies in the code after position `pos` of `c`. -/
+def copiesOk (c : Code) : Nat → Code → Bool
+  | _, [] => true
+  | pos, i :: k =>
+    (match i with
+      | .Pbuiltin (.EF_memcpy sz _) args _ => copyOk c pos sz args
+      | _ => true) && copiesOk c (pos + 1) k
+
+theorem copiesOk_at {c k : Code} {pos : Nat} (h : copiesOk c pos k = true) {n : Nat} {sz al : Int}
+    {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg} (hn : k[n]? = some (.Pbuiltin (.EF_memcpy sz al) args res)) :
+    copyOk c (pos + n) sz args = true := by
+  induction k generalizing pos n with
+  | nil => simp at hn
+  | cons i k ih =>
+    simp only [copiesOk, Bool.and_eq_true] at h
+    cases n with
+    | zero => cases hn; exact h.1
+    | succ n =>
+      have := ih h.2 (by simpa using hn)
+      rwa [Nat.add_assoc, Nat.add_comm 1] at this
+
 /-- The static conditions on a function under which the proof applies. -/
 def checkCode (c : Code) : Bool :=
-  decide (Expand.bytes c < 2 ^ 64) && decide (c.length < 2 ^ 64) && carryOk c && !needsCarry c && c.all keepsStack
+  decide (Expand.bytes c < 2 ^ 64) && decide (c.length < 2 ^ 64) && carryOk c && !needsCarry c && c.all keepsStack &&
+    copiesOk c 0 c
 
 structure Placed (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
     (mem : Memory) (f : Function) (base : Address) : Prop where
@@ -136,11 +187,15 @@ structure Here (A : Place) (fixed : Address → Prop) (img : Image) (library : A
 theorem checkCode_some {c : Code} (h : checkCode c = true) :
     c.length < 2 ^ 64 ∧ carryOk c = true ∧ needsCarry c = false ∧ ∀ i ∈ c, keepsStack i = true := by
   simp only [checkCode, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', List.all_eq_true] at h
-  exact ⟨h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+  exact ⟨h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2⟩
+
+theorem checkCode_copies {c : Code} (h : checkCode c = true) : copiesOk c 0 c = true := by
+  simp only [checkCode, Bool.and_eq_true] at h
+  exact h.2
 
 theorem checkCode_bytes {c : Code} (h : checkCode c = true) : Expand.bytes c < 2 ^ 64 := by
   simp only [checkCode, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1.1.1
+  exact h.1.1.1.1.1
 
 theorem unsigned_toNat (o : Ptrofs) : (POfs.unsigned o).toNat = o.toNat := by
   simp [POfs.unsigned, I64.unsigned]

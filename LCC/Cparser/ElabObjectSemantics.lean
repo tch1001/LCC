@@ -487,8 +487,8 @@ def measure (ρ : Scope) (t : Ty) (i : init_expression) : Option Int := do
   | .NO_INIT => none
 
 /-- The type of a declarator with the initializer `i`. -/
-def initialized (ρ : Scope) (t : Ty) (c : Bool) (d : decl_type) (i : init_expression) :
-    Option (Ty × Bool) := do
+def initialized (ρ : Scope) (t : Ty) (c : Quals) (d : decl_type) (i : init_expression) :
+    Option (Ty × Quals) := do
   let (u, _) ← declared ρ (some 0) t c d
   declared ρ (measure ρ u i) t c d
 

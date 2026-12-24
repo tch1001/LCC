@@ -66,14 +66,16 @@ end
 
 /-! ## Objects with static storage -/
 
-/-- A definition of the unit. -/
+/-- A definition of the unit, or a function that it calls and does not define
+    (see ObjectLink). -/
 inductive Object where
   | function (f : C.fundef)
   | variable (id : C.ident) (t : C.typ) (i : Option C.init)
+  | external (id : C.ident) (t : C.typ)
 
 def Object.stamp : Object → Nat
   | .function f => f.fd_name.stamp
-  | .variable id _ _ => id.stamp
+  | .variable id _ _ | .external id _ => id.stamp
 
 /-- Declarations without a definition get no object. -/
 def objects : C.program → Option (List Object)
@@ -91,11 +93,12 @@ def objects : C.program → Option (List Object)
 def objectLiterals : Object → List C.constant
   | .function f => stmtLiterals f.fd_body
   | .variable _ _ i => (i.map initLiterals).getD []
+  | .external .. => []
 
 /-- The permissions of a definition after the initialization, as in
     `Genv.init_mem`, and its size. -/
 def Object.extent (N : Names) : Object → Option (Int × Permission)
-  | .function _ => some (1, .Nonempty)
+  | .function _ | .external .. => some (1, .Nonempty)
   | .variable _ t _ => do return (N.size (← N.type t), if N.const t then .Readable else .Writable)
 
 /-- One zeroed block for each size. -/

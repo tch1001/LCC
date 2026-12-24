@@ -47,38 +47,38 @@ theorem callWith_defined (X : Model) (N : Names) (Λ : Layout) (code : Block →
 /-! ## The functions that a unit needs -/
 
 mutual
-/-- The stamps of the objects and functions in an expression. -/
-def mentions : C.exp → List Nat
-  | .mk (.EVar id) _ => [id.stamp]
+/-- The objects and functions in an expression, with their types there. -/
+def mentions : C.exp → List (C.ident × C.typ)
+  | .mk (.EVar id) t => [(id, t)]
   | .mk (.EUnop _ e) _ | .mk (.ECast _ e) _ => mentions e
   | .mk (.EBinop _ a b _) _ => mentions a ++ mentions b
   | .mk (.EConditional a b c) _ => mentions a ++ mentions b ++ mentions c
   | .mk (.ECall f as) _ => mentions f ++ mentionsList as
   | _ => []
 
-def mentionsList : List C.exp → List Nat
+def mentionsList : List C.exp → List (C.ident × C.typ)
   | [] => []
   | e :: es => mentions e ++ mentionsList es
 end
 
 mutual
-def initMentions : C.init → List Nat
+def initMentions : C.init → List (C.ident × C.typ)
   | .Init_single e => mentions e
   | .Init_array is => initMentionsList is
   | .Init_struct _ fs => fieldMentions fs
   | .Init_union _ _ i => initMentions i
 
-def initMentionsList : List C.init → List Nat
+def initMentionsList : List C.init → List (C.ident × C.typ)
   | [] => []
   | i :: is => initMentions i ++ initMentionsList is
 
-def fieldMentions : List (C.field × C.init) → List Nat
+def fieldMentions : List (C.field × C.init) → List (C.ident × C.typ)
   | [] => []
   | (_, i) :: fs => initMentions i ++ fieldMentions fs
 end
 
 mutual
-def stmtMentions : C.stmt → List Nat
+def stmtMentions : C.stmt → List (C.ident × C.typ)
   | .mk (.Sdo e) _ | .mk (.Sreturn (some e)) _ => mentions e
   | .mk (.Sdecl (.mk _ _ _ (some i))) _ => initMentions i
   | .mk (.Sseq a b) _ => stmtMentions a ++ stmtMentions b
@@ -90,12 +90,12 @@ def stmtMentions : C.stmt → List Nat
   | .mk (.Sblock ss) _ => stmtMentionsList ss
   | _ => []
 
-def stmtMentionsList : List C.stmt → List Nat
+def stmtMentionsList : List C.stmt → List (C.ident × C.typ)
   | [] => []
   | s :: ss => stmtMentions s ++ stmtMentionsList ss
 end
 
-def Object.mentions : Object → List Nat
+def Object.mentions : Object → List (C.ident × C.typ)
   | .function f => stmtMentions f.fd_body
   | .variable _ _ i => (i.map initMentions).getD []
   | .external .. => []
@@ -110,10 +110,28 @@ def imported (used seen : List Nat) : C.program → List Object
       else imported used seen gs
   | _ :: gs => imported used seen gs
 
+/-- The functions that the compiler knows without a declaration, in a fixed
+    order. -/
+def builtinNames : List String :=
+  ["__builtin_bswap", "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64",
+    "__builtin_clz", "__builtin_clzl", "__builtin_clzll",
+    "__builtin_ctz", "__builtin_ctzl", "__builtin_ctzll",
+    "__builtin_fabs", "__builtin_fabsf", "__builtin_fsqrt", "__builtin_sqrt",
+    "__builtin_fmax", "__builtin_fmin", "__builtin_membar", "__builtin_expect"]
+
+/-- Those of them that are in use, except the stamps in `seen`. -/
+def builtins (used : List (C.ident × C.typ)) (seen : List Nat) : List Object :=
+  builtinNames.filterMap fun x =>
+    (used.find? fun (id, _) => id.name == x && !seen.contains id.stamp).map fun (id, t) =>
+      .external id t
+
 /-- The functions that the definitions `os` of `p` mention and do not
-    define. The other declarations of a header have no object. -/
+    define: first those with a declaration, then the builtin functions. The
+    other declarations of a header have no object. -/
 def externals (p : C.program) (os : List Object) : List Object :=
-  imported (os.flatMap Object.mentions) (os.map Object.stamp) p
+  let used := os.flatMap Object.mentions
+  let xs := imported (used.map (·.1.stamp)) (os.map Object.stamp) p
+  xs ++ builtins used ((os ++ xs).map Object.stamp)
 
 /-! ## Units -/
 

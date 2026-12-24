@@ -2,7 +2,8 @@
    Edit that file or tools/specialise_aarch64.py, not this one. -/
 /-
   A checker for converted units over objects. It compares the program that
-  C2C gave with the pure translation of each function, and the memory of
+  C2C gave with the pure translation of each function, its external
+  functions with the declarations of the unit, and the memory of
   `Genv.init_mem` with the one of the typed semantics. When it accepts,
   the program has one behaviour in Csem for every evaluation order, and it
   is the typed one. Nothing is said about the units that it rejects.
@@ -26,7 +27,7 @@ end LCC.AArch64.Csyntax
 
 namespace LCC.AArch64.Cfrontend.C2CProof.Objects
 open Cparser Csem Ctypes Csyntax AArch64.Cop
-open Cparser.CSemantics.Objects hiding Local World Room join
+open Cparser.CSemantics.Objects hiding Local World Room join events_append
 open LCC.Mem (valid_block perm)
 
 /-! ## Structures -/
@@ -62,29 +63,46 @@ def placed (ge : genv) (T : Table) (Λ : Layout) (xs : List (Nat × (Int × Perm
     return (← Λ.literal y.1, ← Genv.find_symbol ge.genv_genv (← T.literal y.1), y.2)
   return as ++ bs
 
-/-- The program has the translation of `f` in block `b`. -/
-def hasCode (ge : genv) (T : Table) (f : C.fundef) (b : Block) : Bool :=
-  match trFun T f, Genv.find_funct_ptr ge.genv_genv b with
-  | some f', some (.Internal g) => f' = g
+/-- The program has in block `b` the translation of a defined function, or
+    the external function with the name and the type of the declaration. The
+    functions that CompCert treats in its own way, such as `malloc`, are no
+    external functions in this sense. -/
+def hasCode (ge : genv) (T : Table) (c : Callee) (b : Block) : Bool :=
+  match c, Genv.find_funct_ptr ge.genv_genv b with
+  | .defined f, some (.Internal g) => match trFun T f with
+    | some f' => f' = g
+    | none => false
+  | .external name u, some (.External ef ts t cc) =>
+    ef = .EF_external name (signature_of_type ts t cc) &&
+      T.names.type u = some (.Tfunction ts t cc)
   | _, _ => false
 
-theorem hasCode_iff {ge : genv} {T : Table} {f : C.fundef} {b : Block} (h : hasCode ge T f b) :
-    ∃ f', trFun T f = some f' ∧ Genv.find_funct_ptr ge.genv_genv b = some (.Internal f') := by
+theorem hasCode_found {ge : genv} {T : Table} {c : Callee} {b : Block} (h : hasCode ge T c b) :
+    Found T ge b c := by
   unfold hasCode at h
   split at h
-  · rename_i f' g h₁ h₂
-    have h := of_decide_eq_true h
-    subst h
-    exact ⟨_, h₁, h₂⟩
+  · rename_i f g hb
+    split at h
+    · rename_i f' hf
+      have h := of_decide_eq_true h
+      subst h
+      exact .defined hf hb
+    · contradiction
+  · rename_i name u ef ts t cc hb
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, h⟩ := h
+    exact .external h hb
   · contradiction
+
+/-- The start of a unit: its names, places, functions and memory. -/
+abbrev Start := Cparser.CSemantics.Objects.Linked
 
 def blocksOf (rs : List Placed) : Links := rs.map fun r => (r.1, r.2.1)
 
-/-- The data of a unit fits. -/
-structure Fits (T : Table) (p : C.program) (I : Image) (tp : Csyntax.program) (os : List Object)
+/-- The data of a unit with the objects `os` and the main function `f` fits. -/
+structure Fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : Csyntax.program)
     (xs : List (Nat × (Int × Permission))) (ys : List (C.constant × (Int × Permission)))
     (m₀ : Mem) (rs : List Placed) : Prop where
-  objects : objects p = some os
   sizes : objectExtents I.names os = some xs
   literals : literalExtents os = some ys
   memory : Genv.init_mem (program_of_program tp) = some m₀
@@ -93,45 +111,40 @@ structure Fits (T : Table) (p : C.program) (I : Image) (tp : Csyntax.program) (o
   right : ((blocksOf rs).map (·.2)).Nodup
   data : ∀ r ∈ rs, defExtent (globalenv tp).genv_genv r.2.1 = some r.2.2 ∧
     (r.2.2.2 = .Nonempty ∨ bytesFit (blocksOf rs) I.mem m₀ r.1 r.2.1 r.2.2.1) ∧
-    ∀ f, I.code r.1 = some f → hasCode (globalenv tp) T f r.2.1
+    ∀ c, I.code r.1 = some c → Found T (globalenv tp) r.2.1 c
   env : tp.prog_comp_env = I.names.env
-  main : ∃ f f' b, mains p = [f] ∧ trFun T f = some f' ∧
+  main : ∃ f' b, trFun T f = some f' ∧
     Genv.find_symbol (globalenv tp).genv_genv tp.prog_main = some b ∧
     Genv.find_funct_ptr (globalenv tp).genv_genv b = some (.Internal f') ∧
     type_of_function f' = .Tfunction [] type_int32s cc_default
 
-def fits (T : Table) (p : C.program) (I : Image) (tp : Csyntax.program) : Bool :=
+def fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : Csyntax.program) : Bool :=
   let ge := globalenv tp
-  match objects p, Genv.init_mem (program_of_program tp), mains p with
-  | some os, some m₀, [f] =>
-    match objectExtents I.names os, literalExtents os with
-    | some xs, some ys =>
-      match placed ge T I.layout xs ys with
-      | some rs =>
-        let ρ := blocksOf rs
-        (ρ.map (·.1)).Nodup && (ρ.map (·.2)).Nodup &&
-        rs.all (fun r => defExtent ge.genv_genv r.2.1 = some r.2.2 &&
-          (r.2.2.2 = .Nonempty || bytesFit ρ I.mem m₀ r.1 r.2.1 r.2.2.1) &&
-          match I.code r.1 with
-          | some f => hasCode ge T f r.2.1
-          | none => true) &&
-        PTree.beq sameComposite tp.prog_comp_env I.names.env &&
-        match trFun T f, Genv.find_symbol ge.genv_genv tp.prog_main with
-        | some f', some b => hasCode ge T f b &&
-          type_of_function f' = .Tfunction [] type_int32s cc_default
-        | _, _ => false
-      | none => false
-    | _, _ => false
+  match Genv.init_mem (program_of_program tp), objectExtents I.names os, literalExtents os with
+  | some m₀, some xs, some ys =>
+    match placed ge T I.layout xs ys with
+    | some rs =>
+      let ρ := blocksOf rs
+      (ρ.map (·.1)).Nodup && (ρ.map (·.2)).Nodup &&
+      rs.all (fun r => defExtent ge.genv_genv r.2.1 = some r.2.2 &&
+        (r.2.2.2 = .Nonempty || bytesFit ρ I.mem m₀ r.1 r.2.1 r.2.2.1) &&
+        match I.code r.1 with
+        | some c => hasCode ge T c r.2.1
+        | none => true) &&
+      PTree.beq sameComposite tp.prog_comp_env I.names.env &&
+      match trFun T f, Genv.find_symbol ge.genv_genv tp.prog_main with
+      | some f', some b => hasCode ge T (.defined f) b &&
+        type_of_function f' = .Tfunction [] type_int32s cc_default
+      | _, _ => false
+    | none => false
   | _, _, _ => false
 
-theorem fits_sound {T : Table} {p : C.program} {I : Image} {tp : Csyntax.program}
-    (h : fits T p I tp) : ∃ os xs ys m₀ rs, Fits T p I tp os xs ys m₀ rs := by
+theorem fits_sound {T : Table} {os : List Object} {f : C.fundef} {I : Start} {tp : Csyntax.program}
+    (h : fits T os f I tp) : ∃ xs ys m₀ rs, Fits T os f I tp xs ys m₀ rs := by
   unfold fits at h
   dsimp only at h
   split at h <;> try contradiction
-  rename_i os m₀ f hos hm hf
-  split at h <;> try contradiction
-  rename_i xs ys hxs hys
+  rename_i m₀ xs ys hm hxs hys
   split at h <;> try contradiction
   rename_i rs hrs
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
@@ -139,16 +152,16 @@ theorem fits_sound {T : Table} {p : C.program} {I : Image} {tp : Csyntax.program
   split at h₅ <;> try contradiction
   rename_i f' b hf' hb
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h₅
-  obtain ⟨g, hg, hg'⟩ := hasCode_iff h₅.1
+  cases hasCode_found h₅.1 with
+  | defined hg hg' =>
   rw [hf'] at hg; cases hg
-  refine ⟨os, xs, ys, m₀, rs, hos, hxs, hys, hm, hrs, h₁, h₂, fun r hr => ?_, sameEnv h₄,
-    f, f', b, hf, hf', hb, hg', h₅.2⟩
+  refine ⟨xs, ys, m₀, rs, hxs, hys, hm, hrs, h₁, h₂, fun r hr => ?_, sameEnv h₄, f', b, hf', hb, hg', h₅.2⟩
   have := List.all_eq_true.mp h₃ r hr
   simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
   obtain ⟨⟨h₁, h₂⟩, h₃⟩ := this
-  refine ⟨h₁, h₂, fun f hf => ?_⟩
-  rw [hf] at h₃
-  exact h₃
+  refine ⟨h₁, h₂, fun c hc => ?_⟩
+  rw [hc] at h₃
+  exact hasCode_found h₃
 
 /-! ## Soundness -/
 
@@ -220,26 +233,23 @@ end
 def imageLayout (Λ : Layout) (ρ : Links) : Layout :=
   ⟨fun i => (Λ.symbol i).bind (ρ.lookup ·), fun c => (Λ.literal c).bind (ρ.lookup ·)⟩
 
-def imageCode (code : Block → Option C.fundef) (ρ : Links) : Block → Option C.fundef :=
+def imageCode (code : Block → Option Callee) (ρ : Links) : Block → Option Callee :=
   fun b => ((ρ.map Prod.swap).lookup b).bind code
 
-variable {T : Table} {p : C.program} {I : Image} {tp : Csyntax.program}
-  {os : List Object} {xs : List (Nat × (Int × Permission))}
-  {ys : List (C.constant × (Int × Permission))} {m₀ : Mem} {rs : List Placed} {N : Names}
+variable {T : Table} {f : C.fundef} {I : Start} {tp : Csyntax.program}
+  {os : List Object} {gs : List Block} {xs : List (Nat × (Int × Permission))}
+  {ys : List (C.constant × (Int × Permission))} {m₀ : Mem} {rs : List Placed}
 
 /-- The checked program is linked to the unit, and its start is related to
     the typed one. -/
-theorem Fits.linked (h : Fits T p I tp os xs ys m₀ rs) (hI : image p N = some I)
+theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
+    (hp : place I.names os = some (gs, I.layout, I.mem)) (hC : I.code = calleeAt (gs.zip os))
     (hN : T.names = I.names) (hT : ∀ {a b i}, T.atom a = some i → T.atom b = some i → a = b) :
     Linked T (globalenv tp) (imageLayout I.layout (blocksOf rs)) (imageCode I.code (blocksOf rs)) ∧
     ∃ w : World, w.left = I.mem ∧ w.right = m₀ ∧
       Global (imageLayout I.layout (blocksOf rs)) (imageCode I.code (blocksOf rs)) w I.layout I.code := by
-  simp only [image] at hI
-  obtain ⟨N', _, hI⟩ := Option.bind_eq_some_iff.mp hI
-  obtain ⟨os', hos, hI⟩ := Option.bind_eq_some_iff.mp hI
-  obtain ⟨⟨gs, Λ, m⟩, hp, hI⟩ := Option.bind_eq_some_iff.mp hI
-  rw [h.objects] at hos; cases hos
-  cases hI
+  obtain ⟨N, Λ, code, m⟩ := I
+  dsimp only at hp hC hN ⊢
   obtain ⟨xs', ys', hxs, hys, _, _, hs, hl, hs', hl', hc⟩ := place_sized hp
   rw [h.sizes] at hxs; cases hxs
   rw [h.literals] at hys; cases hys
@@ -293,7 +303,7 @@ theorem Fits.linked (h : Fits T p I tp os xs ys m₀ rs) (hI : image p N = some 
     · intro b' f hf
       obtain ⟨b, hb, hf⟩ := Option.bind_eq_some_iff.mp hf
       obtain ⟨e, hr⟩ := hmem (hback hb)
-      exact hasCode_iff ((h.data _ hr).2.2 f hf)
+      exact (h.data _ hr).2.2 f hf
   · refine ⟨opening (blocksOf rs) m m₀ h.right hfits, rfl, rfl, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩
     · intro i b hb
       obtain ⟨e, he⟩ := hs' i b hb
@@ -314,11 +324,12 @@ theorem Fits.linked (h : Fits T p I tp os xs ys m₀ rs) (hI : image p N = some 
       · show (blocksOf rs).inj b = some (b', 0)
         simp only [Links.inj, hlook hr, Option.map_some]
     · intro b f hf
-      have hb : (gs.zip os).lookup b = some (.function f) := by
-        change functionAt (gs.zip os) b = some f at hf
-        unfold functionAt at hf
+      obtain ⟨o, hb⟩ : ∃ o, (gs.zip os).lookup b = some o := by
+        rw [hC] at hf
+        unfold calleeAt at hf
         split at hf
-        · rename_i hg; cases hf; exact hg
+        · exact ⟨_, by assumption⟩
+        · exact ⟨_, by assumption⟩
         · contradiction
       have hb := hc _ _ hb
       obtain ⟨e, he⟩ := hs' _ b hb
@@ -343,26 +354,25 @@ theorem Fits.linked (h : Fits T p I tp os xs ys m₀ rs) (hI : image p N = some 
       obtain ⟨n, q, _, hx, _⟩ := hfits _ _ (hback hb)
       exact hx.valid
 
-/-- **A checked program has exactly the typed result in Csem, for all
-    evaluation orders.** -/
-theorem fits_behaviors [ExternalCalls] (h : fits T p I tp) (hI : image p N = some I) (hN : T.names = I.names)
-    (hT : ∀ {a b i}, T.atom a = some i → T.atom b = some i → a = b) {r : Int32}
-    (run : Returns p r N) :
-    ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates E0 r := by
-  obtain ⟨os, xs, ys, m₀, rs, h⟩ := fits_sound h
-  obtain ⟨L, w, hl, hr, hg⟩ := h.linked hI hN hT
-  obtain ⟨n, run⟩ := run
-  obtain ⟨I', f, hI', hf, hrun⟩ := runProgram_iff.mp run
-  rw [hI] at hI'; cases hI'
-  obtain ⟨g, f', b, hg', hf', hb, hb', ht⟩ := h.main
-  rw [hf] at hg'; cases hg'
-  obtain ⟨m, X, hrun⟩ := runMain_iff.mp hrun
+/-- **A checked program has exactly the typed result and the typed events
+    in Csem, for all evaluation orders.** -/
+theorem fits_behaviors [ExternalCalls] {X : Model} (hX : Agrees X) (h : fits T os f I tp)
+    (hp : place I.names os = some (gs, I.layout, I.mem)) (hC : I.code = calleeAt (gs.zip os))
+    (hN : T.names = I.names) (hT : ∀ {a b i}, T.atom a = some i → T.atom b = some i → a = b)
+    {n : Nat} {r : Int32 × Trace} (run : runLinkedMain X n I f = some r) :
+    ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates r.2 r.1 := by
+  obtain ⟨xs, ys, m₀, rs, h⟩ := fits_sound h
+  obtain ⟨L, w, hl, hr, hg⟩ := h.linked hp hC hN hT
+  obtain ⟨⟨v, m, Z⟩, hrun, run⟩ := Option.bind_eq_some_iff.mp run
+  obtain ⟨f', b, hf', hb, hb', ht⟩ := h.main
+  cases v <;> try contradiction
+  cases run
   rw [← hN, ← hl] at hrun
   intro beh
-  refine Exits.program (.initial_state_intro b _ m₀ h.memory hb hb' ht) ?_ beh
+  refine Runs.program (.initial_state_intro b _ m₀ h.memory hb hb' ht) ?_ beh
   rw [← hr]
-  exact activation L (L.calls n) hg hf' .nil hrun rfl fun u v' _ _ hv => by
+  exact activation hX L (L.calls hX n) hg hf' .nil hrun rfl fun u v' _ _ hv => by
     cases hv
-    exact Exits.done _
+    exact Runs.done (r := (_, _)) _
 
 end LCC.AArch64.Cfrontend.C2CProof.Objects

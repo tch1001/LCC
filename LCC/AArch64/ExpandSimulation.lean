@@ -418,6 +418,7 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
       obtain ⟨j', w, tm', call', hw, sh, incr, sps⟩ := world.shared.external (Pos.le_refl _) link.senv call
         (inject_lessdef_list hws le)
       obtain ⟨t, run, next, eff⟩ := loc.builtin (rel := rel) (cover _ _ _ fn trf _ loc.mem)
+        (sp ▸ world.aligned al pos small)
         (eval_builtin_args_preserved sym hargs'') call'
       exact .inl ⟨_, run, .run (world.update sh incr sps) fn trf hk next
         ((((regs.incr incr).undef _).set_res res hw).through eff.agree) (eff.flags fl) (eff.sp.trans sp)

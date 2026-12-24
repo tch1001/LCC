@@ -1,5 +1,5 @@
 /- Simulation of expanded assembly by the machine. -/
-import LCC.AArch64.Machine.Program
+import LCC.AArch64.Machine.CopyStep
 
 namespace LCC.AArch64.Machine
 open Asm Smallstep
@@ -10,22 +10,31 @@ variable {A : Place} {fixed : Address → Prop} {img : Image} {lib : Library} {g
 
 variable [ExternalCalls]
 
-theorem simulation (lib_ok : Faithful abi fixed img lib ge) {st st' : State} {t : Trace}
-    (step : Expanded.Step abi img.relocation ge st t st') (h : Matches fixed img lib ge st s) :
-    (∃ s', Plus Step lib s t s' ∧ Matches fixed img lib ge st' s') ∨
-      (distance st' < distance st ∧ t = E0 ∧ Matches fixed img lib ge st' s) := by
-  cases step with
-  | internal b ofs f i rs m rs' m' hpc hfun hinstr haligned hexec =>
-    rcases internal_simulation h hpc hfun hinstr haligned hexec with r | ⟨d, r⟩
-    · exact .inl r
-    · exact .inr ⟨d, rfl, r⟩
-  | builtin b ofs f ef args res rs m vargs t vres rs' m' hpc hfun hinstr hkept hargs hext hrs =>
-    obtain ⟨A, base, st, here, stack⟩ := internal_step h hpc hfun hinstr
-    obtain ⟨l, hl, size, -⟩ := here.lower
-    cases ef <;> try contradiction
+/-- Notes for a debugger have no code. The mark in front of a block copy has
+    none either, and the code after it does what the mark says. -/
+theorem builtin_simulation {ef : ExternalFunction} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg}
+    {vargs : List Val} {t : Trace} {vres : Val} {lbl : Label} {body : Code}
+    (h : Matches fixed img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
+    (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f))
+    (hinstr : find_instr (POfs.unsigned o) f.fn_code = some (.Pbuiltin ef args res)) (hkept : Expanded.kept ef = true)
+    (hbody : Expand.builtinBody lbl ef args res = .ok body) (hcode : body <+: f.fn_code.drop ((POfs.unsigned o).toNat + 1))
+    (haligned : Expand.specified ef = true → Expanded.Aligned (rs .SP))
+    (hargs : EvalBuiltinArgs (LCC.Genv.to_senv ge) rs (rs .SP) m args vargs)
+    (hext : external_call ef (LCC.Genv.to_senv ge) vargs m t vres m')
+    (hrs : rs' = Expanded.pass body.length (set_res res vres
+      (undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs))) :
+    (∃ s', Plus Step lib s t s' ∧ Matches fixed img lib ge (.State rs' m') s') ∨
+      (distance (.State rs' m') < distance (.State rs m) ∧ t = E0 ∧ Matches fixed img lib ge (.State rs' m') s) := by
+  obtain ⟨A, base, st, here, stack⟩ := internal_step h hpc hfun hinstr
+  obtain ⟨l, hl, size, -⟩ := here.lower
+  obtain ⟨len, -⟩ := checkCode_some here.placed.check
+  cases ef <;> try contradiction
+  case EF_debug =>
     cases res <;> try contradiction
     have hext : ExtcallDebugSem _ vargs m t vres m' := hext
     cases hext
+    cases hbody
+    rw [List.length_nil, Expanded.pass_zero] at hrs
     subst hrs
     have regs : Regs A (undef_regs ([.X16, .X30].map .IR) rs) s := st.regs.undef _
     have next : nextinstr (undef_regs ([.X16, .X30].map .IR) rs) .PC = Val.offset_ptr (rs .PC) POfs.one := by
@@ -36,6 +45,62 @@ theorem simulation (lib_ok : Faithful abi fixed img lib ge) {st st' : State} {t 
       exact (by simpa [setsFlags] using h : Bit (rs (.CR .CC)) s.flags.c)
     · intro b o a h ha
       exact stack b o a (show rs .SP = _ from h) ha
+  case EF_memcpy sz al =>
+    cases res <;> try contradiction
+    obtain ⟨dst, src, rfl⟩ : ∃ dst src, args = [dst, src] := by
+      match args, hbody with
+      | [dst, src], _ => exact ⟨dst, src, rfl⟩
+    rw [unsigned_toNat] at hcode
+    have ok := copiesOk_at (checkCode_copies here.placed.check) (n := o.toNat) (k := f.fn_code) (pos := 0) (by
+      obtain ⟨pre, suf, e, hn, -⟩ := find_split hinstr
+      have : o.toNat = pre.length := by have := unsigned_toNat o; omega
+      rw [e, this, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+      rfl)
+    rw [Nat.zero_add] at ok
+    have inside : o.toNat + 1 + body.length ≤ f.fn_code.length := by
+      have := hcode.length_le
+      rw [List.length_drop] at this
+      have := here.lt
+      omega
+    have ho : (o + BitVec.ofNat 64 (body.length + 1)).toNat = o.toNat + 1 + body.length := by
+      rw [BitVec.toNat_add, BitVec.toNat_ofNat]
+      omega
+    have pc : rs' .PC = .Vptr b (o + BitVec.ofNat 64 (body.length + 1)) := by
+      rw [hrs]
+      simp [Expanded.pass, set_res, undef_regs, destroyed_by_builtin, preg_of, Asm.set, hpc, Val.offset_ptr]
+      exact congrArg (o + ·) (BitVec.ofInt_natCast 64 (body.length + 1))
+    obtain ⟨rfl, s', star, m⟩ := copy_step h hpc hfun hinstr hbody hcode ok (haligned rfl) hargs hext pc ho
+      (by
+        intro r hr
+        simp only [copyTemps, List.mem_cons, List.not_mem_nil, or_false] at hr
+        rcases hr with rfl | rfl | rfl | rfl | rfl <;>
+          simp [hrs, Expanded.pass, set_res, undef_regs, destroyed_by_builtin, preg_of, Asm.set])
+      (by
+        intro r hr hi
+        have h14 := hi .X14 (by decide)
+        have h15 := hi .X15 (by decide)
+        have h16 := hi .X16 (by decide)
+        have h17 := hi .X17 (by decide)
+        have h30 := hi .X30 (by decide)
+        simp [hrs, Expanded.pass, set_res, undef_regs, destroyed_by_builtin, preg_of, Asm.set, hr, h14, h15, h16, h17, h30])
+    rcases star_inv Step star with ⟨rfl, -⟩ | plus
+    · refine .inr ⟨?_, rfl, m⟩
+      simp only [distance, pc, hpc]
+      have := here.lt
+      omega
+    · exact .inl ⟨s', plus, m⟩
+
+theorem simulation (lib_ok : Faithful abi fixed img lib ge) {st st' : State} {t : Trace}
+    (step : Expanded.Step abi img.relocation ge st t st') (h : Matches fixed img lib ge st s) :
+    (∃ s', Plus Step lib s t s' ∧ Matches fixed img lib ge st' s') ∨
+      (distance st' < distance st ∧ t = E0 ∧ Matches fixed img lib ge st' s) := by
+  cases step with
+  | internal b ofs f i rs m rs' m' hpc hfun hinstr haligned hexec =>
+    rcases internal_simulation h hpc hfun hinstr haligned hexec with r | ⟨d, r⟩
+    · exact .inl r
+    · exact .inr ⟨d, rfl, r⟩
+  | builtin b ofs f ef args res rs m vargs t vres rs' m' lbl body hpc hfun hinstr hkept hbody hcode haligned hargs hext hrs =>
+    exact builtin_simulation h hpc hfun hinstr hkept hbody hcode haligned hargs hext hrs
   | external b ef args result rs m t rs' m' hpc hfun haligned hargs hext hrs =>
     cases h with
     | @intro A _ _ _ st world pc stack =>

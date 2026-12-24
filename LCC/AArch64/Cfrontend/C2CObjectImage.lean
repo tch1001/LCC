@@ -92,6 +92,8 @@ theorem setUp_sized {N : Names} {Λ : Layout} : ∀ (os : List Object) {m m' : M
   | [], m, m', h, b, n, p, hs => by cases h; exact hs
   | .function f :: os, m, m', h, b, n, p, hs => by
       simp only [setUp] at h; exact setUp_sized os h hs
+  | .external id t :: os, m, m', h, b, n, p, hs => by
+      simp only [setUp] at h; exact setUp_sized os h hs
   | .variable x t none :: os, m, m', h, b, n, p, hs => by
       simp only [setUp] at h; exact setUp_sized os h hs
   | .variable x t (some i) :: os, m, m', h, b, n, p, hs => by

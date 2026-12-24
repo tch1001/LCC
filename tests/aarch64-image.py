@@ -71,7 +71,7 @@ def library(system, work, base):
     libs, image = run.library(system, work), work / f"library-{system}.image"
     main = work / f"library-main-{system}.o"
     run.sh("clang", f"--target={run.TARGET[system]}", "-x", "c", "-c", "-o", main, "-", input=b"int main(void){return 0;}")
-    run.link(system, work, [main, *libs], image, ("--image-base=" if system == "linux" else "-image_base=") + hex(base))
+    run.link(system, work, [main, *libs], image, "--image-base" if system == "linux" else "-image_base", hex(base))
     return image
 
 

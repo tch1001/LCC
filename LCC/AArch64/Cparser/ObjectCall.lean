@@ -465,8 +465,7 @@ theorem runFun_sim (hφ : OracleRel w φ ψ) (hΛ : LayoutRel w Λ Λ') (hn : n 
     rw [List.drop_of_length_le (by omega), List.take_of_length_le (by omega)]
     refine Option.bind_eq_some_iff.mpr ⟨_, hfree, rfl⟩
   · have := (hX.before hw₄).settle
-    exact forall2_mono this fun a b h => ⟨h.1, h.2.1, h.2.2.1, by
-      simpa only [World.maps, hmap] using h.2.2.2⟩
+    exact forall2_mono this fun a b h => h.mono (by simp only [World.maps, hmap]; exact id)
   · change Val.inject z.map v v'
     rw [hmap]; exact hv
 

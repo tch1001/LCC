@@ -9,7 +9,8 @@
   those in W. Operands whose order C leaves open are both described from
   the same cells, and neither may modify a byte of the other. So the rules
   mention no order, and a reduction anywhere in the expression respects
-  them (Den.context).
+  them (Den.context). A further index is the list of events that the calls
+  of a emit. At most one of two such operands may emit events.
 
   Blocks have different numbers in different orders, since calls allocate.
   The rules use the numbers of the typed semantics, and `j` maps those that
@@ -28,106 +29,107 @@ open Csem Ctypes Csyntax AArch64.Cop
 
 /-- The effect of a call depends only on the bytes it touches. -/
 structure Local (S : Site) : Prop where
-  sub : ∀ {b t vs σ v σ' X W}, S.call b t vs σ v σ' X W → ∀ c i, W c i → X c i
-  frame : ∀ {b t vs σ v σ' X W}, S.call b t vs σ v σ' X W → ∀ c i, ¬ W c i → σ' c i = σ c i
-  cong : ∀ {b t vs σ v σ' X W}, S.call b t vs σ v σ' X W → ∀ τ : Cells,
-    (∀ c i, X c i → τ c i = σ c i) → S.call b t vs τ v (merge W σ' τ) X W
+  sub : ∀ {b t vs σ v σ' X W T}, S.call b t vs σ v σ' X W T → ∀ c i, W c i → X c i
+  frame : ∀ {b t vs σ v σ' X W T}, S.call b t vs σ v σ' X W T → ∀ c i, ¬ W c i → σ' c i = σ c i
+  cong : ∀ {b t vs σ v σ' X W T}, S.call b t vs σ v σ' X W T → ∀ τ : Cells,
+    (∀ c i, X c i → τ c i = σ c i) → S.call b t vs τ v (merge W σ' τ) X W T
 
 /-- Two evaluations, one after the other, create different blocks. -/
 def Split (S : Site) (W V : Foot) : Prop := ∀ b o, W b o → V b o → Mem.valid_block S.base b
 
 mutual
 inductive Den (S : Site) (j : Val.Meminj) :
-    Cells → kind → expr → Val → Cells → Foot → Foot → Prop where
-  | value {σ v v' ty} : Val.inject j v v' → Den S j σ .RV (.Eval v' ty) v σ no no
+    Cells → kind → expr → Val → Cells → Foot → Foot → Trace → Prop where
+  | value {σ v v' ty} : Val.inject j v v' → Den S j σ .RV (.Eval v' ty) v σ no no []
   | loc {σ b b' o ty} : j b = some (b', 0) →
-      Den S j σ .LV (.Eloc b' o .Full ty) (.Vptr b o) σ no no
+      Den S j σ .LV (.Eloc b' o .Full ty) (.Vptr b o) σ no no []
   | name {σ id ty b} : S.find id ty b →
-      Den S j σ .LV (.Evar id ty) (.Vptr b POfs.zero) σ no no
-  | deref {σ a ty b o σ' X W} : Den S j σ .RV a (.Vptr b o) σ' X W →
-      Den S j σ .LV (.Ederef a ty) (.Vptr b o) σ' X W
-  | struct {σ a f ty b o σ' X W id at' co d} : Den S j σ .RV a (.Vptr b o) σ' X W →
+      Den S j σ .LV (.Evar id ty) (.Vptr b POfs.zero) σ no no []
+  | deref {σ a ty b o σ' X W T} : Den S j σ .RV a (.Vptr b o) σ' X W T →
+      Den S j σ .LV (.Ederef a ty) (.Vptr b o) σ' X W T
+  | struct {σ a f ty b o σ' X W id at' co d T} : Den S j σ .RV a (.Vptr b o) σ' X W T →
       typeof a = .Tstruct id at' → PTree.get id S.env = some co →
       field_offset S.env f co.co_members = .ok (d, .Full) →
-      Den S j σ .LV (.Efield a f ty) (.Vptr b (POfs.add o (POfs.repr d))) σ' X W
-  | union {σ a f ty b o σ' X W id at' co d} : Den S j σ .RV a (.Vptr b o) σ' X W →
+      Den S j σ .LV (.Efield a f ty) (.Vptr b (POfs.add o (POfs.repr d))) σ' X W T
+  | union {σ a f ty b o σ' X W id at' co d T} : Den S j σ .RV a (.Vptr b o) σ' X W T →
       typeof a = .Tunion id at' → PTree.get id S.env = some co →
       union_field_offset S.env f co.co_members = .ok (d, .Full) →
-      Den S j σ .LV (.Efield a f ty) (.Vptr b (POfs.add o (POfs.repr d))) σ' X W
-  | fetch {σ l ty b o v σ' X W Y} : Den S j σ .LV l (.Vptr b o) σ' X W → typeof l = ty →
-      Fetch S.base ty σ' b o v Y → Den S j σ .RV (.Evalof l ty) v σ' (join X Y) W
-  | addrof {σ l ty b o σ' X W} : Den S j σ .LV l (.Vptr b o) σ' X W →
-      Den S j σ .RV (.Eaddrof l ty) (.Vptr b o) σ' X W
-  | sizeof {σ t ty} : Den S j σ .RV (.Esizeof t ty) (Vptrofs (POfs.repr (sizeof S.env t))) σ no no
-  | alignof {σ t ty} : Den S j σ .RV (.Ealignof t ty) (Vptrofs (POfs.repr (alignof S.env t))) σ no no
-  | unop {σ op a ty v w σ' X W} : Den S j σ .RV a v σ' X W →
+      Den S j σ .LV (.Efield a f ty) (.Vptr b (POfs.add o (POfs.repr d))) σ' X W T
+  | fetch {σ l ty b o v σ' X W Y T} : Den S j σ .LV l (.Vptr b o) σ' X W T → typeof l = ty →
+      Fetch S.base ty σ' b o v Y → Den S j σ .RV (.Evalof l ty) v σ' (join X Y) W T
+  | addrof {σ l ty b o σ' X W T} : Den S j σ .LV l (.Vptr b o) σ' X W T →
+      Den S j σ .RV (.Eaddrof l ty) (.Vptr b o) σ' X W T
+  | sizeof {σ t ty} : Den S j σ .RV (.Esizeof t ty) (Vptrofs (POfs.repr (sizeof S.env t))) σ no no []
+  | alignof {σ t ty} : Den S j σ .RV (.Ealignof t ty) (Vptrofs (POfs.repr (alignof S.env t))) σ no no []
+  | unop {σ op a ty v w σ' X W T} : Den S j σ .RV a v σ' X W T →
       sem_unary_operation op v (typeof a) S.base = some w →
-      Den S j σ .RV (.Eunop op a ty) w σ' X W
-  | binop {σ op a b ty v w u σ₁ σ₂ X W Y V} : Den S j σ .RV a v σ₁ X W →
-      Den S j σ .RV b w σ₂ Y V → Apart X W Y V →
+      Den S j σ .RV (.Eunop op a ty) w σ' X W T
+  | binop {σ op a b ty v w u σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
+      Den S j σ .RV b w σ₂ Y V U → Apart X W Y V T U →
       sem_binary_operation S.env op v (typeof a) w (typeof b) S.base = some u →
-      Den S j σ .RV (.Ebinop op a b ty) u (merge W σ₁ σ₂) (join X Y) (join W V)
-  | cast {σ a ty v w σ' X W} : Den S j σ .RV a v σ' X W →
-      sem_cast v (typeof a) ty S.base = some w → Den S j σ .RV (.Ecast a ty) w σ' X W
-  | paren {σ a ty ty' v w σ' X W} : Den S j σ .RV a v σ' X W →
-      sem_cast v (typeof a) ty S.base = some w → Den S j σ .RV (.Eparen a ty ty') w σ' X W
-  | andTrue {σ a b ty v w u σ₁ σ₂ X W Y V} : Den S j σ .RV a v σ₁ X W →
-      bool_val v (typeof a) S.base = some true → Den S j σ₁ .RV b w σ₂ Y V → Split S W V →
+      Den S j σ .RV (.Ebinop op a b ty) u (merge W σ₁ σ₂) (join X Y) (join W V) (T ++ U)
+  | cast {σ a ty v w σ' X W T} : Den S j σ .RV a v σ' X W T →
+      sem_cast v (typeof a) ty S.base = some w → Den S j σ .RV (.Ecast a ty) w σ' X W T
+  | paren {σ a ty ty' v w σ' X W T} : Den S j σ .RV a v σ' X W T →
+      sem_cast v (typeof a) ty S.base = some w → Den S j σ .RV (.Eparen a ty ty') w σ' X W T
+  | andTrue {σ a b ty v w u σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
+      bool_val v (typeof a) S.base = some true → Den S j σ₁ .RV b w σ₂ Y V U → Split S W V →
       sem_cast w (typeof b) type_bool S.base = some u →
-      Den S j σ .RV (.Eseqand a b ty) u σ₂ (join X Y) (join W V)
-  | andFalse {σ a b ty v σ₁ X W} : Den S j σ .RV a v σ₁ X W →
+      Den S j σ .RV (.Eseqand a b ty) u σ₂ (join X Y) (join W V) (T ++ U)
+  | andFalse {σ a b ty v σ₁ X W T} : Den S j σ .RV a v σ₁ X W T →
       bool_val v (typeof a) S.base = some false →
-      Den S j σ .RV (.Eseqand a b ty) (.Vint I32.zero) σ₁ X W
-  | orTrue {σ a b ty v σ₁ X W} : Den S j σ .RV a v σ₁ X W →
+      Den S j σ .RV (.Eseqand a b ty) (.Vint I32.zero) σ₁ X W T
+  | orTrue {σ a b ty v σ₁ X W T} : Den S j σ .RV a v σ₁ X W T →
       bool_val v (typeof a) S.base = some true →
-      Den S j σ .RV (.Eseqor a b ty) (.Vint I32.one) σ₁ X W
-  | orFalse {σ a b ty v w u σ₁ σ₂ X W Y V} : Den S j σ .RV a v σ₁ X W →
-      bool_val v (typeof a) S.base = some false → Den S j σ₁ .RV b w σ₂ Y V → Split S W V →
+      Den S j σ .RV (.Eseqor a b ty) (.Vint I32.one) σ₁ X W T
+  | orFalse {σ a b ty v w u σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
+      bool_val v (typeof a) S.base = some false → Den S j σ₁ .RV b w σ₂ Y V U → Split S W V →
       sem_cast w (typeof b) type_bool S.base = some u →
-      Den S j σ .RV (.Eseqor a b ty) u σ₂ (join X Y) (join W V)
-  | cond {σ a b c ty v flag w u σ₁ σ₂ X W Y V} : Den S j σ .RV a v σ₁ X W →
+      Den S j σ .RV (.Eseqor a b ty) u σ₂ (join X Y) (join W V) (T ++ U)
+  | cond {σ a b c ty v flag w u σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
       bool_val v (typeof a) S.base = some flag →
-      Den S j σ₁ .RV (if flag then b else c) w σ₂ Y V → Split S W V →
+      Den S j σ₁ .RV (if flag then b else c) w σ₂ Y V U → Split S W V →
       sem_cast w (typeof (if flag then b else c)) ty S.base = some u →
-      Den S j σ .RV (.Econdition a b c ty) u σ₂ (join X Y) (join W V)
-  | comma {σ a b ty v w σ₁ σ₂ X W Y V} : Den S j σ .RV a v σ₁ X W → typeof b = ty →
-      Den S j σ₁ .RV b w σ₂ Y V → Split S W V →
-      Den S j σ .RV (.Ecomma a b ty) w σ₂ (join X Y) (join W V)
-  | assign {σ l a ty b o v w σ₁ σ₂ σ₃ X W Y V Z U} : Den S j σ .LV l (.Vptr b o) σ₁ X W →
-      typeof l = ty → Den S j σ .RV a v σ₂ Y V → Apart X W Y V →
+      Den S j σ .RV (.Econdition a b c ty) u σ₂ (join X Y) (join W V) (T ++ U)
+  | comma {σ a b ty v w σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T → typeof b = ty →
+      Den S j σ₁ .RV b w σ₂ Y V U → Split S W V →
+      Den S j σ .RV (.Ecomma a b ty) w σ₂ (join X Y) (join W V) (T ++ U)
+  | assign {σ l a ty b o v w σ₁ σ₂ σ₃ X W Y V Z U T T₂} : Den S j σ .LV l (.Vptr b o) σ₁ X W T →
+      typeof l = ty → Den S j σ .RV a v σ₂ Y V T₂ → Apart X W Y V T T₂ →
       sem_cast v (typeof a) ty S.base = some w →
       Store S.base S.env ty (merge W σ₁ σ₂) b o w σ₃ Z U →
-      Den S j σ .RV (.Eassign l a ty) w σ₃ (join (join X Y) Z) (join (join W V) U)
-  | update {σ op l a res ty b o v old u w σ₁ σ₂ σ₃ X W Y V R Z U} :
-      Den S j σ .LV l (.Vptr b o) σ₁ X W → typeof l = ty → Den S j σ .RV a v σ₂ Y V →
-      Apart X W Y V → Fetch S.base ty (merge W σ₁ σ₂) b o old R →
+      Den S j σ .RV (.Eassign l a ty) w σ₃ (join (join X Y) Z) (join (join W V) U) (T ++ T₂)
+  | update {σ op l a res ty b o v old u w σ₁ σ₂ σ₃ X W Y V R Z U T T₂} :
+      Den S j σ .LV l (.Vptr b o) σ₁ X W T → typeof l = ty → Den S j σ .RV a v σ₂ Y V T₂ →
+      Apart X W Y V T T₂ → Fetch S.base ty (merge W σ₁ σ₂) b o old R →
       sem_binary_operation S.env op old ty v (typeof a) S.base = some u →
       sem_cast u res ty S.base = some w →
       Store S.base S.env ty (merge W σ₁ σ₂) b o w σ₃ Z U →
       Den S j σ .RV (.Eassignop op l a res ty) w σ₃ (join (join X Y) (join R Z))
-        (join (join W V) U)
-  | step {σ d l ty b o old u w σ₁ σ₂ X W R Z U} : Den S j σ .LV l (.Vptr b o) σ₁ X W →
+        (join (join W V) U) (T ++ T₂)
+  | step {σ d l ty b o old u w σ₁ σ₂ X W R Z U T} : Den S j σ .LV l (.Vptr b o) σ₁ X W T →
       typeof l = ty → Fetch S.base ty σ₁ b o old R →
       sem_binary_operation S.env (match d with | .Incr => .Oadd | .Decr => .Osub)
         old ty (.Vint I32.one) type_int32s S.base = some u →
       sem_cast u (incrdecr_type ty) ty S.base = some w →
       Store S.base S.env ty σ₁ b o w σ₂ Z U →
-      Den S j σ .RV (.Epostincr d l ty) old σ₂ (join X (join R Z)) (join W U)
-  | call {σ a args ty b targs tres cc vs v σ₁ σ₂ σ₃ X W Y V Z U} :
-      Den S j σ .RV a (.Vptr b POfs.zero) σ₁ X W →
+      Den S j σ .RV (.Epostincr d l ty) old σ₂ (join X (join R Z)) (join W U) T
+  | call {σ a args ty b targs tres cc vs v σ₁ σ₂ σ₃ X W Y V Z U T T₂ T₃} :
+      Den S j σ .RV a (.Vptr b POfs.zero) σ₁ X W T →
       classify_fun (typeof a) = .fun_case_f targs tres cc →
-      DenArgs S j σ args targs vs σ₂ Y V → Apart X W Y V →
-      S.call b (.Tfunction targs tres cc) vs (merge W σ₁ σ₂) v σ₃ Z U → Split S (join W V) U →
+      DenArgs S j σ args targs vs σ₂ Y V T₂ → Apart X W Y V T T₂ →
+      S.call b (.Tfunction targs tres cc) vs (merge W σ₁ σ₂) v σ₃ Z U T₃ → Split S (join W V) U →
       Den S j σ .RV (.Ecall a args ty) v σ₃ (join (join X Y) Z) (join (join W V) U)
+        (T ++ T₂ ++ T₃)
 
 /-- Arguments after conversion to the parameter types. -/
 inductive DenArgs (S : Site) (j : Val.Meminj) :
-    Cells → exprlist → List Ctypes.type → List Val → Cells → Foot → Foot → Prop where
-  | nil {σ} : DenArgs S j σ .Enil [] [] σ no no
-  | cons {σ a el t ts v w vs σ₁ σ₂ X W Y V} : Den S j σ .RV a v σ₁ X W →
-      sem_cast v (typeof a) t S.base = some w → DenArgs S j σ el ts vs σ₂ Y V →
-      Apart X W Y V →
-      DenArgs S j σ (.Econs a el) (t :: ts) (w :: vs) (merge W σ₁ σ₂) (join X Y) (join W V)
+    Cells → exprlist → List Ctypes.type → List Val → Cells → Foot → Foot → Trace → Prop where
+  | nil {σ} : DenArgs S j σ .Enil [] [] σ no no []
+  | cons {σ a el t ts v w vs σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
+      sem_cast v (typeof a) t S.base = some w → DenArgs S j σ el ts vs σ₂ Y V U →
+      Apart X W Y V T U →
+      DenArgs S j σ (.Econs a el) (t :: ts) (w :: vs) (merge W σ₁ σ₂) (join X Y) (join W V) (T ++ U)
 end
 
 variable {S : Site} {j j₁ : Val.Meminj} {σ σ' σ₁ τ : Cells} {X W Y V X₁ W₁ Y₁ V₁ Q : Foot}
@@ -139,7 +141,7 @@ theorem merge_no (σ τ : Cells) : merge no σ τ = τ := by
 
 mutual
 /-- What is written is touched, and nothing else changes. -/
-theorem Den.facts (hS : Local S) {σ σ' K a v X W} (h : Den S j σ K a v σ' X W) :
+theorem Den.facts (hS : Local S) {σ σ' K a v X W T} (h : Den S j σ K a v σ' X W T) :
     (∀ b o, W b o → X b o) ∧ ∀ b o, ¬ W b o → σ' b o = σ b o := by
   match h with
   | .value _ | .loc _ | .name _ | .sizeof | .alignof =>
@@ -175,7 +177,7 @@ theorem Den.facts (hS : Local S) {σ σ' K a v X W} (h : Den S j σ K a v σ' X 
     have h₄ := hS.frame hr
     exact ⟨by grind, by intro b o; grind [merge]⟩
 
-theorem DenArgs.facts (hS : Local S) {σ σ' el ts vs X W} (h : DenArgs S j σ el ts vs σ' X W) :
+theorem DenArgs.facts (hS : Local S) {σ σ' el ts vs X W T} (h : DenArgs S j σ el ts vs σ' X W T) :
     (∀ b o, W b o → X b o) ∧ ∀ b o, ¬ W b o → σ' b o = σ b o := by
   match h with
   | .nil => exact ⟨fun _ _ h => h, fun _ _ _ => rfl⟩
@@ -187,8 +189,8 @@ end
 
 mutual
 /-- More blocks exist. -/
-theorem Den.mono (hj : inject_incr j j₁) {σ σ' K a v X W} (h : Den S j σ K a v σ' X W) :
-    Den S j₁ σ K a v σ' X W := by
+theorem Den.mono (hj : inject_incr j j₁) {σ σ' K a v X W T} (h : Den S j σ K a v σ' X W T) :
+    Den S j₁ σ K a v σ' X W T := by
   match h with
   | .value h => exact .value (val_inject_incr _ _ _ _ hj h)
   | .loc h => exact .loc (hj _ _ _ h)
@@ -216,8 +218,8 @@ theorem Den.mono (hj : inject_incr j j₁) {σ σ' K a v X W} (h : Den S j σ K 
   | .step ha h₁ h₂ h₃ h₄ h₅ => exact .step (ha.mono hj) h₁ h₂ h₃ h₄ h₅
   | .call ha h₁ hs h₂ h₃ h₄ => exact .call (ha.mono hj) h₁ (hs.mono hj) h₂ h₃ h₄
 
-theorem DenArgs.mono (hj : inject_incr j j₁) {σ σ' el ts vs X W}
-    (h : DenArgs S j σ el ts vs σ' X W) : DenArgs S j₁ σ el ts vs σ' X W := by
+theorem DenArgs.mono (hj : inject_incr j j₁) {σ σ' el ts vs X W T}
+    (h : DenArgs S j σ el ts vs σ' X W T) : DenArgs S j₁ σ el ts vs σ' X W T := by
   match h with
   | .nil => exact .nil
   | .cons ha h₁ hs h₂ => exact .cons (ha.mono hj) h₁ (hs.mono hj) h₂
@@ -266,8 +268,8 @@ theorem merge_join {σ' ρ : Cells} (h : ∀ b o, ¬ W b o → σ' b o = ρ b o)
 
 mutual
 /-- Only the bytes X matter. -/
-theorem Den.cong (hS : Local S) {σ σ' K a v X W} (h : Den S j σ K a v σ' X W) :
-    Moves (fun σ σ' => Den S j σ K a v σ' X W) σ σ' X W := by
+theorem Den.cong (hS : Local S) {σ σ' K a v X W T} (h : Den S j σ K a v σ' X W T) :
+    Moves (fun σ σ' => Den S j σ K a v σ' X W T) σ σ' X W := by
   intro τ ht
   match h with
   | .value h => rw [merge_no]; exact .value h
@@ -347,8 +349,8 @@ theorem Den.cong (hS : Local S) {σ σ' K a v X W} (h : Den S j σ K a v σ' X W
     rw [← he]
     rw [merge_join (hS.frame hr)] at k₃; exact k₃
 
-theorem DenArgs.cong (hS : Local S) {σ σ' el ts vs X W} (h : DenArgs S j σ el ts vs σ' X W) :
-    Moves (fun σ σ' => DenArgs S j σ el ts vs σ' X W) σ σ' X W := by
+theorem DenArgs.cong (hS : Local S) {σ σ' el ts vs X W T} (h : DenArgs S j σ el ts vs σ' X W T) :
+    Moves (fun σ σ' => DenArgs S j σ el ts vs σ' X W T) σ σ' X W := by
   intro τ ht
   match h with
   | .nil => rw [merge_no]; exact .nil

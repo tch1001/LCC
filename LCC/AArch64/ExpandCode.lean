@@ -457,20 +457,18 @@ theorem NoLabel.expandInline {e : Env} {name : String} {args : List (BuiltinArg 
     · contradiction
   · contradiction
 
-theorem labels_builtin {e : Env} {l x : Label} {ef : ExternalFunction} {args : List (BuiltinArg Preg)}
-    {res : BuiltinRes Preg} {c : Code} (h : expandBuiltin e l ef args res = .ok c)
+theorem labels_body {l x : Label} {ef : ExternalFunction} {args : List (BuiltinArg Preg)}
+    {res : BuiltinRes Preg} {c : Code} (h : builtinBody l ef args res = .ok c)
     (hx : .Plabel x ∈ c) : x = l := by
   have no : NoLabel c → x = l := fun h => absurd hx (h x)
-  unfold expandBuiltin at h
+  unfold builtinBody at h
   split at h
-  · exact no (.expandInline h)
   · split at h
     · exact no (.volatileAccess (fun _ _ _ h => NoLabel.vload h) h)
     · contradiction
   · split at h
     · exact no (.volatileAccess (fun _ _ _ h => NoLabel.vstore h) h)
     · contradiction
-  · exact no (.annotVal h)
   · split at h
     · split at h
       · exact no (.memcpySmall h)
@@ -478,11 +476,29 @@ theorem labels_builtin {e : Env} {l x : Label} {ef : ExternalFunction} {args : L
     · contradiction
   · cases h
     simp at hx
-  · cases h
-    simp at hx
-  · cases h
-    simp at hx
-  · contradiction
+
+theorem expandBuiltin_kept {b : Res Code} {i : Instruction} {c : Code}
+    (h : (b.bind fun body => .ok (i :: body)) = .ok c) : ∃ body, b = .ok body ∧ i :: body = c := by
+  cases b with
+  | ok body => exact ⟨body, rfl, Res.ok.inj h⟩
+  | error e => cases h
+
+theorem labels_builtin {e : Env} {l x : Label} {ef : ExternalFunction} {args : List (BuiltinArg Preg)}
+    {res : BuiltinRes Preg} {c : Code} (h : expandBuiltin e l ef args res = .ok c)
+    (hx : .Plabel x ∈ c) : x = l := by
+  have no : NoLabel c → x = l := fun h => absurd hx (h x)
+  unfold expandBuiltin at h
+  split at h
+  · exact no (.expandInline h)
+  · exact no (.annotVal h)
+  all_goals first
+    | contradiction
+    | skip
+  all_goals
+    obtain ⟨body, hb, h⟩ := expandBuiltin_kept h
+    cases h
+    simp only [List.mem_cons, reduceCtorEq, false_or] at hx
+    exact labels_body hb hx
 
 /-- The only labels in the replacement of `i` are the label that `i` itself
     defines and the one reserved for it. -/

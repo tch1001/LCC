@@ -1,9 +1,10 @@
 /-
   Builtins in expanded assembly: annotations, debug marks and inline
   assembly, which stay, and the known builtins that turn into instructions.
+  Block copies and volatile accesses stay as a mark in front of their code.
   `covered` lists what the proof handles. It does not cover variable-argument
-  lists, block copies, volatile accesses, and builtins whose only meaning is
-  the uninterpreted semantics of external functions.
+  lists and builtins whose only meaning is the uninterpreted semantics of
+  external functions.
 -/
 import LCC.AArch64.ExpandEntry
 import LCC.AArch64.AsmBuiltin
@@ -20,7 +21,7 @@ def coveredExternal : ExternalFunction → Bool
     | some .BI_fsqrt | some .BI_i16_bswap | some .BI_i32_bswap | some .BI_i64_bswap
     | some .BI_unreachable => true
     | _ => false
-  | _ => false
+  | ef => specified ef
 
 def covered : Instruction → Bool
   | .Pbuiltin ef _ _ => coveredExternal ef
@@ -75,21 +76,45 @@ theorem bswap16_value (n : Int32) :
 variable [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge : Genv} {tf : Asm.Function}
     {fb : Block} {rs : Regset} {k : Code}
 
-/-- Registers after the call of a builtin that stays in the code. -/
-def marked (ef : ExternalFunction) (res : BuiltinRes Preg) (v : Val) (rs : Regset) : Regset :=
-  nextinstr (set_res res v
+/-- Registers after the call of a builtin that stays in the code, in front of
+    `n` instructions. -/
+def marked (n : Nat) (ef : ExternalFunction) (res : BuiltinRes Preg) (v : Val) (rs : Regset) : Regset :=
+  Expanded.pass n (set_res res v
     (undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs))
 
-/-- A replacement that starts with a builtin and continues with ordinary
-    instructions. -/
+omit [ExternalCalls] in
+/-- The code after an instruction, and a jump over a part of it. -/
+theorem located_pass {i : Instruction} {body c : Code} (loc : Located ge rs (i :: (body ++ c))) :
+    ∃ b ofs f, rs .PC = .Vptr b ofs ∧ LCC.Genv.find_funct_ptr ge b = some (.Internal f) ∧
+      find_instr (POfs.unsigned ofs) f.fn_code = some i ∧
+      body <+: f.fn_code.drop ((POfs.unsigned ofs).toNat + 1) ∧
+      ∀ t, t .PC = Val.offset_ptr (rs .PC) (POfs.repr (body.length + 1)) → Located ge t c := by
+  obtain ⟨b, f, pre, fn, bound, code, pc⟩ := loc
+  have low : list_length_z pre ≤ POfs.max_unsigned := by
+    rw [code] at bound
+    simp only [list_length_z, List.length_append, List.length_cons] at bound ⊢
+    omega
+  refine ⟨b, _, f, pc, fn, ?_, ?_, fun t ht => ⟨b, f, pre ++ i :: body, fn, bound, by simp [code], ?_⟩⟩
+  · rw [position_unsigned low, code, find_instr_append]
+  · rw [position_unsigned low, code, show (list_length_z pre).toNat + 1 = pre.length + 1 from by simp [list_length_z],
+      ← List.drop_drop, List.drop_left]
+    exact List.prefix_append _ _
+  · rw [ht, pc]
+    simp only [Val.offset_ptr, list_length_z, List.length_append, List.length_cons, Int.natCast_add,
+      Int.natCast_one, POfs.add, POfs.repr, I64.add, I64.repr, ← BitVec.ofInt_add]
+
+/-- A replacement that starts with a builtin and its code, and continues with
+    ordinary instructions. -/
 theorem At.marked {i : Instruction} {ef : ExternalFunction} {args : List (BuiltinArg Preg)}
     {res : BuiltinRes Preg} {m m' : Mem} {vs : List Val} {tr : Trace} {v : Val} {Q : Regset → Prop}
     (loc : At abi ge tf fb rs (i :: k)) (keep : Expanded.kept ef = true)
     (arg : EvalBuiltinArgs (LCC.Genv.to_senv ge) rs (rs .SP) m args vs)
     (call : external_call ef (LCC.Genv.to_senv ge) vs m tr v m')
-    (npc : Expand.marked ef res v rs .PC = Val.offset_ptr (rs .PC) POfs.one)
-    (x : ∀ l c, Expansion (envOf abi tf) l i c → ∃ c', c = .Pbuiltin ef args res :: c' ∧
-      ∃ t, Exec rel ge c' (Expand.marked ef res v rs) m' t m' ∧ Q t) :
+    (al : specified ef = true → Expanded.Aligned (rs .SP))
+    (npc : ∀ n, Expand.marked n ef res v rs .PC = Val.offset_ptr (rs .PC) (POfs.repr (n + 1)))
+    (x : ∀ l c, Expansion (envOf abi tf) l i c → ∃ lbl body c', builtinBody lbl ef args res = .ok body ∧
+      c = .Pbuiltin ef args res :: (body ++ c') ∧
+      ∃ t, Exec rel ge c' (Expand.marked body.length ef res v rs) m' t m' ∧ Q t) :
     ∃ t, Plus (Expanded.Step abi rel) ge (.State rs m) tr (.State t m') ∧
       At abi ge tf fb t k ∧ Q t := by
   obtain ⟨xf, gp, mid, suf, fn, gr, code, _, hm, hs, pc, here, next⟩ := At.expose (p := [i]) loc
@@ -105,14 +130,16 @@ theorem At.marked {i : Instruction} {ef : ExternalFunction} {args : List (Builti
   rw [show flatten [(i', c)] = c by simp [flatten]] at here code next
   cases shape with
   | cons ex _ =>
-    obtain ⟨c', rfl, t, run, q⟩ := x _ _ ex
-    obtain ⟨b, ofs, f, atPC, fn', find⟩ := here.fetch
-    have first : Expanded.Step abi rel ge (.State rs m) tr (.State (Expand.marked ef res v rs) m') :=
-      .builtin b ofs f ef args res rs m vs tr v _ m' atPC fn' find keep arg call rfl
-    obtain ⟨star, _, after, same⟩ := run.steps abi (Located.next here npc)
+    obtain ⟨lbl, body, c', hb, rfl, t, run, q⟩ := x _ _ ex
+    rw [List.cons_append, List.append_assoc] at here
+    obtain ⟨b, ofs, f, atPC, fn', find, inside, over⟩ := located_pass here
+    have first : Expanded.Step abi rel ge (.State rs m) tr
+        (.State (Expand.marked body.length ef res v rs) m') :=
+      .builtin b ofs f ef args res rs m vs tr v _ m' lbl body atPC fn' find keep hb inside al arg call rfl
+    obtain ⟨star, _, after, same⟩ := run.steps abi (over _ (npc _))
     refine ⟨t, .left first star (E0_right _).symm, next t ?_, q⟩
     exact located_after fn (by rw [code, List.append_assoc]) after
-      (same fb (same_block_next npc fb ⟨_, pc⟩))
+      (same fb ⟨_, by rw [npc, pc]; rfl⟩)
 
 omit [ExternalCalls]
 
@@ -140,20 +167,29 @@ theorem set_res_crbits (res : BuiltinRes Mreg) (v : Val) (rs : Regset) (c : Crbi
     simp only [map_builtin_res, set_res]
     rw [lo, hi]
 
-theorem marked_effects (ef : ExternalFunction) (res : BuiltinRes Mreg) (v : Val) (rs : Regset) :
-    Effects ef res v rs (marked ef (map_builtin_res preg_of res) v rs) ∧
-      marked ef (map_builtin_res preg_of res) v rs .PC = Val.offset_ptr (rs .PC) POfs.one := by
+theorem marked_effects (n : Nat) (ef : ExternalFunction) (res : BuiltinRes Mreg) (v : Val) (rs : Regset) :
+    Effects ef res v rs (marked n ef (map_builtin_res preg_of res) v rs) ∧
+      marked n ef (map_builtin_res preg_of res) v rs .PC =
+        Val.offset_ptr (rs .PC) (POfs.repr (n + 1)) := by
   have agree : Agree (rs ∘ preg_of) rs := fun _ => .lessdef_refl _
   obtain ⟨pc, sp, agree'⟩ := builtin_clobbers agree (destroyed_by_builtin ef)
   obtain ⟨pc', sp', agree''⟩ := builtin_result res agree' (.lessdef_refl v)
-  refine ⟨⟨sp'.trans sp, fun fl => fl.keep fun c => ?_, agree''.next⟩, ?_⟩
+  refine ⟨⟨sp'.trans sp, fun fl => fl.keep fun c => ?_, ?_⟩, ?_⟩
+  rotate_left
+  · intro r
+    have e : marked n ef (map_builtin_res preg_of res) v rs (preg_of r) = set_res (map_builtin_res preg_of res) v
+        (undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs) (preg_of r) :=
+      if_neg (preg_not_reserved r).2.2.2.2
+    rw [e]
+    exact agree'' r
+  rotate_right
   · change set_res (map_builtin_res preg_of res) v _ (.CR c) = _
     rw [set_res_crbits, undef_crbits]
     intro c h
     simp only [List.mem_cons, List.mem_map, reduceCtorEq, false_or] at h
     obtain ⟨r, _, h⟩ := h
     cases r <;> cases h
-  · change Val.offset_ptr (set_res (map_builtin_res preg_of res) v _ .PC) POfs.one = _
+  · change Val.offset_ptr (set_res (map_builtin_res preg_of res) v _ .PC) (POfs.repr (n + 1)) = _
     rw [pc', pc]
 
 /-! ## Known builtins -/
@@ -315,22 +351,24 @@ theorem At.builtin {ef : ExternalFunction} {args : List (BuiltinArg Mreg)}
     {res : BuiltinRes Mreg} {m m' : Mem} {vs : List Val} {tr : Trace} {v : Val}
     (loc : At abi ge tf fb rs (.Pbuiltin ef (args.map (map_builtin_arg preg_of))
       (map_builtin_res preg_of res) :: k))
-    (cov : coveredExternal ef = true)
+    (cov : coveredExternal ef = true) (al : Expanded.Aligned (rs .SP))
     (arg : EvalBuiltinArgs (LCC.Genv.to_senv ge) rs (rs .SP) m (args.map (map_builtin_arg preg_of)) vs)
     (call : external_call ef (LCC.Genv.to_senv ge) vs m tr v m') :
     ∃ t, Plus (Expanded.Step abi rel) ge (.State rs m) tr (.State t m') ∧ At abi ge tf fb t k ∧
       Effects ef res v rs t := by
   have stays : Expanded.kept ef = true → (∀ l c, Expansion (envOf abi tf) l
       (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res)) c →
-      ∃ c', c = .Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res) :: c' ∧
+      ∃ lbl body c', builtinBody lbl ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res) =
+          .ok body ∧
+        c = .Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res) :: (body ++ c') ∧
         (c' = [] ∨ c' = [.Pnop])) →
       ∃ t, Plus (Expanded.Step abi rel) ge (.State rs m) tr (.State t m') ∧ At abi ge tf fb t k ∧
         Effects ef res v rs t := by
     intro keep shape
-    obtain ⟨eff, npc⟩ := marked_effects ef res v rs
-    refine loc.marked keep arg call npc fun l c hc => ?_
-    obtain ⟨c', e, h⟩ := shape l c hc
-    refine ⟨c', e, ?_⟩
+    refine loc.marked keep arg call (fun _ => al) (fun n => (marked_effects n ef res v rs).2) fun l c hc => ?_
+    obtain ⟨lbl, body, c', hb, e, h⟩ := shape l c hc
+    have eff := (marked_effects body.length ef res v rs).1
+    refine ⟨lbl, body, c', hb, e, ?_⟩
     rcases h with rfl | rfl
     · exact ⟨_, .nil, eff⟩
     · exact ⟨_, .one (fun _ => rfl) (fun h => by cases h) rfl, eff.sp, fun fl => (eff.flags fl).next,
@@ -342,7 +380,7 @@ theorem At.builtin {ef : ExternalFunction} {args : List (BuiltinArg Mreg)}
     | long h => cases h
     | direct h =>
       cases h
-      refine ⟨_, rfl, ?_⟩
+      refine ⟨l, [], _, rfl, congrArg (_ :: ·) (List.nil_append _).symm, ?_⟩
       split
       · exact .inr rfl
       · exact .inl rfl
@@ -352,28 +390,36 @@ theorem At.builtin {ef : ExternalFunction} {args : List (BuiltinArg Mreg)}
     | long h => cases h
     | direct h =>
       cases h
-      exact ⟨_, rfl, .inl rfl⟩
+      exact ⟨l, [], [], rfl, rfl, .inl rfl⟩
+  | EF_vload _ | EF_vstore _ | EF_memcpy _ _ =>
+    refine stays rfl fun l c hc => ?_
+    cases hc with
+    | long h => cases h
+    | direct h =>
+      obtain ⟨body, hb, rfl⟩ := expandBuiltin_kept h
+      exact ⟨l, body, [], hb, by rw [List.append_nil], .inl rfl⟩
   | EF_annot_val kind text targ =>
     change ExtcallAnnotValSem text targ (LCC.Genv.to_senv ge) vs m tr v m' at call
     cases call with
     | intro _ _ ev match_ev =>
     refine loc.marked (ef := .EF_annot kind text [targ]) (res := .BR_none) (v := .Vundef)
-      (rel := rel) rfl arg (.intro _ _ _ (.evl_match_cons match_ev .evl_match_nil)) rfl fun l c hc => ?_
+      (rel := rel) rfl arg (.intro _ _ _ (.evl_match_cons match_ev .evl_match_nil)) (fun h => by cases h)
+      (fun _ => rfl) fun l c hc => ?_
     have h : annotVal kind text targ (args.map (map_builtin_arg preg_of))
         (map_builtin_res preg_of res) = .ok c := by
       cases hc with
       | long h => cases h
       | direct h => exact h
-    have keep : Keeps [.IR .X16, .IR .X30] rs (Expand.marked (.EF_annot kind text [targ]) .BR_none .Vundef rs) := by
+    have keep : Keeps [.IR .X16, .IR .X30] rs (Expand.marked 0 (.EF_annot kind text [targ]) .BR_none .Vundef rs) := by
       intro r hr hl
       simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hl
-      simp [Expand.marked, nextinstr, Asm.set, hr, set_res, destroyed_by_builtin, undef_regs, hl.1, hl.2]
+      simp [Expand.marked, Expanded.pass, Asm.set, hr, set_res, destroyed_by_builtin, undef_regs, hl.1, hl.2]
     have finish : ∀ {src dst : Preg} {mov : Instruction},
         args.map (map_builtin_arg preg_of) = [.BA src] → map_builtin_res preg_of res = .BR dst →
         (∀ (u : Regset) f, Expanded.exec rel ge f mov u m = .Next (write u dst (u src)) m) →
         Expanded.usesSP mov = false → ∀ [Decidable (dst = src)],
         ∃ t, Exec rel ge (if dst = src then [] else [mov])
-          (Expand.marked (.EF_annot kind text [targ]) .BR_none .Vundef rs) m t m ∧
+          (Expand.marked 0 (.EF_annot kind text [targ]) .BR_none .Vundef rs) m t m ∧
           Effects (.EF_annot_val kind text targ) res v rs t := by
       intro src dst mov ha hr move al _
       obtain ⟨a, rfl, hsrc⟩ := map_one_arg ha
@@ -394,14 +440,14 @@ theorem At.builtin {ef : ExternalFunction} {args : List (BuiltinArg Mreg)}
     split at h
     · rename_i src dst ha hr
       cases h
-      refine ⟨_, rfl, ?_⟩
+      refine ⟨l, [], _, rfl, congrArg (_ :: ·) (List.nil_append _).symm, ?_⟩
       have := finish (mov := .Pmov (.RR1 dst) (.RR1 src)) ha hr (fun _ _ => rfl) rfl
-      simpa only [Preg.IR.injEq] using this
+      simpa only [Preg.IR.injEq, List.length_nil] using this
     · rename_i src dst ha hr
       cases h
-      refine ⟨_, rfl, ?_⟩
+      refine ⟨l, [], _, rfl, congrArg (_ :: ·) (List.nil_append _).symm, ?_⟩
       have := finish (mov := .Pfmov dst src) ha hr (fun _ _ => rfl) rfl
-      simpa only [Preg.FR.injEq] using this
+      simpa only [Preg.FR.injEq, List.length_nil] using this
     · cases h
   | EF_builtin name sg =>
     cases known : knownBuiltin name sg with

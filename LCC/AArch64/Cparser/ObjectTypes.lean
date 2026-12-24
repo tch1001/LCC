@@ -15,9 +15,10 @@ set_option linter.unusedSectionVars false
 namespace LCC.AArch64.Cparser.CSemantics.Objects
 
 /-- `const` and `restrict` do not change the meaning of an access that is
-    allowed. Volatile and aligned types are not supported. -/
+    allowed. The same holds for `volatile`, unless the object is a volatile
+    global (see `Names.add`). Aligned types are not supported. -/
 def plainAttr (a : C.attributes) : Bool := a.all fun
-  | .AConst | .ARestrict => true
+  | .AConst | .ARestrict | .AVolatile => true
   | _ => false
 
 /-- Structures and unions as CompCert C has them, and the atoms of the
@@ -47,6 +48,8 @@ structure Names extends Composites where
   defs : List Ctypes.composite_definition := []
   types : List (Nat × Alias) := []
   zeros : List (Nat × Zeros) := []
+  /-- The typedefs of volatile objects. -/
+  volatiles : List Nat := []
 
 /-- Hints for the compiler, which have no meaning. -/
 def hint : C.attribute' → Bool
@@ -98,6 +101,14 @@ def Names.const (N : Names) : C.typ → Bool
   | .TNamed id a => a.contains .AConst || (N.types.lookup id.stamp).any (·.const)
   | _ => false
 
+/-- An array of volatile elements is volatile. -/
+def Names.volatile (N : Names) : C.typ → Bool
+  | .TInt _ a | .TFloat _ a | .TPtr _ a | .TStruct _ a | .TUnion _ a | .TEnum _ a =>
+      a.contains .AVolatile
+  | .TArray t _ a => a.contains .AVolatile || N.volatile t
+  | .TNamed id a => a.contains .AVolatile || N.volatiles.contains id.stamp
+  | _ => false
+
 /-! ## Zero -/
 
 def number (n : Int) : C.exp := .mk (.EConst (.CInt n .IInt "")) (.TInt .IInt [])
@@ -140,11 +151,15 @@ def members (N : Names) : List C.field → Option Ctypes.members
       guard (f.fld_bitfield.isNone && f.fld_name != "")
       return .Member_plain (N.atom f.fld_name) (← N.type f.fld_typ) :: (← members N fs)
 
-/-- The names that a global declaration adds. -/
+/-- The names that a global declaration adds. An access to a volatile global
+    is an event whose value the environment chooses, so a unit that defines
+    one has no names. -/
 def Names.add (N : Names) (g : C.globdecl) : Option Names :=
   match g.gdesc with
   | .Gtypedef id t => do
-      return { N with types := (id.stamp, ⟨N.unroll t, ← N.type t, N.const t, N.zero t⟩) :: N.types }
+      return { N with
+        types := (id.stamp, ⟨N.unroll t, ← N.type t, N.const t, N.zero t⟩) :: N.types
+        volatiles := if N.volatile t then id.stamp :: N.volatiles else N.volatiles }
   | .Gcompositedef su id [] fs => do
       let ms ← members N fs
       let d := .Composite (N.tag id.stamp)
@@ -152,6 +167,7 @@ def Names.add (N : Names) (g : C.globdecl) : Option Names :=
       let .ok env := Ctypes.add_composite_definitions N.env [d] | none
       return { N with env, defs := N.defs ++ [d], zeros := (id.stamp, N.zeroFields su fs) :: N.zeros }
   | .Gcompositedef .. => none
+  | .Gdecl (.mk sto _ t _) => if sto != .Storage_extern && N.volatile t then none else some N
   | _ => some N
 
 /-- All names of a unit, for a choice of atoms. -/
