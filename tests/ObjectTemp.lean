@@ -1,0 +1,124 @@
+/-
+  Functions with structure results: the theorems, their check on real output
+  of the driver, and the values and texts of both units.
+-/
+import LCC.Cparser.ObjectTempDriver
+import LCC.Cparser.ObjectTempAtoms
+import LCC.Cparser.ObjectConsole
+
+namespace LCC.Cparser.CSemantics.Objects.TempTests
+open Driver.FrontendHook
+
+#print axioms transformWithDebug_results_linked
+#print axioms transformWithDebug_results_behaves
+#print axioms Temp.validate_runLinked
+#print axioms Temp.runLinked_atoms
+
+structure Run where
+  source : C.program
+  out : C.program
+  checked : Bool
+
+def frontend (src : String) : Option Run := do
+  let .ok ast := Parse.parse_string "temp.c" src | none
+  let (initial, gensym) := initialEnvironment
+  let .ok ((p, es), ds) := Diagnostics.Diag.run
+    (StateT.run (Elab.elab_file ast) {initial, gensym}) | none
+  let flags : LCC.Clflags := { option_fstruct_passing := true }
+  let .ok (q, _) := transformWithDebug flags initial es p ds | none
+  return ⟨p, q.program, checkResultTransforms flags initial es p ds⟩
+
+def text (t : Trace) : String := String.ofList ((Console.printed t).map Char.ofNat)
+
+/-- The check accepts, and both units return `r` after printing `s`. -/
+def prints (src : String) (r : Int) (s : String := "") : Bool :=
+  match frontend src with
+  | some u => u.checked &&
+      (Temp.runLinked Console.model 256 u.source).map (fun (r, t) => (r, text t)) == some (I32.repr r, s) &&
+      (runLinked Console.model 256 u.out).map (fun (r, t) => (r, text t)) == some (I32.repr r, s)
+  | none => false
+
+def stuck (src : String) : Bool :=
+  match frontend src with
+  | some u => u.checked && (Temp.runLinked Console.model 64 u.source).isNone
+  | none => false
+
+def refused (src : String) : Bool :=
+  match frontend src with
+  | some u => !u.checked
+  | none => false
+
+#guard prints (include_str "c/11_struct_value.c") 12
+#guard prints (include_str "c/29_nested_struct_union.c") 7
+
+def P : String := "struct P{int x,y;}; struct P mk(int x,int y){struct P p={x,y}; return p;}
+struct P add(struct P a,struct P b){a.x+=b.x; a.y+=b.y; return a;} int sum(struct P a){return a.x*10+a.y;} "
+
+#guard prints (P ++ "int main(void){struct P p=mk(1,2); p=add(p,p); return sum(p);}") 24
+#guard prints (P ++ "int main(void){return sum(add(mk(1,2),add(mk(3,4),mk(5,6))));}") 102
+#guard prints (P ++ "int main(void){struct P p,q; p=q=mk(1,2); mk(3,4); p.x=5; return sum(p)*100+sum(q);}") 5212
+#guard prints (P ++ "int main(void){struct P p={0,0}; for(int i=0;i<3;i++) p=add(p,mk(i,1)); while(sum(add(p,mk(0,0)))<60) p=add(p,mk(1,0)); return sum(p);}") 63
+#guard prints (P ++ "int main(void){struct P p={0,0}; int n=0; l: p=add(p,mk(n,n)); if(++n<3) goto l; return n?sum(n?p:mk(9,9)):0;}") 33
+#guard prints (P ++ "struct P rec(int n){if(n==0) return mk(0,1); return add(rec(n-1),mk(1,0));} int main(void){return sum(rec(4));}") 41
+#guard prints (P ++ "typedef struct P (*F)(struct P,struct P); struct P sub(struct P a,struct P b){a.x-=b.x; a.y-=b.y; return a;} F t[2]={add,sub}; int main(void){return sum(t[0](mk(3,3),mk(1,2)))+sum((*t[1])(mk(3,3),mk(1,2)));}") 66
+#guard prints (P ++ "int main(void){int k=0; switch(sum(mk(0,1))){case 1: k=sum(mk(1,k)); default: k+=sum(mk(0,k)); } return k;}") 20
+#guard prints (P ++ "int main(void){struct P a=mk(1,2),b=mk(3,4); return mk(7,7),sum(a),sum(b);}") 34
+#guard prints "union U{int i; unsigned char c[4];}; union U f(int i){union U u; u.i=i; return u;} int main(void){union U u; u=f(258); return u.c[0]*10+u.c[1];}" 21
+#guard prints "struct S{long v[4];}; struct S up(struct S s){s.v[3]++; return s;} int main(void){struct S s={{1,2,3,4}}; s=up(up(s)); return s.v[3];}" 6
+#guard prints (P ++ "int printf(const char *, ...); struct P say(int n){printf(\"%d;\",n); return mk(n,n);} int main(void){struct P p=say(1); p=say(p.x+1); say(3); return sum(p);}") 22 "1;2;3;"
+
+-- Two calls without an order that print. The check does not look at that.
+#guard stuck (P ++ "int printf(const char *, ...); struct P say(int n){printf(\"%d;\",n); return mk(n,n);} int main(void){return sum(add(say(1),say(2)));}")
+#guard stuck (P ++ "struct P none(void){} int main(void){return sum(none());}")
+#guard stuck (P ++ "int main(void){struct P p=mk(1,2); return sum(p)/0;}")
+-- A field of a result has no meaning here. The normal form has no literals, no
+-- assignment of a result to a place that has to be computed (the driver calls
+-- the function first), and commas as they are in the source.
+#guard stuck (P ++ "int main(void){return mk(1,2).x;}")
+#guard refused (P ++ "int main(void){return sum((struct P){1,2});}")
+#guard refused (P ++ "int main(void){struct P a[2]; int i=1; a[i]=mk(1,2); return sum(a[1]);}")
+#guard refused (P ++ "int main(void){struct P b=(mk(7,7),mk(3,4)); return sum(b);}")
+
+/-! ## Other units are not the normal form -/
+
+/-- The output for `t` is not accepted for `s`. -/
+def differ (s t : String) : Bool :=
+  match frontend (P ++ s), frontend (P ++ t) with
+  | some u, some v => Temp.validate u.source u.out && Temp.validate v.source v.out &&
+      !Temp.validate u.source v.out && !Temp.validate v.source u.out
+  | _, _ => false
+
+#guard differ "int main(void){return sum(mk(1,2));}" "int main(void){return sum(mk(1,3));}"
+#guard differ "int main(void){return sum(add(mk(1,2),mk(3,4)));}" "int main(void){return sum(add(mk(3,4),mk(1,2)));}"
+#guard differ "int main(void){struct P p,q; p=mk(1,2); q=p; return 0;}" "int main(void){struct P p,q; q=mk(1,2); q=p; return 0;}"
+#guard differ "int main(void){struct P p; p=mk(1,2); return 0;}" "int main(void){struct P p; mk(1,2); return 0;}"
+#guard differ "struct P f(void){return mk(1,2);} int main(void){return 0;}" "struct P f(void){mk(1,2);} int main(void){return 0;}"
+
+/-- Change the variables of the functions in the output of the driver. -/
+partial def rename (i j : Nat) : C.exp → C.exp
+  | .mk (.EVar x) t => .mk (.EVar (if x.stamp == i then { x with stamp := j } else x)) t
+  | .mk (.EUnop op e) t => .mk (.EUnop op (rename i j e)) t
+  | .mk (.EBinop op a b u) t => .mk (.EBinop op (rename i j a) (rename i j b) u) t
+  | .mk (.ECall f as) t => .mk (.ECall (rename i j f) (as.map (rename i j))) t
+  | e => e
+
+/-- Replace the last object in the returned expression of `main` by the one
+    before it, or by itself. -/
+def merge (same : Bool) (p : C.program) : Option C.program :=
+  match p.reverse with
+  | g :: gs => match g.gdesc with
+    | .Gfundef f => match f.fd_locals.reverse, f.fd_body with
+      | .mk _ i _ none :: .mk _ j _ none :: _, .mk (.Sseq (.mk (.Sreturn (some e)) l) r) k =>
+          let e := rename i.stamp (if same then i.stamp else j.stamp) e
+          some ({ g with gdesc := .Gfundef { f with fd_body := .mk (.Sseq (.mk (.Sreturn (some e)) l) r) k } } :: gs).reverse
+      | _, _ => none
+    | _ => none
+  | [] => none
+
+-- One object cannot take the results of two calls.
+#guard match frontend (P ++ "int main(void){return sum(add(mk(1,2),mk(3,4)));}") with
+  | some u => (merge true u.out).map (Temp.validate u.source) == some true &&
+      (merge false u.out).map (Temp.validate u.source) == some false
+  | none => false
+
+end LCC.Cparser.CSemantics.Objects.TempTests
