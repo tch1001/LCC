@@ -7,9 +7,11 @@
 
    Simplifications: there is no address translation, memory is sequential and
    little-endian, and stores into code act on the next fetch. `none` stands for
-   UNDEFINED and UNPREDICTABLE encodings, for a switch to Thumb code, for uses
-   of the program counter that the compiler does not need, and for accesses
-   that are not aligned, some of which the processor allows. -/
+   UNDEFINED and UNPREDICTABLE encodings, for uses of the program counter that
+   the compiler does not need, and for accesses that are not aligned, some of
+   which the processor allows. A jump to an address that is not a multiple of 4
+   is a switch to Thumb code, or unpredictable. Here it leaves that address in
+   the program counter, and nothing can be fetched from it. -/
 import LCC.ARM.Machine.Encoding
 import LCC.Target.Float
 
@@ -299,7 +301,7 @@ def exec (i : Inst) (s : MState) : Option MState :=
   | .branch link imm =>
     some { (if link then s.setR 14 (s.pc + 4) else s) with pc := s.pc + 8 + imm.signExtend 32 <<< 2 }
   | .jump link m =>
-    if m = 15 ∨ aligned (s.x m) 4 = false then none
+    if m = 15 then none
     else some { (if link then s.setR 14 (s.pc + 4) else s) with pc := s.x m }
   | .fp2 op double n d m =>
     some (if double then s.setD d (fp2Double t op (s.d n) (s.d m))
