@@ -3,11 +3,13 @@
   `malloc` has a header before its start with its size, so it differs from
   every object of a function and every global variable. `malloc` always
   succeeds, as in CompCert. `free` takes the permissions from the block, and
-  its log has a write to all of it.
+  its log has a write to all of it. So an evaluation order in which another
+  operand uses the pointer is a conflict, before or after the call.
 
   `heap X` is a model with the two functions, and `X` for all other names.
+  `allocator X` has only `malloc`.
 -/
-import LCC.Cparser.ObjectLinkProof
+import LCC.Cparser.ObjectModel
 
 namespace LCC.Cparser.CSemantics.Objects
 open Mem (perm valid_block Owns)
@@ -15,13 +17,10 @@ open Scalars (Fits)
 
 namespace Heap
 
-/-- The bytes before the start of a block. -/
-abbrev header : Int := size_chunk Mptr
-
 /-- A new block of `n` bytes. -/
 def malloc (n : Ptrofs) (m : Mem) : Option (Out Val) :=
-  let (m₁, b) := Mem.alloc m (-header) (POfs.unsigned n)
-  (Mem.store Mptr m₁ b (-header) (Vptrofs n)).map fun m₂ => (.Vptr b POfs.zero, m₂, [])
+  let (m₁, b) := Mem.alloc m (-margin) (POfs.unsigned n)
+  (Mem.store Mptr m₁ b (-margin) (Vptrofs n)).map fun m₂ => (.Vptr b POfs.zero, m₂, [])
 
 /-- The size in the header. -/
 def size : Val → Option Ptrofs
@@ -31,9 +30,9 @@ def size : Val → Option Ptrofs
 
 /-- Give a block from `malloc` back. -/
 def free (b : Block) (m : Mem) : Option (Out Val) := do
-  let n ← size (← Mem.load Mptr m b (-header))
-  let m₁ ← Mem.free m b (-header) (POfs.unsigned n)
-  return (Vundef, m₁, [.bytes .write b (-header) (POfs.unsigned n)])
+  let n ← size (← Mem.load Mptr m b (-margin))
+  let m₁ ← Mem.free m b (-margin) (POfs.unsigned n)
+  return (Vundef, m₁, [.bytes .read b (-margin) 0, .bytes .write b (-margin) (POfs.unsigned n)])
 
 end Heap
 
@@ -54,16 +53,19 @@ def heap (X : Model) : Model := fun name sg vs m =>
     else none
   else X name sg vs m
 
+/-- `heap X` without `free`. -/
+def allocator (X : Model) : Model := fun name sg vs m => if name == "free" then none else heap X name sg vs m
+
 /-! ## The steps are those of CompCert -/
 
 theorem Heap.size_iff {v : Val} {n : Ptrofs} : Heap.size v = some n ↔ v = Vptrofs n := by
   cases v <;> simp [Heap.size, Vptrofs, Archi.ptr64, POfs.of_int64_eq, POfs.to_int64_eq]
 
 theorem Heap.malloc_iff {n : Ptrofs} {m m' : Mem} {v : Val} {X : Log} :
-    Heap.malloc n m = some (v, m', X) ↔ ∃ m₁ b, Mem.alloc m (-header) (POfs.unsigned n) = (m₁, b) ∧
-      Mem.store Mptr m₁ b (-header) (Vptrofs n) = some m' ∧ v = .Vptr b POfs.zero ∧ X = [] := by
+    Heap.malloc n m = some (v, m', X) ↔ ∃ m₁ b, Mem.alloc m (-margin) (POfs.unsigned n) = (m₁, b) ∧
+      Mem.store Mptr m₁ b (-margin) (Vptrofs n) = some m' ∧ v = .Vptr b POfs.zero ∧ X = [] := by
   unfold Heap.malloc
-  cases Mem.alloc m (-header) (POfs.unsigned n) with
+  cases Mem.alloc m (-margin) (POfs.unsigned n) with
   | mk m₁ b =>
     simp only [Option.map_eq_some_iff, Prod.mk.injEq]
     constructor
@@ -71,9 +73,9 @@ theorem Heap.malloc_iff {n : Ptrofs} {m m' : Mem} {v : Val} {X : Log} :
     · rintro ⟨_, _, ⟨rfl, rfl⟩, h, rfl, rfl⟩; exact ⟨_, h, rfl, rfl, rfl⟩
 
 theorem Heap.free_iff {b : Block} {m m' : Mem} {v : Val} {X : Log} :
-    Heap.free b m = some (v, m', X) ↔ ∃ n, Mem.load Mptr m b (-header) = some (Vptrofs n) ∧
-      Mem.free m b (-header) (POfs.unsigned n) = some m' ∧ v = Vundef ∧
-      X = [.bytes .write b (-header) (POfs.unsigned n)] := by
+    Heap.free b m = some (v, m', X) ↔ ∃ n, Mem.load Mptr m b (-margin) = some (Vptrofs n) ∧
+      Mem.free m b (-margin) (POfs.unsigned n) = some m' ∧ v = Vundef ∧
+      X = [.bytes .read b (-margin) 0, .bytes .write b (-margin) (POfs.unsigned n)] := by
   constructor
   · intro h
     obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.mp h
@@ -136,8 +138,8 @@ theorem Vptrofs_rel {n : Ptrofs} {v : Val} (h : w.rel (Vptrofs n) v) : v = Vptro
 theorem Heap.malloc_sim (n : Ptrofs) : Sim w World.rel (Heap.malloc n w.left) (Heap.malloc n w.right) := by
   rintro ⟨v, m, X⟩ h
   obtain ⟨m₁, b, ha, hst, rfl, rfl⟩ := Heap.malloc_iff.mp h
-  obtain ⟨u, hu, h₁, h₂, hb⟩ := alloc_sim w (-header) (Int.le_refl (POfs.unsigned n))
-  cases ha' : Mem.alloc w.right (-header) (POfs.unsigned n) with
+  obtain ⟨u, hu, h₁, h₂, hb⟩ := alloc_sim w (-margin) (Int.le_refl (POfs.unsigned n))
+  cases ha' : Mem.alloc w.right (-margin) (POfs.unsigned n) with
   | mk m₁' b' =>
   rw [ha] at h₁ hb
   rw [ha'] at h₂ hb
@@ -160,11 +162,11 @@ theorem Heap.free_sim {b b' : Block} (hb : w.maps b b') :
   cases Vptrofs_rel hx
   obtain ⟨m', hf', hi⟩ := Mem.free_parallel_inject w.inj hf hb
   simp only [Int.add_zero] at hl' hf'
-  have hhead : perm w.right b' (-header) .Max .Nonempty := by
+  have hhead : perm w.right b' (-margin) .Max .Nonempty := by
     refine Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _
       (Mem.free_range_perm _ _ _ _ _ hf' _ ⟨Int.le_refl _, ?_⟩) (.perm_F_any _))
     have := (I64.unsigned_range_2 n).1
-    have : 0 < header := size_chunk_pos _
+    have : 0 < margin := size_chunk_pos _
     change _ < I64.unsigned n
     omega
   let u : World := ⟨w.map, m, m', w.ren, hi⟩
@@ -172,10 +174,10 @@ theorem Heap.free_sim {b b' : Block} (hb : w.maps b b') :
     refine ⟨fun h => h, fun h k => by rw [h] at k; contradiction, fun h => ?_, fun h => ?_, fun {c k} hv h => ?_⟩
     · exact Mem.valid_block_free_1 _ _ _ _ _ hf _ h
     · exact Mem.valid_block_free_1 _ _ _ _ _ hf' _ h
-    · have hc : c ≠ b' := fun he => h.start _ (by have : 0 < header := size_chunk_pos _; omega) (he ▸ hhead)
+    · have hc : c ≠ b' := fun he => h.start _ (by have : 0 < margin := size_chunk_pos _; omega) (he ▸ hhead)
       exact h.of_iff fun o k p => ⟨Mem.perm_free_3 _ _ _ _ _ hf' _ _ _ _,
         Mem.perm_free_1 _ _ _ _ _ hf' _ _ _ _ (.inl hc)⟩
-  exact ⟨_, Heap.free_iff.mpr ⟨n, hl', hf', rfl, rfl⟩, u, hu, rfl, rfl, .cons (.bytes hb) .nil, .val_inject_undef _⟩
+  exact ⟨_, Heap.free_iff.mpr ⟨n, hl', hf', rfl, rfl⟩, u, hu, rfl, rfl, .cons (.bytes hb) (.cons (.bytes hb) .nil), .val_inject_undef _⟩
 
 theorem heap_natural (hX : X.Natural) : (heap X).Natural := by
   intro name sg w vs vs' hvs
@@ -220,5 +222,139 @@ theorem heap_natural (hX : X.Natural) : (heap X).Natural := by
             | _ => dsimp only; rw [if_neg nofun]; exact .none
       · exact .none
     · exact hX _ _ _ _ _ hvs
+
+theorem allocator_natural (hX : X.Natural) : (allocator X).Natural := by
+  intro name sg w vs vs' hvs
+  unfold allocator
+  split
+  · exact .none
+  · exact heap_natural hX _ _ _ _ _ hvs
+
+theorem allocator_heap {r : Out Val} (h : allocator X name sg vs m = some r) : heap X name sg vs m = some r := by
+  unfold allocator at h; split at h
+  · cases h
+  · exact h
+
+/-! ## The two functions touch what their logs say -/
+
+variable {calm : Calm}
+
+/-- `malloc` changes nothing but the new block, which is not dead. -/
+theorem Heap.malloc_local (n : Ptrofs) (hc : calm.dead = false) : Local (Heap.malloc n) calm := by
+  intro m v m₂ L h
+  obtain ⟨m₁, b, ha, hst, rfl, rfl⟩ := Heap.malloc_iff.mp h
+  have hput := Mem.store_put hst
+  have hb : b = m.nextblock := Mem.alloc_result _ _ _ _ _ ha
+  have ha₁ : m₁ = (Mem.alloc m (-margin) (POfs.unsigned n)).1 := by rw [ha]
+  have hframe : ∀ k, Pos.le k m.nextblock → Mem.Frame k (Writes []) m m₂ := fun k hk => by
+    refine ((ha₁ ▸ alloc_frame (W := fun _ _ => False) m _ _ hk : Mem.Frame k _ m m₁).trans
+      (hput.frame (W := fun c _ => c = b) fun _ _ _ => rfl)).mono fun c _ hc h => ?_
+    rcases h with h | h
+    · exact h.elim
+    · subst h hb; exact absurd (Pos.lt_le_trans hc hk) (Pos.lt_irrefl _)
+  refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun k hk => (hframe k hk).rest,
+    fun _ => (hframe _ (Pos.le_refl _)).access, fun h => (by rw [hc] at h; cases h), fun F m' hs _ => ?_⟩
+  have hs : Mem.Agree (fun b o => F b o ∨ ¬ valid_block m b) m m' :=
+    hs.mono fun _ _ hv h => h.resolve_right fun h => h hv
+  obtain ⟨hs₁, he⟩ := alloc_same hs (-margin) (POfs.unsigned n)
+  rw [← ha₁, ha] at *
+  obtain ⟨m₂', hst', hs₂⟩ := hs₁.store hst fun _ _ _ => .inr (hb ▸ Pos.lt_irrefl _)
+  exact ⟨m₂', Heap.malloc_iff.mpr ⟨_, b, Prod.ext rfl he, hst', rfl, rfl⟩, hs₂.mono fun _ _ _ h => .inl h⟩
+
+theorem free_reads {b c : Block} {n o : Int} (h : -margin ≤ o ∧ o < 0) (e : c = b) :
+    Reads [.bytes .read b (-margin) 0, .bytes .write b (-margin) n] c o :=
+  e ▸ ⟨_, _, .head _, h.1, h.2⟩
+
+theorem free_writes {b c : Block} {n o : Int} :
+    Writes [.bytes .read b (-margin) 0, .bytes .write b (-margin) n] c o ↔ c = b ∧ -margin ≤ o ∧ o < n := by
+  constructor
+  · rintro ⟨k, _, _, hk, h, ho⟩
+    simp only [List.mem_cons, Access.bytes.injEq, List.not_mem_nil, or_false] at h
+    rcases h with ⟨rfl, -⟩ | ⟨-, rfl, rfl, rfl⟩
+    · exact absurd rfl hk
+    · exact ⟨rfl, ho⟩
+  · rintro ⟨rfl, ho⟩
+    exact ⟨.write, _, _, nofun, .tail _ (.head _), ho⟩
+
+/-- `free` changes only the permissions of its block. -/
+theorem Heap.free_local (b : Block) (hc : calm.same = false) : Local (Heap.free b) calm := by
+  intro m v m₁ L h
+  obtain ⟨n, hl, hf, rfl, rfl⟩ := Heap.free_iff.mp h
+  have hn := (I64.unsigned_range_2 n).1
+  have hm : 0 < margin := size_chunk_pos _
+  have hv : valid_block m b := Mem.valid_access_valid_block _ _ _ _
+    (Mem.valid_access_implies _ _ _ _ _ _ (Mem.load_valid_access _ _ _ _ _ hl) (by constructor))
+  have hr : Mem.range_perm m b (-margin) (POfs.unsigned n) .Cur .Freeable := Mem.free_range_perm _ _ _ _ _ hf
+  have he : m₁ = Mem.unchecked_free m b (-margin) (POfs.unsigned n) := Mem.free_result _ _ _ _ _ hf
+  have hother : ∀ c, c ≠ b → PMap.get c m₁.mem_access = PMap.get c m.mem_access := fun c hc => by
+    rw [he]; simp only [Mem.unchecked_free, PMap.gso _ _ _ _ hc]
+  refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun k hk => ⟨?_, ?_, ?_, ?_, ?_⟩,
+    fun h => (by rw [hc] at h; cases h), fun _ c hc => ?_, fun F m' hs hF => ?_⟩
+  · rw [he]; exact Pos.le_refl _
+  · intro c _ h
+    exact hother c fun e => h (free_writes.mpr ⟨e, Int.le_refl _, by change _ < POfs.unsigned n; change 0 ≤ POfs.unsigned n at hn; omega⟩)
+  · intro c o _ h
+    by_cases e : c = b
+    · subst e
+      rw [he]
+      simp only [Mem.unchecked_free, PMap.gss]
+      funext k
+      rw [if_neg]
+      intro h'
+      exact h (free_writes.mpr ⟨rfl, h'⟩)
+    · rw [hother c e]
+  · exact fun c o k p _ h => Mem.perm_free_3 _ _ _ _ _ hf _ _ _ _ h
+  · intro c o _ _; rw [he]; rfl
+  · rw [hother c fun e => hc (e ▸ hv)]
+    exact Mem.Dead.refl m c hc
+  · obtain ⟨m₁', hf', h₁⟩ := free_same hs hf fun o h₁ h₂ => hF b o (.inr (free_writes.mpr ⟨rfl, h₁, h₂⟩))
+    refine ⟨m₁', Heap.free_iff.mpr ⟨n, ?_, hf', rfl, rfl⟩, h₁⟩
+    rw [hs.load fun i h₁ h₂ => hF b i (.inl (free_reads ⟨h₁, ?_⟩ rfl))]
+    · exact hl
+    · change i < -margin + margin at h₂; omega
+
+/-- A weaker property than that of `X`. -/
+theorem Model.Local.weaken {calm' : Calm} (hX : X.Local calm) (h₁ : calm'.same = true → calm.same = true)
+    (h₂ : calm'.dead = true → calm.dead = true) : X.Local calm' := fun name sg vs m a m₁ L h =>
+  let ⟨r, w, f, s, d, e⟩ := hX name sg vs m a m₁ L h
+  ⟨r, w, f, fun h => s (h₁ h), fun h => d (h₂ h), e⟩
+
+theorem heap_local (hX : X.Local calm) : (heap X).Local ⟨false, false⟩ := by
+  intro name sg vs
+  unfold heap
+  split
+  · split
+    · split
+      · exact After.fixed fun n _ => Heap.malloc_local n rfl
+      · exact .none
+    · exact .none
+  · split
+    · split
+      · split
+        · split
+          · exact Heap.free_local _ rfl
+          · exact .none
+        · split
+          · exact .done (fun _ _ h => h) fun _ _ => .rfl
+          · exact .none
+        · exact .none
+      · exact .none
+    · exact hX.weaken (by simp) (by simp) name sg vs
+
+/-- Without `free` the permissions of the old blocks stay. -/
+theorem allocator_local (hX : X.Local calm) (hc : calm.same = true) : (allocator X).Local ⟨true, false⟩ := by
+  intro name sg vs
+  unfold allocator
+  split
+  · exact .none
+  · rename_i hf
+    unfold heap
+    split
+    · split
+      · split
+        · exact After.fixed fun n _ => Heap.malloc_local n rfl
+        · exact .none
+      · exact .none
+    · exact hX.weaken (fun _ => hc) (by simp) name sg vs
 
 end LCC.Cparser.CSemantics.Objects

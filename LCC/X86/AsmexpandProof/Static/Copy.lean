@@ -624,7 +624,7 @@ theorem known_call [ExternalCalls] {name : String} {sg : Signature} {f : builtin
   | intro _ _ hsem => exact ⟨rfl, rfl, hsem⟩
 
 /-- **The code of a builtin does what the builtin does.** -/
-theorem At.builtin [ExternalCalls] (link : Linked p H xp) {ef : ExternalFunction} {args : List (BuiltinArg mreg)}
+theorem At.builtin [Mode] [ExternalCalls] (link : Linked p H xp) {ef : ExternalFunction} {args : List (BuiltinArg mreg)}
     {res : BuiltinRes mreg} {vs : List Val} {t : Trace} {v : Val}
     (cov : Within p (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res)))
     (loc : At H (Genv.globalenv xp) xf fb rs

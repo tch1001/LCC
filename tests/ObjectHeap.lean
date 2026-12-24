@@ -13,6 +13,9 @@ open Driver.FrontendHook
 #print axioms heap_natural
 #print axioms heap_malloc
 #print axioms heap_free
+#print axioms heap_local
+#print axioms allocator_natural
+#print axioms allocator_local
 
 def model : Model := heap Console.model
 
@@ -25,6 +28,11 @@ theorem results_behaves {flags : Clflags} {initial : Env.Initial} {es : Elab.Ela
   transformWithDebug_results_behaves hr hc (heap_natural Console.natural) h
 
 #print axioms results_behaves
+
+-- `free` has a log with all that it depends on, so a call has the same result in every memory that
+-- agrees on that, whatever other calls have freed.
+example : (heap Console.model).Local ⟨false, false⟩ := heap_local Console.local
+example : (allocator Console.model).Local ⟨true, false⟩ := allocator_local Console.local rfl
 
 structure Run where
   source : C.program
@@ -80,4 +88,16 @@ void down(struct cell *c){if(c){down(c->next); free(c);}} int main(void){struct 
 #guard stuck "int main(void){int *p=malloc(8); free(p+1); return 0;}"
 -- One operand gives back what the other one reads.
 #guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); *p=1; return *p+f(p);}"
+#guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); *p=1; return f(p)+*p;}"
+-- One operand gives back what the other one compares or tests. Only one order would have a value.
+#guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return f(p)+(p!=0);}"
+#guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return (p!=0)+f(p);}"
+#guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return !p+f(p);}"
+#guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return (p?2:3)+f(p);}"
+#guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return (_Bool)p+f(p);}"
+#guard stuck "int f(int *p){free(p); return 1;} int g(int *p){if(p) return 1; return 0;} int main(void){int *p=malloc(4); return g(p)+f(p);}"
+#guard stuck "int f(int *p){free(p); return 1;} int g(int *p){while(!p); return 0;} int main(void){int *p=malloc(4); return g(p)+f(p);}"
+-- A full expression ends before the next one, and other blocks do not matter.
+#guard prints "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4),*q=malloc(4); int r=p!=0; return r*10+f(p)+(q!=0);}" 12
+#guard prints "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return p && f(p);}" 1
 end LCC.Cparser.CSemantics.Objects.HeapTests

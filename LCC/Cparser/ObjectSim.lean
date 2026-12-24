@@ -370,13 +370,34 @@ theorem store_sim {i i' : Item} (hi : ItemRel w i i') {v v' : Val} (hv : w.rel v
         exact Sim.done hu (.append (.span (hb.mono hu) ..) (.span (hb.mono hu) ..)) (.inject_int _)
     | _ => exact .none
 
-theorem rvalue_sim {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
-    Sim w World.rel (rvalue K t r) (rvalue K t r') := by
+theorem look_fits {v v' : Val} (h : w.rel v v') : Fits (LogRel w) (look t v) (look t v') := by
+  unfold look
+  split
+  · exact .some .nil
+  · exact .some .nil
+  · cases h with
+    | inject_ptr b o b' o' d hj he =>
+      obtain ⟨_, h, hb⟩ := w.ptr_rel (.inject_ptr b o b' o' d hj he)
+      cases h
+      exact .some (.cons (.bytes hb) .nil)
+    | val_inject_undef => exact .none
+    | _ => exact .some .nil
+
+theorem load_sim {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
+    Sim w World.rel (load K t r) (load K t r') := by
   refine h.bind ?_
   rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
   refine (fetch_fits hi).bind ?_
   rintro ⟨v, Y⟩ ⟨v', Y'⟩ ⟨hv, hY⟩
   exact Sim.done hu (hX.append hY) hv
+
+theorem rvalue_sim {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
+    Sim w World.rel (rvalue K t r) (rvalue K t r') := by
+  refine (load_sim h).bind ?_
+  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+  unfold use
+  rw [Option.map_eq_bind, Option.map_eq_bind]
+  exact (look_fits hv).bind fun Z Z' hZ => Sim.done hu (hX.append hZ) hv
 
 /-! ## Operators -/
 
@@ -430,7 +451,7 @@ theorem evalUnary_sim (op : C.unary_operator) {r r' : Option (Out Item)} (h : Si
     Sim w ItemRel (evalUnary K op t r) (evalUnary K op t r') := by
   unfold evalUnary
   split
-  · refine (rvalue_sim h).bind ?_
+  · refine (load_sim h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     exact (pointer_fits hv).bind fun _ _ hi => Sim.done hu hX hi
   · refine h.bind ?_
@@ -443,7 +464,7 @@ theorem evalUnary_sim (op : C.unary_operator) {r r' : Option (Out Item)} (h : Si
     cases hi with
     | place hb => exact (member_fits hb _ _ _).bind fun _ _ hi => Sim.done hu hX hi
     | bits | value => exact .none
-  · refine (rvalue_sim h).bind ?_
+  · refine (load_sim h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     cases v with
     | Vptr b o =>
@@ -459,7 +480,7 @@ theorem evalUnary_sim (op : C.unary_operator) {r r' : Option (Out Item)} (h : Si
       refine keep_fits (r := u.rel)
         (fun _ hr => Cop.sem_unary_operation_inject _ _ _ _ _ _ _ _ hr hv u.inj) ?_
       exact fun _ _ hr => Sim.done hu hX (.value hr)
-    · refine (rvalue_sim h).bind ?_
+    · refine (load_sim h).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
       exact Sim.done hu hX (.value hv)
     · refine h.bind ?_
@@ -493,9 +514,16 @@ theorem evalSecond_sim {X X' : Log} (hX : LogRel w X X') {r r' : Option (Out Ite
   refine Sim.done hu ((hX.mono hu).settle.append hY) (.value ?_)
   cases b <;> constructor
 
+theorem operand_sim {s t : Ctypes.type} {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
+    Sim w World.rel (operand K s t r) (operand K s t r') := by
+  unfold operand
+  split
+  · exact rvalue_sim h
+  · exact load_sim h
+
 theorem converted_sim {s t : Ctypes.type} {r r' : Option (Out Item)} (h : Sim w ItemRel r r') :
     Sim w World.rel (converted K s t r) (converted K s t r') := by
-  refine (rvalue_sim h).bind ?_
+  refine (operand_sim h).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
   exact (cast_fits hv _ _).bind fun _ _ hr => Sim.done hu hX hr
 
@@ -505,7 +533,7 @@ theorem evalBinary_sim (op : C.binary_operator) {s t : Ctypes.type} {q : Option 
     Sim w ItemRel (evalBinary K op s t q l r) (evalBinary K op s t q l' r') := by
   unfold evalBinary
   split
-  · refine (rvalue_sim hl).bind ?_
+  · refine (load_sim hl).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     refine (rvalue_sim (hr u hu)).bind ?_
     rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
@@ -521,9 +549,9 @@ theorem evalBinary_sim (op : C.binary_operator) {s t : Ctypes.type} {q : Option 
       refine guard_fits (fun h => by rwa [(hX.mono hu₂).apart hY]) fun _ => ?_
       exact (binary_fits (u.rel_mono hu₂ hv) hx _ _ _ _).bind fun _ _ hr =>
         Sim.done (w.le_trans hu hu₂) ((hX.mono hu₂).append hY) (.value hr)
-    · refine (rvalue_sim hl).bind ?_
+    · refine (load_sim hl).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
-      refine (rvalue_sim (hr u hu)).bind ?_
+      refine (load_sim (hr u hu)).bind ?_
       rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
       exact Sim.done (w.le_trans hu hu₂) ((hX.mono hu₂).settle.append hY) (.value hx)
     · refine (rvalue_sim hl).bind ?_
@@ -613,7 +641,7 @@ theorem evalCall_sim {φ ψ : Oracle} (hφ : OracleRel w φ ψ) {t : Ctypes.type
     {f f' : Option (Out Item)} {as as' : Mem → List Ctypes.type → Option (Out (List Val))}
     (hf : Sim w ItemRel f f') (ha : ∀ ts, Next w ListRel (as · ts) (as' · ts)) :
     Sim w ItemRel (evalCall K φ t f as) (evalCall K ψ t f' as') := by
-  refine (rvalue_sim hf).bind ?_
+  refine (load_sim hf).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
   cases v with
   | Vptr b o =>
@@ -792,7 +820,7 @@ end
 theorem value_sim (h : CtxRel w Γ Γ') (e : C.exp) :
     Sim w World.rel (value Γ w.left e) (value Γ' w.right e) := by
   simp only [value, h.names, h.type]
-  exact Fits.step fun _ _ => rvalue_sim (eval_sim e w Γ Γ' h)
+  exact Fits.step fun _ _ => load_sim (eval_sim e w Γ Γ' h)
 
 theorem valueAt_sim (h : CtxRel w Γ Γ') (t : Ctypes.type) (e : C.exp) :
     Sim w World.rel (valueAt Γ t w.left e) (valueAt Γ' t w.right e) := by
@@ -801,9 +829,9 @@ theorem valueAt_sim (h : CtxRel w Γ Γ') (t : Ctypes.type) (e : C.exp) :
 
 theorem test_sim (h : CtxRel w Γ Γ') (e : C.exp) :
     Sim w Same (test Γ w.left e) (test Γ' w.right e) := by
-  simp only [test, h.type]
-  refine (value_sim h e).bind ?_
+  simp only [test, h.names, h.type]
+  refine Fits.step fun _ _ => (rvalue_sim (eval_sim e w Γ Γ' h)).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
-  refine Fits.step fun _ _ => (truth_fits hv _).bind fun _ _ hb => Sim.done hu hX hb
+  exact (truth_fits hv _).bind fun _ _ hb => Sim.done hu hX hb
 
 end LCC.Cparser.CSemantics.Objects

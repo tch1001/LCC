@@ -64,10 +64,10 @@ def tick (F : Open.Meaning) (H : Marks) (ge : genv) : Asm.State → Option (Asm.
 def Step (F : Open.Meaning) (H : Marks) (ge : genv) (s : Asm.State) (t : Trace) (s' : Asm.State) : Prop :=
   tick F H ge s = some (s', t)
 
-/-- Startup and termination are those of the closed semantics. -/
+/-- Startup and termination are those of `Open.semantics`. -/
 def semantics (F : Open.Meaning) (H : Marks) (p : Asm.program) : Smallstep.Semantics :=
   Smallstep.Semantics.ofGenv (Step F H) (fun s => start p = some s)
-    (fun s r => exitResult s = some r) (Genv.globalenv p)
+    (fun s r => exitAt (Genv.globalenv p).genv_next s = some r) (Genv.globalenv p)
 
 variable {F : Open.Meaning} {H : Marks} {ge : genv} {rs : regset} {m : Mem}
 
@@ -155,20 +155,12 @@ theorem deterministic (F : Open.Meaning) (H : Marks) (p : Asm.program) :
   · intro _ _ h h'
     exact Option.some.inj ((show start p = some _ from h).symm.trans h')
   · intro s _ _ h h'
-    exact Option.some.inj ((show exitResult s = some _ from h).symm.trans h')
+    exact Option.some.inj ((show exitAt _ s = some _ from h).symm.trans h')
   · intro s r h t s' hn
     have hn : tick F H (Genv.globalenv p) s = some (s', t) := hn
     cases s with
     | State rs m =>
-    have pc : rs .PC = Vnullptr := by
-      have h : exitResult (.State rs m) = some r := h
-      simp only [exitResult] at h
-      split at h <;> try contradiction
-      split at h <;> try contradiction
-      simp only [result] at h
-      split at h
-      · assumption
-      · contradiction
+    have pc : rs .PC = Vnullptr := (exitAt_iff.mp h).1
     rw [tick_open (copyAt_none fun b o e => by rw [pc] at e; cases e)] at hn
     exact nomatch (Open.exit_stops h).symm.trans hn
 

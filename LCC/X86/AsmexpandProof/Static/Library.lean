@@ -55,13 +55,31 @@ def okExternal (ef : ExternalFunction) : Bool :=
     | some (f, sg) => (Open.places sg).isSome && numerical f
     | none => false
 
-/-- `F` gives external functions the meaning that they have in the source. -/
-structure Allowed [ExternalCalls] (F : Open.Meaning) : Prop where
+/-- The same with `malloc` and `free`, if they are in the machine. -/
+def callable (heap : Bool) (ef : ExternalFunction) : Bool := okExternal ef || heap && Heap.allocator ef
+
+theorem okExternal_allocator {ef : ExternalFunction} (h : Heap.allocator ef = true) : okExternal ef = false := by
+  cases ef <;> first | contradiction | rfl
+
+/-- `G` gives external functions the effect that they have in the source. -/
+structure Changes [ExternalCalls] (G : Open.Change) : Prop where
   known : ∀ {name sg ge vs m t v m'}, ExternalCalls.external_functions_sem name sg ge vs m t v m' →
+    ∃ ws, G name sg vs m = some (v, ws, t) ∧ patch ws m = some m' ∧ Val.has_type_list vs (proj_sig_args sg)
+  /-- A function that needs no permission for some bytes does the same with it. -/
+  same : ∀ {name sg vs m b lost r}, G name sg vs (conceal b lost m) = some r → G name sg vs m = some r
+  inject : ∀ {name sg j m tm vs us v ws t m'}, Mem.inject j m tm → Val.inject_list j vs us →
+    G name sg vs m = some (v, ws, t) → patch ws m = some m' →
+      ∃ w ws', G name sg us tm = some (w, ws', t) ∧ Val.inject j v w ∧ Patched j ws ws'
+
+/-- `F`, or the functions of the machine that write, give external functions the
+    meaning that they have in the source. -/
+structure Allowed [Mode] [ExternalCalls] (F : Open.Meaning) : Prop where
+  known : Mode.writes = none → ∀ {name sg ge vs m t v m'}, ExternalCalls.external_functions_sem name sg ge vs m t v m' →
     F name sg vs m = some (v, t) ∧ m' = m ∧ Val.has_type_list vs (proj_sig_args sg) ∧ Open.number v = true
   /-- The result does not depend on bytes without which there is a result. -/
-  same : ∀ {name sg vs m b lost v t v' t'}, F name sg vs (forget b lost m) = some (v, t) →
+  same : Mode.writes = none → ∀ {name sg vs m b lost v t v' t'}, F name sg vs (forget b lost m) = some (v, t) →
     F name sg vs m = some (v', t') → v' = v
+  changes : ∀ {G}, Mode.writes = some G → Changes G
 
 variable {j : Meminj} {m tm : Mem}
 
@@ -81,6 +99,29 @@ theorem forget_inject (h : Mem.inject j m tm) {b stk : Block} {lost lost' : Int 
     · rintro ⟨rfl, l⟩
       exact keep (both b₁ d x hj (Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ hp (by constructor))) l)
 
+/-- The permission of bytes may go in the target if it goes in the source too. -/
+theorem conceal_inject (h : Mem.inject j m tm) {b stk : Block} {lost lost' : Int → Bool}
+    (both : ∀ b₁ d x, j b₁ = some (stk, d) → Mem.perm m b₁ x .Max .Nonempty → lost' (x + d) = true →
+      b₁ = b ∧ lost x = true) : Mem.inject j (conceal b lost m) (conceal stk lost' tm) := by
+  have old : ∀ {b₁ x k p}, Mem.perm (conceal b lost m) b₁ x k p → Mem.perm m b₁ x k p := fun h => (conceal_perm.mp h).2
+  refine ⟨⟨fun b₁ b₂ d x k p hj hp => ?_, fun b₁ b₂ d x sz p hj hs hr => ?_, fun b₁ x b₂ d hj hp => ?_⟩, h.mi_freeblocks,
+    h.mi_mappedblocks, fun b₁ b₁' d₁ b₂ b₂' d₂ x₁ x₂ ne h₁ h₂ p₁ p₂ => ?_, fun b₁ b₂ d x hj hp => ?_, fun b₁ x b₂ d k p hj hp => ?_⟩
+  · obtain ⟨keep, hp⟩ := conceal_perm.mp hp
+    refine conceal_perm.mpr ⟨?_, h.mi_inj.mi_perm _ _ _ _ _ _ hj hp⟩
+    rintro ⟨rfl, l⟩
+    refine keep (both b₁ d x hj ?_ l)
+    have any := Mem.perm_implies _ _ _ _ _ .Nonempty hp (by constructor)
+    cases k with
+    | Cur => exact Mem.perm_cur_max _ _ _ _ any
+    | Max => exact any
+  · exact h.mi_inj.mi_align _ _ _ x sz p hj hs fun i hi => old (hr i hi)
+  · exact h.mi_inj.mi_memval b₁ x b₂ d hj (old hp)
+  · exact h.mi_no_overlap _ _ _ _ _ _ _ _ ne h₁ h₂ (old p₁) (old p₂)
+  · exact h.mi_representable _ _ _ _ hj (hp.imp old old)
+  · by_cases l : b₁ = b ∧ lost x = true
+    · exact .inr fun hp => (conceal_perm.mp hp).1 l
+    · refine (h.mi_perm_inv _ _ _ _ _ _ hj (conceal_perm.mp hp).2).imp (fun hp => conceal_perm.mpr ⟨l, hp⟩) fun no hp => no (old hp)
+
 variable {p : Mach.program} {H : Raw.Marks} {xp : Asm.program} {stk : Block} {N q : Int} {s : List Mach.Stackframe}
 
 /-- The frame of `main`, if it has been entered. -/
@@ -95,12 +136,12 @@ theorem Stack.outer (h : Stack p H xp stk N j m tm s q) : (s = [] ∧ q = N) ∨
     · exact ⟨_, _, _, _, _, _, _, .head _, fn, frame⟩
     · exact ⟨fb, f, b, ra, c, δ, v, .tail _ hm, hf, fr⟩
 
-/-- What the source of an external call may lose so that the target can lose
-    everything that is hidden. -/
-theorem hidden_source {bound : Block} (stack : Stack p H xp stk stackSize j m tm s q)
+/-- What is hidden in the target has no source, except the return address of `main`. -/
+theorem hidden_both [Mode] {bound : Block} (stack : Stack p H xp stk stackSize j m tm s q)
     (shared : Shared bound stk stackSize j m tm) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x) :
-    ∃ b lost, Mem.unchanged_on (fun b x => ¬Mach.return_slot (Genv.globalenv p) s b x) m (forget b lost m) ∧
-      Mem.inject j (forget b lost m) (forget stk (Open.hidden (q - 8)) tm) := by
+    ∃ (b : Block) (lost : Int → Bool), (∀ x, lost x = true → Mach.return_slot (Genv.globalenv p) s b x) ∧
+      ∀ b₁ d x, j b₁ = some (stk, d) → Mem.perm m b₁ x .Max .Nonempty → Open.hidden (q - 8) (x + d) = true →
+        b₁ = b ∧ lost x = true := by
   have reach : ∀ b₁ d x, j b₁ = some (stk, d) → Mem.perm m b₁ x .Max .Nonempty → q ≤ x + d ∧ x + d < stackSize := by
     intro b₁ d x hj hp
     have r := shared.range _ _ _ (Mem.perm_inject hj shared.inj hp)
@@ -111,36 +152,49 @@ theorem hidden_source {bound : Block} (stack : Stack p H xp stk stackSize j m tm
     have := of_decide_eq_true h
     omega
   rcases stack.outer with ⟨rfl, rfl⟩ | ⟨fb, f, b, ra, c, δ, v, hm, hf, fr⟩
-  · refine ⟨stk, fun _ => false, ⟨Pos.le_refl _, fun _ _ _ _ _ _ => Iff.rfl, fun b x _ _ => ?_⟩,
-      forget_inject shared.inj fun b₁ d x hj hp h => ?_⟩
-    · rw [forget_get, if_neg (by simp)]
-    · have := reach _ _ _ hj hp
-      omega
+  · refine ⟨stk, fun _ => false, nofun, fun b₁ d x hj hp h => ?_⟩
+    have := reach _ _ _ hj hp
+    have := hide h
+    omega
   · obtain ⟨s8, al8, _, hra, _⟩ := frameOk_spec fr.layout
     have size := fr.size
-    refine ⟨b, fun x => decide (f.fn_stacksize - 8 ≤ x ∧ x < f.fn_stacksize),
-      ⟨Pos.le_refl _, fun _ _ _ _ _ _ => Iff.rfl, fun b' x hn _ => ?_⟩, forget_inject shared.inj fun b₁ d x hj hp h => ?_⟩
-    · rw [forget_get, if_neg]
-      rintro ⟨rfl, l⟩
-      have l := of_decide_eq_true l
-      exact hn ⟨fb, f, ra, c, hm, hf, by omega, by rw [pointer_size]; omega⟩
+    refine ⟨b, fun x => decide (f.fn_stacksize - 8 ≤ x ∧ x < f.fn_stacksize), fun x l => ?_, fun b₁ d x hj hp h => ?_⟩
+    · have l := of_decide_eq_true l
+      exact ⟨fb, f, ra, c, hm, hf, by omega, by rw [pointer_size]; omega⟩
     · have r := reach _ _ _ hj hp
       have top : stackSize - 8 ≤ x + d := by
         have := hide h
         omega
       by_cases odd : f.fn_stacksize % 16 = 0
-      · have own := fr.own (x + d - δ) (by omega) (by omega)
-        by_cases e : b₁ = b
-        · subst e
-          cases fr.map.symm.trans hj
-          exact ⟨rfl, decide_eq_true (by omega)⟩
-        · rcases shared.inj.mi_no_overlap b₁ stk d b stk δ x (x + d - δ) e hj fr.map hp
-            (Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ own (by constructor))) with h | h
-          · exact absurd rfl h
-          · omega
+      · cases fr.alone b₁ d x hj (by omega) (by omega) hp
+        cases fr.map.symm.trans hj
+        exact ⟨rfl, decide_eq_true (by omega)⟩
       · exact absurd (by rwa [Int.add_sub_cancel]) (((fr.gap odd).1 (x + d) top r.2).2 b₁ d hj)
 
-theorem Shared.symbols {bound : Block} (h : Shared bound stk N j m tm) {F V : Type} {ge : Genv.T F V}
+/-- What the source of an external call may lose so that the target can lose
+    everything that is hidden. -/
+theorem hidden_source [Mode] {bound : Block} (stack : Stack p H xp stk stackSize j m tm s q)
+    (shared : Shared bound stk stackSize j m tm) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x) :
+    ∃ b lost, Mem.unchanged_on (fun b x => ¬Mach.return_slot (Genv.globalenv p) s b x) m (forget b lost m) ∧
+      Mem.inject j (forget b lost m) (forget stk (Open.hidden (q - 8)) tm) := by
+  obtain ⟨b, lost, slot, both⟩ := hidden_both stack shared free
+  refine ⟨b, lost, ⟨Pos.le_refl _, fun _ _ _ _ _ _ => Iff.rfl, fun b' x hn _ => ?_⟩, forget_inject shared.inj both⟩
+  rw [forget_get, if_neg]
+  rintro ⟨rfl, l⟩
+  exact hn (slot x l)
+
+/-- The same if the hidden bytes have no permission. -/
+theorem concealed_source [Mode] {bound : Block} (stack : Stack p H xp stk stackSize j m tm s q)
+    (shared : Shared bound stk stackSize j m tm) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x) :
+    ∃ b lost, Mem.unchanged_on (fun b x => ¬Mach.return_slot (Genv.globalenv p) s b x) m (conceal b lost m) ∧
+      Mem.inject j (conceal b lost m) (conceal stk (Open.hidden (q - 8)) tm) := by
+  obtain ⟨b, lost, slot, both⟩ := hidden_both stack shared free
+  refine ⟨b, lost, ⟨Pos.le_refl _, fun b' x _ _ hn _ => ?_, fun _ _ _ _ => rfl⟩, conceal_inject shared.inj both⟩
+  rw [conceal_perm, and_iff_right]
+  rintro ⟨rfl, l⟩
+  exact hn (slot x l)
+
+theorem Shared.symbols [Mode] {bound : Block} (h : Shared bound stk N j m tm) {F V : Type} {ge : Genv.T F V}
     (low : Pos.le ge.genv_next bound) : meminj_preserves_globals ge j := by
   have below : ∀ {b g}, Genv.find_def ge b = some g → Pos.lt b bound := by
     intro b g hg
@@ -167,7 +221,7 @@ theorem number_inject {j' : Meminj} {v w : Val} (n : Open.number v = true) (h : 
 
 /-- Arguments on the stack are in the frame of the caller, below its return
     address. -/
-theorem external_args {bound : Block} {ms : Mach.regset} {rs : regset} {sg : Signature} {ps : List Open.Place}
+theorem external_args [Mode] {bound : Block} {ms : Mach.regset} {rs : regset} {sg : Signature} {ps : List Open.Place}
     {vs : List Val} (pass : Passed j ms rs) (stack : Stack p H xp stk stackSize j m tm s q)
     (shared : Shared bound stk stackSize j m tm) (room : 8 ≤ q)
     (below : Mach.args_below (Genv.globalenv p) sg s) (pl : Open.places sg = some ps)
@@ -255,18 +309,19 @@ structure Answers [ExternalCalls] (F : Open.Meaning) (ge : Senv.T) (ef : Externa
     Genv.find_funct_ptr ge fb = some (.External ef) →
     Open.respond declared sem (ef_sig ef) rs tm = some (s, t) → Open.Step F ge (.State rs tm) t s
 
-theorem okExternal_answers [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {ef : ExternalFunction}
-    (ok : okExternal ef = true) (ge : Senv.T) : (∃ ps, Open.places (ef_sig ef) = some ps) ∧
+theorem okExternal_answers [Mode] [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {ef : ExternalFunction}
+    (ok : okExternal ef = true) (plain : Mode.writes = none ∨ Open.foreign ef = none) (ge : Senv.T) : (∃ ps, Open.places (ef_sig ef) = some ps) ∧
       ∃ declared sem, Answers F ge ef declared sem := by
   unfold okExternal at ok
   split at ok
   · next name sg h =>
     have sig := Open.foreign_sig h
     subst sig
-    refine ⟨Option.isSome_iff_exists.mp ok, true, F name (ef_sig ef), ?_, allowed.same, ?_⟩
+    have plain : Mode.writes = none := plain.resolve_right (by rw [h]; exact nofun)
+    refine ⟨Option.isSome_iff_exists.mp ok, true, F name (ef_sig ef), ?_, allowed.same plain, ?_⟩
     · intro vs m t v m' call
       rw [Open.foreign_call h] at call
-      obtain ⟨h₁, h₂, h₃, h₄⟩ := allowed.known call
+      obtain ⟨h₁, h₂, h₃, h₄⟩ := allowed.known plain call
       exact ⟨h₁, h₂, fun _ => h₃, h₄⟩
     · intro ge rs tm s t fb pc fn run
       have enter := Open.entered_iff.mpr ⟨fb, ef, pc, fn, h⟩
@@ -302,14 +357,14 @@ theorem okExternal_answers [ExternalCalls] {F : Open.Meaning} (allowed : Allowed
       exact run
 
 /-- The step of an external function, from its entry to the return address. -/
-theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {fb : Block} {ef : ExternalFunction}
+theorem external_step [Mode] [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {fb : Block} {ef : ExternalFunction}
     {rs : regset} {ms : Mach.regset} {m' : Mem} {vs : List Val} {t : Trace} {v : Val}
     (shared : Shared (Genv.globalenv p).genv_next stk stackSize j m tm)
     (stack : Stack p H xp stk stackSize j m tm s q) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x)
     (room : 8 ≤ q) (held : Holds tm stk (q - 8) (Mach.parent_ra s))
     (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8))) (pc : rs .PC = .Vptr fb POfs.zero)
     (fn : Genv.find_funct_ptr (Genv.globalenv xp) fb = some (.External ef)) (ok : okExternal ef = true)
-    (pass : Passed j ms rs)
+    (plain : Mode.writes = none ∨ Open.foreign ef = none) (pass : Passed j ms rs)
     (vec : (ef_sig ef).sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, rs (.IR RAX) = .Vint (I32.repr n))
     (args : Mach.extcall_arguments ms m (Mach.parent_sp s) (ef_sig ef) vs)
     (below : Mach.args_below (Genv.globalenv p) (ef_sig ef) s)
@@ -321,7 +376,7 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
       Related j (Mach.set_pair (loc_result (ef_sig ef)) v (Mach.undef_caller_save_regs ms)) (rs' ∘ preg_of) ∧
       Shared (Genv.globalenv p).genv_next stk stackSize j m tm' ∧ Kept stk q j j m m tm tm' ∧
       ∀ x, Spare j m tm stk x → Spare j m tm' stk x := by
-  obtain ⟨⟨ps, pl⟩, declared, sem, ans⟩ := okExternal_answers allowed ok (Genv.to_senv (Genv.globalenv p))
+  obtain ⟨⟨ps, pl⟩, declared, sem, ans⟩ := okExternal_answers allowed ok plain (Genv.to_senv (Genv.globalenv p))
   have big : stackSize ≤ POfs.max_unsigned := by decide
   obtain ⟨q16, _, qN⟩ := stack.bounds (by decide) (by decide)
   obtain ⟨ptr, _, tyra⟩ := stack.parent_ra shared.globals

@@ -347,9 +347,22 @@ omit hr hK in
 theorem recolor_item (t : Ctypes.type) (i : Item) : i.type (recolor σ t) = recolor σ (i.type t) := by
   cases i <;> rfl
 
+theorem recolor_load (t : Ctypes.type) (r : Option (Out Item)) :
+    load K' (recolor σ t) r = load K t r := by
+  simp only [load, recolor_fetch hr hK]
+
+omit hr hK in
+theorem recolor_look (t : Ctypes.type) (v : Val) : look (recolor σ t) v = look t v := by
+  simp only [look, recolor_mode]
+
+omit hr hK in
+theorem recolor_use (t : Ctypes.type) (o : Out Val) : use (recolor σ t) o = use t o := by
+  simp only [use, recolor_look]
+
 theorem recolor_rvalue (t : Ctypes.type) (r : Option (Out Item)) :
     rvalue K' (recolor σ t) r = rvalue K t r := by
-  simp only [rvalue, recolor_fetch hr hK]
+  have e : use (recolor σ t) = use t := funext (recolor_use t)
+  simp only [rvalue, recolor_load hr hK, e]
 
 theorem recolor_stepped (d : Cop.incr_or_decr) (v : Val) (t : Ctypes.type) (m : Mem) :
     stepped K' d v (recolor σ t) m = stepped K d v t m := by
@@ -392,12 +405,12 @@ theorem recolor_evalUnary (op : C.unary_operator) (t : Ctypes.type) (r : Option 
     evalUnary K' op (recolor σ t) r = evalUnary K op t r := by
   unfold evalUnary
   split
-  · simp only [recolor_rvalue hr hK]
+  · simp only [recolor_load hr hK]
   · rfl
   · simp only [recolor_member hr hK]
-  · simp only [recolor_rvalue hr hK, recolor_typeconv]
+  · simp only [recolor_load hr hK, recolor_typeconv]
     cases Ctypes.typeconv t <;> simp only [recolor, recolor_member hr hK]
-  · simp only [recolor_rvalue hr hK, recolor_unary, recolor_fetch hr hK, recolor_stepped hr hK,
+  · simp only [recolor_load hr hK, recolor_rvalue hr hK, recolor_unary, recolor_fetch hr hK, recolor_stepped hr hK,
       recolor_store hr hK]
 
 theorem recolor_evalSecond (t : Ctypes.type) (X : Log) (r : Option (Out Item)) :
@@ -410,18 +423,25 @@ theorem recolor_evalBinary (op : C.binary_operator) (s t : Ctypes.type) (u : Opt
   have hb := fun o v w m => recolor_binary (σ := σ) v w s t m hr hK.env o
   unfold evalBinary
   split
-  · simp only [recolor_rvalue hr hK]
+  · simp only [recolor_load hr hK, recolor_rvalue hr hK]
     have : ∀ v w m, Cop.sem_binary_operation K'.env .Oadd v (recolor σ s) w (recolor σ t) m =
       Cop.sem_binary_operation K.env .Oadd v s w t m := fun v w m => hb _ v w m
     simp only [this]
   · cases Scalars.binary op <;> cases u <;>
-      simp only [recolor_rvalue hr hK, hb, recolor_evalSecond hr hK, recolor_bool, recolor_fetch hr hK,
+      simp only [recolor_load hr hK, recolor_rvalue hr hK, hb, recolor_evalSecond hr hK, recolor_bool, recolor_fetch hr hK,
         recolor_item, recolor_cast _ _ _ _ hr, recolor_store hr hK, Option.map_none, Option.map_some,
         Option.bind_eq_bind, Option.bind_none, Option.bind_some]
 
+omit hr hK in
+theorem recolor_isBool (t : Ctypes.type) : isBool (recolor σ t) = isBool t := by cases t <;> rfl
+
+theorem recolor_operand (s t : Ctypes.type) (r : Option (Out Item)) :
+    operand K' (recolor σ s) (recolor σ t) r = operand K s t r := by
+  simp only [operand, recolor_isBool, recolor_load hr hK, recolor_rvalue hr hK]
+
 theorem recolor_converted (s t : Ctypes.type) (r : Option (Out Item)) :
     converted K' (recolor σ s) (recolor σ t) r = converted K s t r := by
-  simp only [converted, recolor_rvalue hr hK, recolor_cast _ _ _ _ hr]
+  simp only [converted, recolor_operand hr hK, recolor_cast _ _ _ _ hr]
 
 theorem recolor_evalConditional (q s t u : Ctypes.type) (c : Option (Out Item))
     (x y : Mem → Option (Out Item)) :
@@ -448,7 +468,7 @@ theorem recolor_evalCall {φ ψ : Oracle} (hφ : OracleEq σ φ ψ) (t : Ctypes.
     evalCall K' ψ (recolor σ t) f y = evalCall K φ t f x := by
   have hψ : ∀ b ts r cc vs m, ψ b (.Tfunction (recolorList σ ts) (recolor σ r) cc) vs m =
       φ b (.Tfunction ts r cc) vs m := fun b ts r cc => hφ b (.Tfunction ts r cc)
-  simp only [evalCall, recolor_rvalue hr hK, recolor_fun]
+  simp only [evalCall, recolor_load hr hK, recolor_fun]
   cases Cop.classify_fun t <;> simp only [ha, hψ]
 
 end

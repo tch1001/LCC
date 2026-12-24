@@ -5,7 +5,8 @@
    Programs which store through pointers to local variables are accepted
    with their run, and the static check has to refuse them. Calls to `write`,
    `strlen`, `printf` and other functions are answered by a console which
-   reads the registers and the memory of the machine. The text has to be that
+   reads the registers and the memory of the machine, those to `malloc` and
+   `free` by regions which are used again. The text has to be that
    of the native run. Programs with long runs are not run, only their
    certificates are checked. Images which do not behave as their source have
    to be refused. The Asm is that of the program with an import for each
@@ -60,8 +61,20 @@ private def readings : List Typ → List LCC.Int64 → List (List Arg)
   | [], [] => [[]]
   | _, _ => []
 
-/-- An external function on the machine. It leaves other contents in the free
-    stack and in all registers of the caller. -/
+/-- The return of an external function on the machine, with a word in RAX or
+    XMM0. It leaves other contents in the free stack and in all registers of
+    the caller. -/
+private def back (seed lo : Nat) (vector : Bool) (v : LCC.Int64) (s : State) : State :=
+  let sp := (s.regs rsp).toNat
+  let free := (Array.range (sp-lo)).map fun i => (i*41 + seed) % 256
+  let junk (i : Nat) : LCC.Int64 := BitVec.ofNat 64 ((seed+i) * 0x9e3779b97f4a7c15)
+  let mem := s.mem
+  ⟨BitVec.ofNat 64 (LCC.Binary.Calls.read mem sp 8),
+    fun r => if r = rsp then BitVec.ofNat 64 (sp+8) else if r = 0 && !vector then v else if r ∈ callee then s.regs r else junk r.val,
+    flagPattern (seed*5+3),fun b => if lo ≤ b ∧ b < sp then free.getD (b-lo) 0 else mem b,
+    fun r => if r = 0 && vector then v else junk (r.val + 100)⟩
+
+/-- An external function on the machine, by its meaning. -/
 private def invoke (x : Import) (seed lo : Nat) (s : State) : Option (State × Trace) := do
   let ws := (← AsmexpandProof.Open.places x.sig).map (·.word s)
   let g (i : Nat) (o : Int) : LCC.Byte := BitVec.ofNat 8 (s.mem (ws.getD i 0 + BitVec.ofInt 64 o).toNat)
@@ -74,14 +87,46 @@ private def invoke (x : Import) (seed lo : Nat) (s : State) : Option (State × T
     | .Vfloat f => some (Float.to_bits f)
     | .Vsingle f => some (BitVec.ofNat 64 ((Float32'.to_bits f).toNat + (seed % 5) * 2^32))
     | _ => none
-  let vector := decide (AsmexpandProof.Open.outcome x.sig = .FR .XMM0)
-  let free := (Array.range (sp-lo)).map fun i => (i*41 + seed) % 256
-  let junk (i : Nat) : LCC.Int64 := BitVec.ofNat 64 ((seed+i) * 0x9e3779b97f4a7c15)
-  let mem := s.mem
-  return (⟨BitVec.ofNat 64 (LCC.Binary.Calls.read mem sp 8),
-    fun r => if r = rsp then BitVec.ofNat 64 (sp+8) else if r = 0 && !vector then v else if r ∈ callee then s.regs r else junk r.val,
-    flagPattern (seed*5+3),fun b => if lo ≤ b ∧ b < sp then free.getD (b-lo) 0 else mem b,
-    fun r => if r = 0 && vector then v else junk (r.val + 100)⟩,Cparser.CSemantics.Objects.events a.log)
+  return (back seed lo (decide (AsmexpandProof.Open.outcome x.sig = .FR .XMM0)) v s,Cparser.CSemantics.Objects.events a.log)
+
+/-- One address on the way of the program. -/
+private structure Stop where
+  pc : Nat
+  gate : Option Import := none
+  /-- The block of the Asm made by a call of `malloc`. -/
+  made : Option LCC.Block := none
+
+/-- Memory for `malloc` on the machine, with all regions so far and those
+    which are free again. -/
+private structure Heap where
+  base : Nat
+  next : Nat
+  blocks : List (LCC.Block × Nat × Nat) := []
+  spare : List (Nat × Nat) := []
+
+/-- The bytes for a block, where every one has its own. -/
+private def rounded (n : Nat) : Nat := (n + 32) / 16 * 16
+
+/-- Calls of `malloc` and `free` on the machine. The last free region which is
+    large enough is used again. The contents of new and of free regions, and
+    the bytes after a region, change. -/
+private def Heap.call (h : Heap) (b : Option LCC.Block) (seed lo : Nat) (s : State) : Option (Heap × State) := do
+  let sp := (s.regs rsp).toNat
+  guard (sp % 16 = 8 ∧ lo ≤ sp)
+  let a := (s.regs 7).toNat
+  let fill (a n : Nat) (s : State) : State := let mem := s.mem
+    { s with mem := fun c => if a ≤ c ∧ c < a + n then (c*59 + seed) % 256 else mem c }
+  match b with
+  | some b =>
+    let (at',h) := match h.spare.find? fun x => decide (rounded a ≤ x.2) with
+      | some x => (x,{ h with spare := h.spare.erase x })
+      | none => ((h.next,rounded a),{ h with next := h.next + rounded a })
+    return ({ h with blocks := (b,at'.1,a) :: h.blocks },fill at'.1 at'.2 (back seed lo false (BitVec.ofNat 64 at'.1) s))
+  | none =>
+    if a = 0 then return (h,back seed lo false 0 s)
+    let x ← h.blocks.find? fun x => decide (x.2.1 = a)
+    guard !(h.spare.any fun y => decide (y.1 = a))
+    return ({ h with spare := (a,rounded x.2.2) :: h.spare },fill a (rounded x.2.2) (back seed lo false 5 s))
 
 /-- Memory outside the given regions of `old`, inside them from arrays. -/
 @[noinline] private def region (old : Machine.Mem) (parts : List (Nat × Array Nat)) (a : Nat) : Nat :=
@@ -108,7 +153,7 @@ private def tabulated (s : Calls.State) : Calls.State :=
 /-- Replay from the caller used in the proof of inhabitation, with other
     registers, flags, stack contents, addresses and undefined flags. The
     result is the printed text. -/
-private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pcs : Array (Nat × Option Import)) (depth : Nat)
+private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pcs : Array Stop) (depth : Nat)
     (n : LCC.Int32) (tr : Trace) (seed : Nat) : IO Unit := do
   -- Absolute addresses in the image are right at one place only.
   let bias := if T.any Fn.fixed then 0 else seed * 0x10000000
@@ -121,17 +166,21 @@ private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pc
   let entry := callerState (pieces T V bias) main.addr bias sp ra before
   let lo := sp - depth
   let data := V.map fun v => (bias + v.addr,v.size)
+  let mut heap : Heap := ⟨0x100000000000 + seed*0x5550,0x100000000000 + seed*0x5550,[],[]⟩
   let old := region entry.mem (tabulateMem entry.mem ((lo,sp + 64 - lo) :: data))
   let mut s := entry
   let mut count := 0
   let mut out : Array Event := #[]
-  for (pc,gate) in pcs do
+  for ⟨pc,gate,made⟩ in pcs do
     if s.regs rsp == entry.regs rsp + 8 then fail "returned too early"
     unless s.rip == BitVec.ofNat 64 (bias+pc) do fail s!"machine at {s.rip}, expected {bias+pc}"
-    let next : Option (State × Trace) := match gate with
-      | some x => invoke x (seed*23+count) lo s
-      | none => (Calls.step (flagPattern (seed*19+count*13)) s).map fun t => (t,[])
-    let some (t,e) := next | fail s!"step failed at {pc}"
+    let next : Option (Heap × State × Trace) := match gate with
+      | some x =>
+        if managing x.name then (heap.call made (seed*23+count) lo s).map fun (h,t) => (h,t,[])
+        else (invoke x (seed*23+count) lo s).map (heap,·)
+      | none => (Calls.step (flagPattern (seed*19+count*13)) s).map fun t => (heap,t,[])
+    let some (h,t,e) := next | fail s!"step failed at {pc}"
+    heap := h
     let t := tabulated t
     out := out ++ e
     count := count+1
@@ -140,7 +189,7 @@ private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pc
     if count % 64 == 0 then
       for a in [lo-16:lo] do unless t.mem a == old a do fail "write below the measured depth"
       for a in [sp:sp+16] do unless t.mem a == old a do fail "write above the return slot"
-      s := { t with mem := region old (tabulateMem t.mem ((lo,depth) :: data)) }
+      s := { t with mem := region old (tabulateMem t.mem ((lo,depth) :: (heap.base,heap.next - heap.base) :: data)) }
     else s := t
   unless s.regs rsp == entry.regs rsp + 8 && s.rip == BitVec.ofNat 64 ra && low (s.regs 0) == n do
     fail "concrete return value, address or stack pointer disagrees"
@@ -149,15 +198,17 @@ private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pc
     unless s.regs r == entry.regs r do fail s!"register {r.val} was not restored"
   for a in [lo-64:lo] do unless s.mem a == old a do fail "write below the measured depth"
   for a in [sp:sp+64] do unless s.mem a == old a do fail "write above the return slot"
-  -- The variables end with the contents of the Asm memory.
-  for v in V do
-    for i in [0:v.size] do
-      match cell last v.block i with
-      | .Byte b => unless s.mem (bias + v.addr + i) == b.toNat do fail "variable differs from Asm"
+  -- The variables and the blocks in use end with the contents of the Asm memory.
+  let used := heap.blocks.filter fun x => !heap.spare.any fun y => decide (y.1 = x.2.1)
+  for (b,a,n) in V.map (fun v => (v.block,bias + v.addr,v.size)) ++ used do
+    for i in [0:n] do
+      match cell last b i with
+      | .Byte b => unless s.mem (a + i) == b.toNat do fail "variable differs from Asm"
       | .Fragment (.Vptr b o) _ k =>
-        let some a := (V.find? fun v => decide (v.block = b)).map Var.addr <|>
-          (T.find? fun f => decide (f.block = b)).map Fn.addr | fail "variable holds another address"
-        unless s.mem (bias + v.addr + i) == byteOf (BitVec.ofNat 64 (bias + a) + o).toNat (7-k) do
+        let some x := (V.find? fun v => decide (v.block = b)).map (bias + ·.addr) <|>
+          (T.find? fun f => decide (f.block = b)).map (bias + ·.addr) <|>
+          (heap.blocks.find? fun x => decide (x.1 = b)).map (·.2.1) | fail "variable holds another address"
+        unless s.mem (a + i) == byteOf (BitVec.ofNat 64 x + o).toNat (7-k) do
           fail "address in a variable differs from Asm"
       | _ => pure ()
 
@@ -186,12 +237,20 @@ private def Expected.at (x : Expected) : AsmexpandProof.Raw.Marks := x.marks.get
 /-- Addresses of the instructions, and the external functions entered there.
     Several of them may have one address: `printf` has one import for each
     kind of its extra arguments. Functions with code in the image are run. -/
-private def Expected.pcs (x : Expected) (T : List Fn) : Array (Nat × Option Import) :=
-  x.states.flatMap fun st => (External.visited T st).toArray.map fun a => (a,
-    match st with
-    | .State rs _ => match rs .PC with
-      | .Vptr b _ => T.head?.bind fun f => f.imports.find? fun y => decide (y.block = b) && y.helper.isNone
-      | _ => none)
+private def Expected.pcs (x : Expected) (T : List Fn) : Array Stop :=
+  (Array.range x.states.size).flatMap fun i => match x.states[i]? with
+    | none => #[]
+    | some st => (External.visited T st).toArray.map fun a =>
+      let gate := match st with
+        | .State rs _ => match rs .PC with
+          | .Vptr b _ => T.head?.bind fun f => f.imports.find? fun y => decide (y.block = b) && y.helper.isNone
+          | _ => none
+      let made := match gate, x.states[i+1]? with
+        | some y, some (Asm.State.State rs _) => if y.name = "malloc" then match rs (.IR .RAX) with
+          | .Vptr b _ => some b
+          | _ => none else none
+        | _, _ => none
+      ⟨a,gate,made⟩
 
 private def Expected.long (x : Expected) : Bool := 20000 < x.states.size
 
@@ -225,7 +284,7 @@ private def expect (source : String) (p : Asm.program) (marks : Option Asmexpand
   let H := marks.getD AsmexpandProof.Raw.nowhere
   let some st := AsmexpandProof.start p | fail "no startup state"
   let (sts,last,tr) := follow H (Genv.globalenv p) st #[] #[]
-  let some n := AsmexpandProof.exitResult last | fail s!"expanded Asm did not return for {source}"
+  let some n := AsmexpandProof.exitAt (Genv.globalenv p).genv_next last | fail s!"expanded Asm did not return for {source}"
   let measured fuel := if «open» || marks.isSome then External.survey (fun _ => true) console p fuel H else depthOf p fuel
   let some depth := measured (sts.size+1) | fail "no depth"
   let .State _ memory := last
@@ -424,7 +483,8 @@ private def checkFiles (mode source preprocessed object image status output : St
   else
     if x.pair (names atoms) obj exe then fail s!"unexpected support by the pair check of {source}"
     -- Then functions exist that obey the contract, and the bytes do run.
-    unless consistent (Image.imports ⟨names atoms,p,exe⟩) do fail s!"inconsistent imports of {source}"
+    let imports := Image.imports ⟨names atoms,p,exe⟩
+    unless imports.any (fun y => managing y.name) || consistent imports do fail s!"inconsistent imports of {source}"
     say report
 
 def main : List String → IO Unit

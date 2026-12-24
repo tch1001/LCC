@@ -30,6 +30,7 @@ structure Visit (p : Asm.program) (T : List Fn) (bias : Nat) (w : World) (rs : r
       instructions which change them on the machine. -/
   flags : consults l.instr = true → FlagRel rs x.flags
   floats : FloatRel w rs x.xmm
+  /-- All bytes in the stack region and all of the variables. -/
   mem : MemRel w m x.mem
   sp : ∃ j : Nat, j ≤ w.depth + 2147483648 ∧ rs (.IR .RSP) = .Vptr w.stk (ofs j) ∧
     x.regs rsp = BitVec.ofInt 64 (w.top - (j : Int))
@@ -118,6 +119,7 @@ theorem Linked.visits {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {
         Run (Popped s) (fun i => choices (i + (trace T (pre ++ [.State rs m])).length)) y
           (loaded bias (trace T post)) t ∧ Returned (Variable V bias) n depth s t := by
   obtain ⟨b,good,hm⟩ := h.begins entry hd.limit hs (full := false) nofun
+  obtain ⟨_,exit⟩ := exitResult_at exit
   refine ⟨b,?_⟩
   intro choices pre rs m post hsts
   subst hsts

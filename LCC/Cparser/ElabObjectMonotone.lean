@@ -9,35 +9,54 @@ import LCC.Cparser.ElabScalarMonotone
 namespace LCC.Cparser.ElabProof.Objects
 
 open Scalars (Le)
-open CSemantics.Objects (Model Out Item Flow Oracle Composites rvalue converted evalUnary evalSecond
+open CSemantics.Objects (Model Out Item Flow Oracle Composites load rvalue operand converted evalUnary evalSecond
   evalBinary evalConditional evalCall evalMore after andThen again switched loop)
 open CSemantics.Scalars (Target)
-
-/-- Compare two evaluations that differ in the calls or the budget. -/
-macro "compare" : tactic =>
-  `(tactic| repeat' first
-    | exact Le.refl _
-    | assumption
-    | refine Le.bind ?_ fun _ => ?_
-    | refine Le.map _ ?_
-    | split)
 
 /-! ## Operators -/
 
 section
 variable {K : Composites}
 
+theorem load_le {t : Ty} {r r' : Option (Out Item)} (h : Le r r') :
+    Le (load K t r) (load K t r') := h.bind fun _ => .refl _
+
 theorem rvalue_le {t : Ty} {r r' : Option (Out Item)} (h : Le r r') :
-    Le (rvalue K t r) (rvalue K t r') := h.bind fun _ => .refl _
+    Le (rvalue K t r) (rvalue K t r') := (load_le h).bind fun _ => .refl _
+
+theorem operand_le {s t : Ty} {r r' : Option (Out Item)} (h : Le r r') :
+    Le (operand K s t r) (operand K s t r') := by
+  unfold operand
+  split
+  · exact rvalue_le h
+  · exact load_le h
+
+end
+
+/-- Compare two evaluations that differ in the calls or the budget. -/
+macro "compare" : tactic =>
+  `(tactic| repeat' first
+    | exact Le.refl _
+    | assumption
+    | refine operand_le ?_
+    | refine Le.bind ?_ fun _ => ?_
+    | refine Le.map _ ?_
+    | split)
+
+section
+variable {K : Composites}
+
+theorem assigned_le {s t : Ty} {r r' : Option (Out Item)} (h : Le r r') :
+    Le (assigned K s t r) (assigned K s t r') := (rvalue_le h).bind fun _ => .refl _
 
 theorem converted_le {s t : Ty} {r r' : Option (Out Item)} (h : Le r r') :
-    Le (converted K s t r) (converted K s t r') := (rvalue_le h).bind fun _ => .refl _
+    Le (converted K s t r) (converted K s t r') := (operand_le h).bind fun _ => .refl _
 
 theorem evalUnary_le {op} {t : Ty} {r r' : Option (Out Item)} (h : Le r r') :
     Le (evalUnary K op t r) (evalUnary K op t r') := by
   unfold evalUnary
   split <;> try split
-  all_goals first | exact .refl _ | exact h.bind fun _ => .refl _ | exact (rvalue_le h).bind fun _ => .refl _
+  all_goals first | exact .refl _ | exact h.bind fun _ => .refl _ | exact (rvalue_le h).bind fun _ => .refl _ | exact (load_le h).bind fun _ => .refl _
 
 theorem evalAccesses_le {t : Ty} {r r' : Option (Out Item)} (h : Le r r') :
     ∀ ops, Le (evalAccesses K t r ops) (evalAccesses K t r' ops)
@@ -174,7 +193,7 @@ theorem evalParts_le (h : OracleLe φ ψ) (ρ : Scope) (b : Block) (i : init_exp
   | ⟨o, t, .expr e⟩ :: ss =>
       have := within _ List.mem_cons_self _ rfl
       rw [evalParts, evalParts]
-      exact Le.bind (.refl _) fun _ => Le.bind (converted_le (eval_le h _ _ _)) fun _ =>
+      exact Le.bind (.refl _) fun _ => Le.bind (assigned_le (eval_le h _ _ _)) fun _ =>
         Le.bind (.refl _) fun _ => Le.bind (.refl _) fun _ => after_le (evalParts_le h _ _ _ _ _ _)
   | ⟨o, t, .number _⟩ :: ss | ⟨o, t, .real⟩ :: ss | ⟨o, t, .null⟩ :: ss =>
       rw [evalParts, evalParts]
@@ -201,12 +220,12 @@ theorem test_le (h : OracleLe φ ψ) (ρ : Scope) (e : Option expression) (m : M
   unfold test
   split
   · exact .refl _
-  · exact (value_le h _ _ _).bind fun _ => .refl _
+  · exact Le.bind (.refl _) fun _ => (rvalue_le (eval_le h _ _ _)).bind fun _ => .refl _
 
 theorem deliver_le (h : OracleLe φ ψ) (ρ : Scope) (t : Ty) (e : expression) (m : Mem) :
     Le (deliver (Γ.with φ) ρ t m e) (deliver (Γ.with ψ) ρ t m e) :=
   Le.bind (.refl (typeOf Γ.env ρ e)) fun _ =>
-    rvalue_le (evalBinary_le (.refl _) fun _ => eval_le h _ _ _)
+    load_le (evalBinary_le (.refl _) fun _ => eval_le h _ _ _)
 
 theorem action_le (h : OracleLe φ ψ) (ρ : Scope) (e : Option expression) (m : Mem) :
     Le (action (Γ.with φ) ρ m e) (action (Γ.with ψ) ρ m e) := by
@@ -220,7 +239,7 @@ theorem action_le (h : OracleLe φ ψ) (ρ : Scope) (e : Option expression) (m :
 theorem source_le (h : OracleLe φ ψ) (ρ : Scope) (t : Ty) (m : Mem) (s : Source) :
     Le (s.valueAt (Γ.with φ) ρ t m) (s.valueAt (Γ.with ψ) ρ t m) := by
   cases s with
-  | expr e => exact valueAt_le h _ _ _ _
+  | expr e => exact Le.bind (.refl _) fun _ => assigned_le (eval_le h _ _ _)
   | number | real | null => exact .refl _
 
 theorem assignAll_le (h : OracleLe φ ψ) (ρ : Scope) (b : Block) (ss : List Step) (m : Mem) :

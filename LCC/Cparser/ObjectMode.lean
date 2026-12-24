@@ -119,14 +119,15 @@ theorem evalArgs_cons {a as t ts} : evalArgs τ Γ m (a :: as) (t :: ts) = (do
 /-! ## Values and clauses -/
 
 def value (τ : Bool) (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
-  rvalue Γ.names.toComposites (← Γ.type e) (eval τ Γ m e)
+  load Γ.names.toComposites (← Γ.type e) (eval τ Γ m e)
 
 def valueAt (τ : Bool) (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do
   converted Γ.names.toComposites (← Γ.type e) t (eval τ Γ m e)
 
 def test (τ : Bool) (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Bool) := do
-  let (v, m, X) ← value τ Γ m e
-  return (← Cop.bool_val v (← Γ.type e) m, m, X)
+  let t ← Γ.type e
+  let (v, m, X) ← rvalue Γ.names.toComposites t (eval τ Γ m e)
+  return (← Cop.bool_val v t m, m, X)
 
 theorem value_false : value false = Objects.value := rfl
 theorem value_true : value true = Temp.value := rfl

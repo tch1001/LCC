@@ -102,13 +102,13 @@ theorem clear_value (T : Named w Γ Γ' x a₀ a g) (hm : Mem.inject w.map m w.r
     refine ⟨hr', l, hl, List.all_eq_true.mp hXr l hl, ?_⟩
     exact hs.mono fun hb => by simpa only [World.maps, hmap] using hb
   refine ⟨rfl, hXr, v', X', by simpa only [World.rel, hmap] using hval, hcommon, fun m' hr => hsame _ m' hr.held ?_⟩
-  rintro c o ⟨lo, hi, hmem, hro⟩ rfl
+  rintro c o ho ⟨lo, hi, hmem, hro⟩ rfl
   obtain ⟨-, l, hl, -, hs⟩ := hcommon _ hmem
   cases hs with
   | bytes hb hk h₁ h₂ =>
     cases w.maps_inj hb T.maps
     cases hk
-    exact (clear_avoids T.others T.strings he _).rvalue _ _ _ hv o ⟨_, _, hl, by omega, by omega⟩
+    exact (clear_avoids T.others T.strings he _).rvalue _ _ _ hv o ho ⟨_, _, hl, by omega, by omega⟩
 
 /-! ## One value -/
 
@@ -371,6 +371,7 @@ theorem leaf_copies (T : Named w Γ Γ' x a₀ a g) (new : New w b n m) {r p e e
     intro hac c oc hc
     obtain ⟨rfl, hac'⟩ := cast_struct hac hcast
     have hfix : fixed e := by simpa only [(isRecord_iff hs).mpr hac, Bool.not_true, Bool.false_or] using hcopy
+    rw [rvalue_copy hac'] at hv
     obtain ⟨⟨j, _, V⟩, hj, hv⟩ := Option.bind_eq_some_iff.mp hv
     have hplace := fixed_place hfix hj
     have hne := (clear_avoids T.others T.strings hclear _ _ _ _ hj).2
@@ -474,6 +475,7 @@ theorem nested_copies (T : Named w Γ Γ' x a₀ a g) (new : New w b n m) {r p :
   rw [spot_eval (Γ := Ctx.only Γ b n) (only_find Γ b n) hq m] at h₁
   obtain ⟨v, m₃, Y, v₁, Z, hv, hcast, hassign, -, rfl, rfl⟩ := assign_iff.mp h₁
   obtain ⟨rfl, hac'⟩ := cast_struct hac hcast
+  rw [rvalue_copy hac'] at hv
   obtain ⟨⟨j, _, V⟩, hj, hv⟩ := Option.bind_eq_some_iff.mp hv
   simp only [eval, hty, Option.bind_eq_bind, Option.bind_some] at hj
   cases ha : Mem.alloc m 0 (Γ.names.size s) with
@@ -721,6 +723,7 @@ theorem literal_world (T : Named w Γ Γ' x a₀ a g) {p e : C.exp} {es : List C
   -- the parts of the left run
   obtain ⟨v₀, m₃, Y₀, v₁, Z, hv₀, hcast, hassign, -, rfl, rfl⟩ := assign_iff.mp he
   obtain ⟨rfl, hac'⟩ := cast_struct hac hcast
+  rw [rvalue_copy hac'] at hv₀
   obtain ⟨⟨j, _, V⟩, hj, hv₀⟩ := Option.bind_eq_some_iff.mp hv₀
   simp only [eval, hty, Option.bind_eq_bind, Option.bind_some] at hj
   cases ha : Mem.alloc w.left 0 (Γ.names.size s) with
