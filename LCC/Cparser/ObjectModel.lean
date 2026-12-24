@@ -289,7 +289,7 @@ theorem Library.local (L : Library) : L.model.Local := by
 
 /-- Every call is local, with external functions too. -/
 theorem callWith_local {X : Model} (hX : X.Local) {N : Names} {Λ : Layout} {code : Block → Option Callee}
-    (hc : ∀ b f, code b = some (.defined f) → nested f.fd_body = [] ∧ flatParams N f) :
+    (hc : ∀ b f, code b = some (.defined f) → nested f.fd_body = []) :
     ∀ n, LocalOracle (callWith X N Λ code n)
   | 0 => fun _ _ _ => .none
   | n+1 => fun b t vs => by
@@ -298,7 +298,7 @@ theorem callWith_local {X : Model} (hX : X.Local) {N : Names} {Λ : Layout} {cod
       cases c with
       | defined f =>
         exact After.fixed fun _ _ =>
-          runFun_local (callWith_local hX hc n) (hc b f hb).1 (hc b f hb).2 n vs
+          runFun_local (callWith_local hX hc n) (hc b f hb) n vs
       | external name u =>
         refine After.fixed fun _ _ => ?_
         cases t <;> first | exact .none | exact hX _ _ _

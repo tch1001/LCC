@@ -180,6 +180,36 @@ theorem bindParams_sim : ∀ (ps : List (C.ident × C.typ)) {E E' : List (Nat ×
       rintro _ _ ⟨v, hv, h⟩
       exact ⟨v, w.le_trans hu hv, h⟩
 
+theorem copied_rel {K : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs} {m : Mem} {v v' : Val}
+    {r : Out Unit} (h : assign K t b o v m = some r) (hv : w.rel v v') :
+    LogRel w (copied K t v) (copied K t v') := by
+  unfold copied
+  unfold assign at h
+  cases ha : Ctypes.access_mode t with
+  | By_copy =>
+    simp only [ha] at h
+    cases hv with
+    | inject_ptr c q c' q' d hc he =>
+      obtain ⟨_, h, hc⟩ := w.ptr_rel (.inject_ptr c q c' q' d hc he)
+      cases h
+      exact .span hc ..
+    | _ => cases h
+  | _ => exact .nil
+
+/-- The parameters read related bytes, if their initialization has a value. -/
+theorem paramReads_rel : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × Block × Int)}
+    {vs vs' : List Val} {m m₁ : Mem}, bindParams N ps E vs m = some m₁ → ListRel w vs vs' →
+    LogRel w (paramReads N ps vs) (paramReads N ps vs')
+  | [], _, _, _, _, _, _, _ => .nil
+  | _ :: _, _, _, _, _, _, _, .nil => .nil
+  | _ :: _, [], _, _, _, _, h, .cons _ _ => by cases h
+  | (_, t) :: ps, (_, _, _) :: _, _, _, _, _, h, .cons hv hvs => by
+      simp only [bindParams] at h
+      obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨⟨_, _, _⟩, ha, h⟩ := Option.bind_eq_some_iff.mp h
+      simp only [paramReads, ht]
+      exact .append (copied_rel ha hv) (paramReads_rel ps h hvs)
+
 /-! ## Jumps -/
 
 theorem finish_sim (R : Ctypes.type) {e e' : String → Mem → Option (Out Flow)} :
@@ -450,7 +480,7 @@ theorem runFun_sim (hφ : OracleRel w φ ψ) (hΛ : LayoutRel w Λ Λ') (hn : n 
   obtain ⟨z, hz, hmap, rfl, hfree⟩ := leave_function hw₄ (SlotsRel.mono (u.le_trans hu₂ hu₄) hE)
     hfresh.2.1 hfresh.1 ds.length hf
   have hlen' : E'.length = (ds ++ is').length := hfresh.2.2
-  refine ⟨(v', z.right, settle (before w.right.nextblock X')), ?_, z, hz, rfl, rfl, ?_, ?_⟩
+  refine ⟨(v', z.right, settle (before w.right.nextblock (paramReads N f.fd_params vs' ++ X'))), ?_, z, hz, rfl, rfl, ?_, ?_⟩
   · change (bindParams N f.fd_params E' vs' u.right).bind _ = _
     rw [hb', Option.bind_some]
     refine Option.bind_eq_some_iff.mpr ⟨o', by rw [← ho']; exact run_flat_block .., ?_⟩
@@ -458,7 +488,7 @@ theorem runFun_sim (hφ : OracleRel w φ ψ) (hΛ : LayoutRel w Λ Λ') (hn : n 
     dsimp only
     rw [List.drop_of_length_le (by omega), List.take_of_length_le (by omega)]
     refine Option.bind_eq_some_iff.mpr ⟨_, hfree, rfl⟩
-  · have := (hX.before hw₄).settle
+  · have := (((paramReads_rel f.fd_params hb (hvs.mono hw₄)).append hX).before hw₄).settle
     exact forall2_mono this fun a b h => h.mono (by simp only [World.maps, hmap]; exact id)
   · change Val.inject z.map v v'
     rw [hmap]; exact hv

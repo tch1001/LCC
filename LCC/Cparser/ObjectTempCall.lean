@@ -171,6 +171,7 @@ theorem runFun_pass (hφ : OracleT w φ ψ) (hΛ : LayoutRel w Λ Λ')
     obtain ⟨s, hs, hsl, rfl⟩ := hS b hb; exact hvacant s hs hsl c d
   -- the parameters
   obtain ⟨m₂, hb, hr⟩ := Option.bind_eq_some_iff.mp hr
+  have hbl := hb
   obtain ⟨m₂', hb', u₂, hu₂, rfl, rfl⟩ := bindParams_sim f.fd_params u hE (hvs.mono hu) _ hb
   have hparams : E'.map (·.1) = f.fd_params.map (·.1.stamp) ++
       ((lower N base f).fd_locals.map fun d => (d.id, d.ty)).map (·.1.stamp) := by
@@ -212,7 +213,7 @@ theorem runFun_pass (hφ : OracleT w φ ψ) (hΛ : LayoutRel w Λ Λ')
     (fun s hs => (howned s hs).mono huu)
     (fun s hs hp => vacant_le huu (howned s hs).valid (hvacant s hs hp)) ds.length hf
   have hlen' : E'.length = fs.length := hfresh.2.2
-  refine ⟨(v', z.right, settle (before w.right.nextblock X')), ?_, z, .of hz, hzl, rfl, ?_, ?_⟩
+  refine ⟨(v', z.right, settle (before w.right.nextblock (paramReads N f.fd_params vs' ++ X'))), ?_, z, .of hz, hzl, rfl, ?_, ?_⟩
   · change (bindParams N f.fd_params E' vs' u.right).bind _ = _
     rw [hb', Option.bind_some]
     refine Option.bind_eq_some_iff.mpr ⟨o', by rw [← ho']; exact run_pass_block .., ?_⟩
@@ -220,7 +221,8 @@ theorem runFun_pass (hφ : OracleT w φ ψ) (hΛ : LayoutRel w Λ Λ')
     dsimp only
     rw [List.drop_of_length_le (by omega), List.take_of_length_le (by omega)]
     exact Option.bind_eq_some_iff.mpr ⟨z.right, hfree, rfl⟩
-  · have := (LogSub.before hw₄ (fun b hb => by obtain ⟨s, hs, _, rfl⟩ := hS b hb; exact hfresh.1 s hs) hX).settle
+  · have := (LogSub.before hw₄ (fun b hb => by obtain ⟨s, hs, _, rfl⟩ := hS b hb; exact hfresh.1 s hs)
+      ((LogSub.of (paramReads_rel f.fd_params hbl (hvs.mono hw₄))).append hX)).settle
     exact this.mono (fun _ h => h) fun {_ _} h => by
       simp only [World.maps, hzmap]; exact h
   · change Val.inject z.map v v'
