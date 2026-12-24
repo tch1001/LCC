@@ -51,7 +51,7 @@ theorem Env.at_loaded (E : Env) (f : Fn) (emits : List Nat) :
 /-- One Asm step from a matched state. -/
 theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
     {st st' s} (h : Match E st s) (ht : tick exec ge st = some st') (deep : E.Deep st) (deep' : E.Deep st')
-    (guard : Guard E.table E.vars ge st)
+    {raw : Bool} (guard : Guard E.table E.vars ge st raw) (unmarked : Unmarked E.table st)
     (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (loaded E.bias (addresses E.table st)) t ∧ Arrives E st' t := by
   cases st with
@@ -66,9 +66,13 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
     rw [hl]
     rfl
   rw [hadd]
-  obtain ⟨formed,cert⟩ := (good.sound f h.table).line k l A hl hA
-  have fair : l.guard = true → Fair E.table E.vars ge rs m A l.instr := fun hg =>
-    guard f k l A (h.site good hk) hl hg hA
+  obtain ⟨formed,cert,_⟩ := (good.sound f h.table).line k l A hl hA
+  have mark := unmarked f k l A (h.site good hk) hl hA
+  have cert := cert mark
+  have fair : l.guard = true → Fair E.table E.vars ge rs m A l.instr := fun hg => by
+    have := (guard f k l A (h.site good hk) hl hA).2 hg
+    unfold Line.Fair at this
+    rwa [mark, if_neg (by decide)] at this
   generalize l.guard = guarded at cert fair
   have lift : (∃ t, Steps E.Stop choices s (l.emits.map fun p : Nat => E.at f p) t ∧
       Match E (.State rs' m') t) → ∃ t, Steps E.Stop choices s (l.emits.map fun p : Nat => E.at f p) t ∧
@@ -127,6 +131,88 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
     exact h.tailOut_step good formed code member goal result restored hx choices
   | ret code restored result => exact h.ret_step good formed code restored result hx choices
 
+theorem Paired.pair {T V f k A pc guard emits i i'} (h : Paired T V f k A pc guard emits i i') :
+    ∃ x, Raw.pair i i' = some x := by
+  cases h with
+  | mk form => exact ⟨_,form⟩
+
+private theorem unsigned_index {k : Nat} (h : k < 2^64) : POfs.unsigned (BitVec.ofNat 64 k) = k := by
+  change ((BitVec.ofNat 64 k).toNat : Int) = _
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt h]
+
+/-- The copy which starts at the program counter is that of the line. -/
+theorem Match.copyAt {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {rs m s} {f : Fn} {k l A e cs} {H : Raw.Marks} (marks : Marked E.table H)
+    (h : Facts E rs m s f k l.pc A e cs) (hl : f.lines[k]? = some l) (hA : l.abs = some A) :
+    (l.mark = false → Raw.copyAt H ge rs = none) ∧ (l.mark = true → ∃ l', f.lines[k+1]? = some l' ∧
+      Paired E.table E.vars f k A l.pc l.guard l.emits l.instr l'.instr ∧
+      Raw.copyAt H ge rs = Raw.pair l.instr l'.instr) := by
+  have hlen := len f h.table
+  have hk := (List.getElem?_eq_some_iff.mp hl).1
+  have hu := unsigned_index (k := k) (by omega)
+  have hm := marks f h.table k l hl
+  constructor
+  · intro hf
+    refine Raw.copyAt_none fun b o e => ?_
+    rw [h.pc] at e
+    cases e
+    rw [hu, ← hm, hf]
+  · intro ht
+    obtain ⟨l',hl',cert⟩ := ((good.sound f h.table).line k l A hl hA).2.2 ht
+    refine ⟨l',hl',cert,?_⟩
+    obtain ⟨fn,_,hf,hc⟩ := good.found f h.table
+    unfold Raw.copyAt
+    rw [h.pc]
+    dsimp only
+    rw [hu, ← hm, ht, if_pos rfl, hf]
+    dsimp only
+    rw [show ((k : Int) + 1) = ((k+1 : Nat) : Int) from rfl, find_instr_get, find_instr_get, hc, Fn.code,
+      List.getElem?_map, List.getElem?_map, hl, hl']
+    rfl
+
+/-- One copy from a matched state. -/
+theorem Match.copied {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {rs m st' s} (h : Match E (.State rs m) s) {H : Raw.Marks} (marks : Marked E.table H) {r a b w}
+    (hc : Raw.copyAt H ge rs = some (r,a,b,w)) (hx : Raw.copy ge r a b w rs m = some st')
+    (deep : E.Deep (.State rs m)) (guard : Guard E.table E.vars ge (.State rs m) true) (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s (loaded E.bias (addresses E.table (.State rs m))) t ∧ Arrives E st' t := by
+  obtain ⟨f,k,l,A,e,cs,hl,hA,h⟩ := h
+  obtain ⟨no,yes⟩ := Match.copyAt good len marks h hl hA
+  have mark : l.mark = true := by
+    cases hm : l.mark with
+    | true => rfl
+    | false => rw [no hm] at hc; exact nomatch hc
+  obtain ⟨l',hl',cert,he⟩ := yes mark
+  rw [hc] at he
+  have hlen := len f h.table
+  have hk := (List.getElem?_eq_some_iff.mp hl).1
+  have hs := h.site good (by omega)
+  have hadd : loaded E.bias (addresses E.table (.State rs m)) = l.emits.map fun p : Nat => E.at f p := by
+    rw [E.at_loaded, addresses, hs]
+    dsimp only
+    rw [hl]
+    rfl
+  rw [hadd]
+  have formed := ((good.sound f h.table).line k l A hl hA).1
+  have fair := (guard f k l A hs hl hA).2
+  generalize l.guard = guarded at cert fair
+  generalize l.emits = emits at cert ⊢
+  cases cert with
+  | mk form load source store target sp free evidence next =>
+    have form' := he.trans form
+    cases form'
+    have fair : FairPair E.table E.vars ge rs m A l.instr l'.instr := by
+      rcases evidence with hg | ⟨h1,h2⟩
+      · have := fair hg
+        unfold Line.Fair at this
+        rw [mark, if_pos rfl] at this
+        exact this l' hl'
+      · intro r' a' b' n' hp
+        cases form.symm.trans hp
+        exact ⟨.inl h1,.inl h2⟩
+    obtain ⟨t,ht,hm⟩ := h.pair_step good len formed deep fair form load source store target sp free next hx choices
+    exact ⟨t,ht,.inl hm⟩
+
 theorem Done.stuck {E : Env} {ge : genv} {rs m s st'} (h : Done E rs m s)
     (ht : tick exec ge (.State rs m) = some st') : False := by
   obtain ⟨b,o,_,_,_,_,hp,_⟩ := tick_internal ht
@@ -148,6 +234,21 @@ theorem Arrives.matched {E : Env} {ge : genv} (good : E.Good ge) {st st' s} (h :
   · exact h
   · exact (h.stuck ht).elim
   · exact (h.stuck good ht).elim
+
+/-- In the code of an internal function the states match. -/
+theorem Arrives.internal {E : Env} {ge : genv} (good : E.Good ge) {rs m s b o fn} (h : Arrives E (.State rs m) s)
+    (hp : rs .PC = .Vptr b o) (hf : Genv.find_funct_ptr ge b = some (.Internal fn)) : Match E (.State rs m) s := by
+  rcases h with h | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,h⟩
+  · exact h
+  · cases he
+    rw [h.pc] at hp
+    exact nomatch hp
+  · cases he
+    obtain ⟨f,hm,hx⟩ := h.member
+    rw [h.pc] at hp
+    cases hp
+    rw [(good.imports f hm x hx).2] at hf
+    exact nomatch hf
 
 /-- An Asm execution with all its states, except the last one. -/
 inductive Path (ge : genv) : Asm.State → List Asm.State → Asm.State → Prop
@@ -208,7 +309,8 @@ theorem Path.follow {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.
       cases rest with
       | nil => exact last
       | cons => exact deep _ (.tail _ (.head _))
-    obtain ⟨t,ht,hm⟩ := (h.matched good one).advance good len one (deep _ (.head _)) next (guard _ (.head _)) choices
+    obtain ⟨t,ht,hm⟩ := (h.matched good one).advance good len one (deep _ (.head _)) next (guard _ (.head _))
+      (guard _ (.head _)).unmarked choices
     obtain ⟨v,hv,hu⟩ := ih hm (fun x hx => deep x (.tail _ hx)) last (fun x hx => guard x (.tail _ hx))
       (fun i => choices (i + (loaded E.bias (addresses E.table st)).length))
     refine ⟨v,?_,hu⟩

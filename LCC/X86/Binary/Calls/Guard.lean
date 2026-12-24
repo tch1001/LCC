@@ -69,25 +69,28 @@ def TameCell (V : List Var) : Memval → Prop
   | .Fragment v _ _ => Tame V v
   | _ => True
 
-/-- The n bytes at `src`, with these cells, may be copied to `dst`. They are
-    in a variable or in an active part of the stack. A variable never gets a
-    part of an address in the stack. -/
-def Movable (T : List Fn) (V : List Var) (rs : regset) (m : LCC.Mem) (A : Abs) (n : Nat) (cells : List Memval) :
-    Val → Val → Prop
-  | .Vptr sb so, .Vptr db d =>
-      ((∃ x ∈ V, x.block = sb) ∨
-        ∃ p, rs (.IR .RSP) = .Vptr sb p ∧ POfs.unsigned p ≤ POfs.unsigned so ∧ POfs.unsigned so + n ≤ outer) ∧
-      (((∃ x ∈ V, x.block = db) ∧ ((∃ x ∈ V, x.block = sb) ∨ ∀ c ∈ cells, TameCell V c)) ∨
-        ∃ p lo hi, rs (.IR .RSP) = .Vptr db p ∧ Active T m db A (POfs.unsigned p) lo hi ∧
-          lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi)
-  | _, _ => False
+/-- n bytes to copy, in a variable or in the active part of the stack. -/
+def From (V : List Var) (rs : regset) (n : Nat) : Val → Prop
+  | .Vptr b o => (∃ x ∈ V, x.block = b) ∨
+      ∃ p, rs (.IR .RSP) = .Vptr b p ∧ POfs.unsigned p ≤ POfs.unsigned o ∧ POfs.unsigned o + n ≤ outer
+  | _ => False
+
+/-- n bytes to overwrite with these cells from `src`, in a variable or in the
+    data of an active function. A variable never gets a part of an address in
+    the stack. -/
+def Into (T : List Fn) (V : List Var) (rs : regset) (m : LCC.Mem) (A : Abs) (n : Nat) (cells : List Memval) (src : Val) :
+    Val → Prop
+  | .Vptr b o => ((∃ x ∈ V, x.block = b) ∧ ((∃ c p, src = .Vptr c p ∧ ∃ x ∈ V, x.block = c) ∨ ∀ c ∈ cells, TameCell V c)) ∨
+      ∃ p lo hi, rs (.IR .RSP) = .Vptr b p ∧ Active T m b A (POfs.unsigned p) lo hi ∧
+        lo ≤ POfs.unsigned o ∧ POfs.unsigned o + n ≤ hi
+  | _ => False
 
 /-- The condition on all elements of a string move, each in the memory after
     those before it. -/
 def Copied (T : List Fn) (V : List Var) (rs : regset) (A : Abs) (n : Nat) : Nat → Val → Val → LCC.Mem → Prop
   | count+1, .Vptr sb so, .Vptr db d, m => ∀ cells m', Mem.loadbytes m sb (POfs.unsigned so) n = some cells →
       Mem.storebytes m db (POfs.unsigned d) cells = some m' →
-      Movable T V rs m A n cells (.Vptr sb so) (.Vptr db d) ∧
+      From V rs n (.Vptr sb so) ∧ Into T V rs m A n cells (.Vptr sb so) (.Vptr db d) ∧
         Copied T V rs A n count (.Vptr sb (POfs.add so (POfs.repr n))) (.Vptr db (POfs.add d (POfs.repr n))) m'
   | _, _, _, _ => True
 
@@ -112,18 +115,51 @@ def Fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A
         if load then Readable V rs (width ch) (eval_addrmode64 ge a rs)
         else Writable T V rs m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)
 
-/-- If the next line is guarded, its condition holds. -/
-def Guard (T : List Fn) (V : List Var) (ge : genv) : Asm.State → Prop
-  | .State rs m => ∀ f k l A, site T (.State rs m) = some (f,k) → f.lines[k]? = some l → l.guard = true →
-      l.abs = some A → Fair T V ge rs m A l.instr
+/-- The condition of a guarded copy by two instructions, where the
+    certificate does not know enough about one of the addresses. -/
+def FairPair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A : Abs) (i i' : Asm.Instruction) : Prop :=
+  ∀ r a b n, AsmexpandProof.Raw.pair i i' = some (r,a,b,n) →
+    let src := eval_addrmode64 ge a rs
+    let dst := eval_addrmode64 ge b (Pregmap.set (.IR r) .Vundef rs)
+    (A.Sourced n a ∨ From V rs n src) ∧ (A.Targeted n a b ∨ ∀ sb so cells, src = .Vptr sb so →
+      Mem.loadbytes m sb (POfs.unsigned so) n = some cells → Into T V rs m A n cells src dst)
+
+/-- The condition of line k. -/
+def Line.Fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A : Abs) (f : Fn) (k : Nat) (l : Line) : Prop :=
+  if l.mark then ∀ l', f.lines[k+1]? = some l' → FairPair T V ge rs m A l.instr l'.instr
+  else Calls.Fair T V ge rs m A l.instr
+
+/-- If the next line is guarded, its condition holds. Marked lines are not
+    allowed unless `raw`, since `Asm.exec` does not run them as one step. -/
+def Guard (T : List Fn) (V : List Var) (ge : genv) (st : Asm.State) (raw : Bool := false) : Prop :=
+  match st with
+  | .State rs m => ∀ f k l A, site T (.State rs m) = some (f,k) → f.lines[k]? = some l → l.abs = some A →
+      (raw = false → l.mark = false) ∧ (l.guard = true → l.Fair T V ge rs m A f k)
+
+/-- The next line is not marked as the start of a copy. -/
+def Unmarked (T : List Fn) (st : Asm.State) : Prop :=
+  ∀ f k l A, site T st = some (f,k) → f.lines[k]? = some l → l.abs = some A → l.mark = false
+
+theorem Guard.unmarked {T V ge st} (h : Guard T V ge st) : Unmarked T st := by
+  cases st with
+  | State rs m => exact fun f k l A hs hl hA => (h f k l A hs hl hA).1 rfl
+
+theorem Guard.raise {T V ge st} (h : Guard T V ge st) : Guard T V ge st true := by
+  cases st with
+  | State rs m => exact fun f k l A hs hl hA => ⟨nofun,(h f k l A hs hl hA).2⟩
+
+/-- The marks of the lines are those of `Raw.semantics`. -/
+def Marked (T : List Fn) (H : AsmexpandProof.Raw.Marks) : Prop :=
+  ∀ f ∈ T, ∀ (k : Nat) l, f.lines[k]? = some l → l.mark = H f.block k
 
 /-- A table without guarded lines. -/
-def closed (T : List Fn) : Bool := T.all fun f => f.lines.all fun l => !l.guard
+def closed (T : List Fn) (raw : Bool := false) : Bool :=
+  T.all fun f => f.lines.all fun l => !l.guard && (raw || !l.mark)
 
-theorem closed_guard {T V ge} (h : closed T = true) (st : Asm.State) : Guard T V ge st := by
+theorem closed_guard {T V ge raw} (h : closed T raw = true) (st : Asm.State) : Guard T V ge st raw := by
   cases st with
   | State rs m =>
-  intro f k l A hs hl hg
+  intro f k l A hs hl _
   unfold site at hs
   dsimp only at hs
   split at hs <;> try contradiction
@@ -131,8 +167,18 @@ theorem closed_guard {T V ge} (h : closed T = true) (st : Asm.State) : Guard T V
   cases he
   have := List.all_eq_true.mp (List.all_eq_true.mp h f (List.mem_of_find?_eq_some hg')) l
     (List.mem_of_getElem? hl)
-  rw [hg] at this
-  exact nomatch this
+  obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp this
+  refine ⟨fun hr => ?_,fun hg => ?_⟩
+  · rw [hr] at h2
+    simpa using h2
+  · rw [hg] at h1
+    exact nomatch h1
+
+theorem closed_raise {T} (h : closed T = true) : closed T true = true :=
+  List.all_eq_true.mpr fun f hf => List.all_eq_true.mpr fun l hl => by
+    have := (Bool.and_eq_true_iff.mp (List.all_eq_true.mp (List.all_eq_true.mp h f hf) l hl)).1
+    rw [this]
+    rfl
 
 /-! ## Evaluation -/
 
@@ -324,42 +370,47 @@ theorem tameCell_sound {V c} (h : tameCell V c = true) : TameCell V c := by
   | Fragment v => exact tame_sound h
   | _ => trivial
 
-def movable (T : List Fn) (V : List Var) (sp : Val) (m : LCC.Mem) (A : Abs) (n : Nat) (cells : List Memval) :
-    Val → Val → Bool
-  | .Vptr sb so, .Vptr db d =>
-    (global V sb || match sp with
-      | .Vptr b p => decide (b = sb ∧ POfs.unsigned p ≤ POfs.unsigned so ∧ POfs.unsigned so + n ≤ outer)
-      | _ => false) &&
-    ((global V db && (global V sb || cells.all (tameCell V))) || match sp with
-      | .Vptr b p => decide (b = db) && walk T m db (POfs.unsigned d) n 1048576 A (POfs.unsigned p)
-      | _ => false)
-  | _, _ => false
+def takes (V : List Var) (sp : Val) (n : Nat) : Val → Bool
+  | .Vptr b o => global V b || match sp with
+      | .Vptr b' p => decide (b' = b ∧ POfs.unsigned p ≤ POfs.unsigned o ∧ POfs.unsigned o + n ≤ outer)
+      | _ => false
+  | _ => false
 
-theorem movable_sound {T V} {rs : regset} {m A n cells u v} (h : movable T V (rs (.IR .RSP)) m A n cells u v = true) :
-    Movable T V rs m A n cells u v := by
-  cases u with
-  | Vptr sb so =>
-    cases v with
-    | Vptr db d =>
+theorem takes_sound {V} {rs : regset} {n v} (h : takes V (rs (.IR .RSP)) n v = true) : From V rs n v := by
+  cases v with
+  | Vptr b o =>
+    rcases Bool.or_eq_true_iff.mp h with h | h
+    · exact .inl (global_sound h)
+    · split at h <;> try contradiction
+      next hs =>
+      obtain ⟨rfl,h'⟩ := of_decide_eq_true h
+      exact .inr ⟨_,hs,h'⟩
+  | _ => exact nomatch h
+
+def puts (T : List Fn) (V : List Var) (sp : Val) (m : LCC.Mem) (A : Abs) (n : Nat) (cells : List Memval) (src : Val) :
+    Val → Bool
+  | .Vptr b o => (global V b && ((match src with | .Vptr c _ => global V c | _ => false) || cells.all (tameCell V))) ||
+      match sp with
+      | .Vptr b' p => decide (b' = b) && walk T m b (POfs.unsigned o) n 1048576 A (POfs.unsigned p)
+      | _ => false
+  | _ => false
+
+theorem puts_sound {T V} {rs : regset} {m A n cells u v} (h : puts T V (rs (.IR .RSP)) m A n cells u v = true) :
+    Into T V rs m A n cells u v := by
+  cases v with
+  | Vptr b o =>
+    rcases Bool.or_eq_true_iff.mp h with h | h
+    · obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+      refine .inl ⟨global_sound h1,(Bool.or_eq_true_iff.mp h2).imp (fun h => ?_)
+        fun h c hc => tameCell_sound (List.all_eq_true.mp h c hc)⟩
+      split at h <;> try contradiction
+      exact ⟨_,_,rfl,global_sound h⟩
+    · split at h <;> try contradiction
+      next hs =>
       obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
-      constructor
-      · rcases Bool.or_eq_true_iff.mp h1 with h | h
-        · exact .inl (global_sound h)
-        · split at h <;> try contradiction
-          next hs =>
-          obtain ⟨rfl,h'⟩ := of_decide_eq_true h
-          exact .inr ⟨_,hs,h'⟩
-      · rcases Bool.or_eq_true_iff.mp h2 with h | h
-        · obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
-          exact .inl ⟨global_sound h1,(Bool.or_eq_true_iff.mp h2).imp global_sound
-            fun h c hc => tameCell_sound (List.all_eq_true.mp h c hc)⟩
-        · split at h <;> try contradiction
-          next hs =>
-          obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
-          obtain rfl := of_decide_eq_true h1
-          obtain ⟨lo,hi,ha,hx⟩ := walk_sound h2
-          exact .inr ⟨_,lo,hi,hs,ha,hx⟩
-    | _ => exact nomatch h
+      obtain rfl := of_decide_eq_true h1
+      obtain ⟨lo,hi,ha,hx⟩ := walk_sound h2
+      exact .inr ⟨_,lo,hi,hs,ha,hx⟩
   | _ => exact nomatch h
 
 def copied (T : List Fn) (V : List Var) (sp : Val) (A : Abs) (n : Nat) : Nat → Val → Val → LCC.Mem → Bool
@@ -367,7 +418,7 @@ def copied (T : List Fn) (V : List Var) (sp : Val) (A : Abs) (n : Nat) : Nat →
     match Mem.loadbytes m sb (POfs.unsigned so) n with
     | some cells =>
       match Mem.storebytes m db (POfs.unsigned d) cells with
-      | some m' => movable T V sp m A n cells (.Vptr sb so) (.Vptr db d) &&
+      | some m' => takes V sp n (.Vptr sb so) && puts T V sp m A n cells (.Vptr sb so) (.Vptr db d) &&
           copied T V sp A n count (.Vptr sb (POfs.add so (POfs.repr n))) (.Vptr db (POfs.add d (POfs.repr n))) m'
       | none => true
     | none => true
@@ -388,7 +439,8 @@ theorem copied_sound {T V} {rs : regset} {A n count u v m}
         dsimp only at h
         rw [hs] at h
         obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
-        exact ⟨movable_sound h1,ih h2⟩
+        obtain ⟨h1,h3⟩ := Bool.and_eq_true_iff.mp h1
+        exact ⟨takes_sound h1,puts_sound h3,ih h2⟩
       | _ => trivial
     | _ => trivial
 
@@ -434,28 +486,74 @@ theorem fair_sound {T V ge rs m A i} (h : fair T V ge rs m A i = true) : Fair T 
       · exact writable_sound h4
       · exact readable_sound h4
 
+def fairPair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A : Abs) (i i' : Asm.Instruction) : Bool :=
+  match AsmexpandProof.Raw.pair i i' with
+  | some (r,a,b,n) =>
+    let src := eval_addrmode64 ge a rs
+    let dst := eval_addrmode64 ge b (Pregmap.set (.IR r) .Vundef rs)
+    (decide (A.Sourced n a) || takes V (rs (.IR .RSP)) n src) && (decide (A.Targeted n a b) || match src with
+      | .Vptr sb so => match Mem.loadbytes m sb (POfs.unsigned so) n with
+        | some cells => puts T V (rs (.IR .RSP)) m A n cells src dst
+        | none => true
+      | _ => true)
+  | none => true
+
+theorem fairPair_sound {T V ge rs m A i i'} (h : fairPair T V ge rs m A i i' = true) : FairPair T V ge rs m A i i' := by
+  intro r a b n hp
+  unfold fairPair at h
+  rw [hp] at h
+  dsimp only at h ⊢
+  obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+  refine ⟨(Bool.or_eq_true_iff.mp h1).imp of_decide_eq_true takes_sound,
+    (Bool.or_eq_true_iff.mp h2).imp of_decide_eq_true fun h sb so cells he hl => ?_⟩
+  rw [he] at h
+  dsimp only at h
+  rw [hl] at h
+  rw [he]
+  exact puts_sound h
+
 /-- Decide the condition at one state. -/
-def guarded (T : List Fn) (V : List Var) (ge : genv) : Asm.State → Bool
+def guarded (T : List Fn) (V : List Var) (ge : genv) (st : Asm.State) (raw : Bool := false) : Bool :=
+  match st with
   | .State rs m =>
     match site T (.State rs m) with
     | some (f,k) =>
       match f.lines[k]? with
-      | some ⟨i,some A,_,_,true⟩ => fair T V ge rs m A i
+      | some ⟨i,some A,_,_,guard,mark⟩ => (raw || !mark) && (!guard ||
+          if mark then match f.lines[k+1]? with
+            | some l' => fairPair T V ge rs m A i l'.instr
+            | none => true
+          else fair T V ge rs m A i)
       | _ => true
     | none => true
 
-theorem guarded_sound {T V ge st} (h : guarded T V ge st = true) : Guard T V ge st := by
+theorem guarded_sound {T V ge st raw} (h : guarded T V ge st raw = true) : Guard T V ge st raw := by
   cases st with
   | State rs m =>
-  intro f k l A hs hl hg hA
-  obtain ⟨i,a,p,es,g⟩ := l
-  cases hg
+  intro f k l A hs hl hA
+  obtain ⟨i,a,p,es,g,mark⟩ := l
   cases hA
   unfold guarded at h
   dsimp only at h
   rw [hs] at h
   dsimp only at h
   rw [hl] at h
-  exact fair_sound h
+  obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+  refine ⟨fun hr => ?_,fun hg => ?_⟩
+  · rw [hr] at h1
+    simpa using h1
+  · replace hg : g = true := hg
+    rw [hg] at h2
+    replace h2 : (if mark = true then _ else _) = true := h2
+    unfold Line.Fair
+    split at h2
+    · next hm =>
+      rw [if_pos hm]
+      intro l' hl'
+      rw [hl'] at h2
+      exact fairPair_sound h2
+    · next hm =>
+      rw [if_neg hm]
+      exact fair_sound h2
 
 end LCC.Binary.Calls

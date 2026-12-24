@@ -9,13 +9,15 @@
    of the native run. Programs with long runs are not run, only their
    certificates are checked. Images which do not behave as their source have
    to be refused. The Asm is that of the program with an import for each
-   kind of call with extra arguments. -/
+   kind of call with extra arguments. Programs which copy small structures
+   through a register run by `Raw.semantics`, with the marks of the compiler. -/
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.ImageExternal
 import LCC.X86.AsmexpandProof.Library
 import LCC.Cparser.ObjectConsole
 import LCC.Driver.Integration.ObjectWide
+import LCC.Driver.Integration.ObjectStatic
 
 open LCC LCC.Binary LCC.Binary.Calls LCC.Integration
 
@@ -36,10 +38,10 @@ open LCC.Cparser.CSemantics.Objects.Console (library printed)
 private def console : AsmexpandProof.Open.Meaning := AsmexpandProof.Open.meaning library
 
 /-- All states of the expanded execution, the final one last, and the events. -/
-private partial def follow (ge : Asm.genv) (st : Asm.State) (seen : Array Asm.State) (tr : Array Event) :
+private partial def follow (H : AsmexpandProof.Raw.Marks) (ge : Asm.genv) (st : Asm.State) (seen : Array Asm.State) (tr : Array Event) :
     Array Asm.State × Asm.State × Array Event :=
-  match AsmexpandProof.Open.tick console ge st with
-  | some (st',t) => follow ge (tidy st') (seen.push st) (tr ++ t)
+  match AsmexpandProof.Raw.tick console H ge st with
+  | some (st',t) => follow H ge (tidy st') (seen.push st) (tr ++ t)
   | none => (seen,st,tr)
 
 /-- A console function on the words and bytes of the machine. -/
@@ -175,6 +177,10 @@ private structure Expected where
   guarded : Bool
   /-- Whether external functions are called. -/
   «open» : Bool
+  /-- Where copies of bytes start, if there are any. -/
+  marks : Option AsmexpandProof.Raw.Marks
+
+private def Expected.at (x : Expected) : AsmexpandProof.Raw.Marks := x.marks.getD AsmexpandProof.Raw.nowhere
 
 /-- Addresses of the instructions, and the external functions entered there.
     Several of them may have one address: `printf` has one import for each
@@ -200,20 +206,29 @@ private def Expected.measured (x : Expected) : Option Nat → Bool
 private def Expected.pair (x : Expected) (nm : Ident → String) (obj exe : ByteArray) : Bool :=
   if x.guarded then x.measured (checkRun nm x.p obj exe (x.states.size+1)) else Calls.check nm x.p obj exe
 
-private def Expected.image (x : Expected) (nm : Ident → String) (exe : ByteArray) : Bool :=
-  if x.guarded then
-    x.measured <|
-      if x.open then checkImageWith console nm x.p exe (x.states.size+1) else checkImageRun nm x.p exe (x.states.size+1)
-  else checkImage nm x.p exe
+private def Expected.within (x : Expected) (nm : Ident → String) (exe : ByteArray) (steps : Nat) : Option Nat :=
+  match x.marks with
+  | some H => checkImageRawWith console H nm x.p exe steps
+  | none => if x.open then checkImageWith console nm x.p exe steps else checkImageRun nm x.p exe steps
 
-private def expect (source : String) (p : Asm.program) (guarded «open» : Bool) : IO Expected := do
+private def Expected.static (x : Expected) (nm : Ident → String) (exe : ByteArray) : Bool :=
+  match x.marks with
+  | some H => checkImageRaw H nm x.p exe
+  | none => checkImage nm x.p exe
+
+private def Expected.image (x : Expected) (nm : Ident → String) (exe : ByteArray) : Bool :=
+  if x.guarded then x.measured (x.within nm exe (x.states.size+1)) else x.static nm exe
+
+private def expect (source : String) (p : Asm.program) (marks : Option AsmexpandProof.Raw.Marks) (guarded «open» : Bool) :
+    IO Expected := do
+  let H := marks.getD AsmexpandProof.Raw.nowhere
   let some st := AsmexpandProof.start p | fail "no startup state"
-  let (sts,last,tr) := follow (Genv.globalenv p) st #[] #[]
+  let (sts,last,tr) := follow H (Genv.globalenv p) st #[] #[]
   let some n := AsmexpandProof.exitResult last | fail s!"expanded Asm did not return for {source}"
-  let measured fuel := if «open» then External.survey (fun _ => true) console p fuel else depthOf p fuel
+  let measured fuel := if «open» || marks.isSome then External.survey (fun _ => true) console p fuel H else depthOf p fuel
   let some depth := measured (sts.size+1) | fail "no depth"
   let .State _ memory := last
-  let x : Expected := ⟨p,memory,sts,n,tr.toList,depth,guarded,«open»⟩
+  let x : Expected := ⟨p,memory,sts,n,tr.toList,depth,guarded,«open»,marks⟩
   unless x.long || (measured sts.size).isNone do fail "depth accepted on exhaustion"
   return x
 
@@ -263,11 +278,9 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
   let u : Calls.Image := ⟨nm,p,exe⟩
   unless x.image nm exe do fail "rejected image"
   if x.guarded then
-    if checkImage nm p exe then fail "conditions are not needed"
-    if x.open then
-      if (checkImageWith console nm p exe x.states.size).isSome then fail "accepted on exhaustion"
-    else if (checkImageRun nm p exe x.states.size).isSome then fail "accepted on exhaustion"
-  let some (T,V) := u.table | fail "no table"
+    if x.static nm exe then fail "conditions are not needed"
+    if (x.within nm exe x.states.size).isSome then fail "accepted on exhaustion"
+  let some (T,V) := u.table x.at | fail "no table"
   let report := s!"{(x.pcs T).size} instructions of {T.length} functions, {V.length} variables, depth {x.depth}"
   if x.long then return report
   x.run T V [0,1,2]
@@ -284,7 +297,7 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
         mutations := mutations+1
       -- Every accepted image has to behave as the original.
       else if x.image nm e then
-        let some (T',V') := Image.table ⟨nm,p,e⟩ | fail "no table"
+        let some (T',V') := Image.table ⟨nm,p,e⟩ x.at | fail "no table"
         x.run T' V' [5]
         equivalent := equivalent+1
       else mutations := mutations+1
@@ -337,10 +350,13 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
 
 /-- The certificates alone, for programs with long runs: this theorem holds
     for the depth of the whole stack. A sample of changed bits is refused. -/
-private def checkStatic (nm : Ident → String) (p : Asm.program) (exe : ByteArray) : IO String := do
+private def checkStatic (nm : Ident → String) (p : Asm.program) (marks : Option AsmexpandProof.Raw.Marks)
+    (exe : ByteArray) : IO String := do
   let u : Calls.Image := ⟨nm,p,exe⟩
-  unless checkImage nm p exe do fail "rejected image"
-  let some (T,V) := u.table | fail "no table"
+  let H := marks.getD AsmexpandProof.Raw.nowhere
+  let accepted e := match marks with | some H => checkImageRaw H nm p e | none => checkImage nm p e
+  unless accepted exe do fail "rejected image"
+  let some (T,V) := u.table H | fail "no table"
   let mut mutations := 0
   for f in T do
     let some ⟨(s,g),_⟩ := u.at 2 f.id | fail "unlocated"
@@ -348,7 +364,7 @@ private def checkStatic (nm : Ident → String) (p : Asm.program) (exe : ByteArr
       let i := (k*(f.body.length/4) + k) % f.body.length
       let T' := damaged T f.id i (bit i).toNat
       unless certified p T' V do
-        if checkImage nm p (changed exe (g.off + (s.addr - g.addr) + i) (bit i)) then
+        if accepted (changed exe (g.off + (s.addr - g.addr) + i) (bit i)) then
           fail s!"accepted modified {nm f.id}+{i}"
         mutations := mutations+1
   return s!"{T.length} functions, {V.length} variables, {(constants T).length} constants, image: {mutations} mutations rejected"
@@ -367,8 +383,9 @@ private def checkFiles (mode source preprocessed object image status output : St
   let some c := capture options source (← IO.FS.readFile preprocessed) | fail s!"frontend failed on {source}"
   let tr := withImports c.tr (importsOf c.tr)
   let atoms := tr.c2cState.atoms
-  let .ok p := traceResult options tr | fail s!"backend failed on {source}"
-  let .ok p := expand options tr p | fail s!"expansion failed on {source}"
+  let .ok before := traceResult options tr | fail s!"backend failed on {source}"
+  let .ok p := expand options tr before | fail s!"expansion failed on {source}"
+  let marks := if AsmexpandProof.Static.wholeValues before then none else some (AsmexpandProof.Static.marks before)
   let obj ← IO.FS.readBinFile object
   let exe ← IO.FS.readBinFile image
   if mode = "refused" then
@@ -379,17 +396,21 @@ private def checkFiles (mode source preprocessed object image status output : St
     say s!"{source} {image} refused"
     return
   if mode = "static" then
-    say s!"{source} {image} not run, {← checkStatic (names atoms) p exe}"
+    say s!"{source} {image} not run, {← checkStatic (names atoms) p marks exe}"
     return
   let «open» := mode = "print" || mode = "run-print"
-  let x ← expect source p (mode = "run" || mode = "run-image" || mode = "run-print") «open»
+  let guarded := mode = "run" || mode = "run-image" || mode = "run-print"
+  let x ← expect source p marks guarded «open»
   unless printed x.events == (← IO.FS.readBinFile output).toList.map UInt8.toNat do fail s!"another output of {source}"
   unless (x.result.toNat % 256) == (← IO.FS.readFile status).trimAscii.toString.toNat?.getD 256 do
     fail s!"machine and native status differ for {image}"
   let shown := if «open» then s!" printed {(printed x.events).length} bytes and" else ""
+  let shown := if marks.isSome then s!" copies bytes,{shown}" else shown
   let report := s!"{source} {image}{shown} returned {x.result.toInt} in {← checkAlone (names atoms) x exe}"
   if mode = "pair" || mode = "run" then
-    let (mutations,equivalent) ← checkPair (names atoms) x obj exe
+    -- The check of a pair is about `Asm.exec`, which has a value for bytes
+    -- that are defined.
+    let (mutations,equivalent) ← checkPair (names atoms) (← expect source p none guarded «open») obj exe
     say s!"{report}, pair: {mutations} rejected, {equivalent} redundant"
   else
     if x.pair (names atoms) obj exe then fail s!"unexpected support by the pair check of {source}"
