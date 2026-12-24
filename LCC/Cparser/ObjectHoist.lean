@@ -484,4 +484,204 @@ theorem binary_rest (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor
        · simp only [Option.bind_some]
          rcases rvalue K t (q _) with _ | ⟨_, _, _⟩ <;> rfl)
 
+theorem less_pair {X X' Y Y' L₁ L₂ : Log} (hX : Less X (settle L₁ ++ X')) (hY : Less Y (settle L₂ ++ Y'))
+    (he : events L₂ = [] ∨ events L₁ ++ events X' = []) :
+    Less (X ++ Y) (settle (L₂ ++ L₁) ++ (X' ++ Y')) where
+  cover a ha := by
+    have h₁ : a ∈ settle L₁ ++ X' ∨ a ∈ settle L₂ ++ Y' := by
+      simp only [settle_append, List.mem_append] at ha ⊢
+      rcases ha with (h | h) | (h | h) <;> simp [h]
+    rcases h₁ with h | h
+    · exact (hX.append (.refl Y)).cover a (List.mem_append_left _ h)
+    · exact ((Less.refl X).append hY).cover a (List.mem_append_right _ h)
+  events := by
+    have h₁ := hX.events
+    have h₂ := hY.events
+    simp only [events_append, events_settle] at h₁ h₂ ⊢
+    rw [← h₁, ← h₂]
+    rcases he with h | h
+    · simp [h]
+    · obtain ⟨h₃, h₄⟩ := List.append_eq_nil_iff.mp h
+      simp [h₃, h₄]
+
+/-- Complete accesses do not count for a sequence point. -/
+theorem effects_settle (X : Log) : effects (settle X) = [] := by
+  simp only [effects, List.filter_eq_nil_iff, settle, List.mem_map]
+  rintro a ⟨c, _, rfl⟩
+  cases c with
+  | event => simp
+  | bytes k => cases k <;> simp
+
+theorem less_pair_effects {X X' Y Y' L₁ L₂ : Log} (hX : Less X (settle L₁ ++ X'))
+    (hY : Less Y (settle L₂ ++ Y')) : ∀ a ∈ effects (X' ++ Y'), a ∈ effects (X ++ Y) ∨
+      Finished (effects (X ++ Y)) a := by
+  have := (hX.effects).append hY.effects
+  simp only [effects_append, effects_settle, List.nil_append] at this ⊢
+  exact this.cover
+
+theorem of_guard {p q : Prop} [Decidable p] [Decidable q] (hpq : p → q) {γ : Type} {k : Unit → Option γ}
+    {c : γ} (h : ((guard p : Option Unit).bind k) = some c) : k () = some c ∧ q := by
+  by_cases hp : p
+  · simp only [_root_.guard, if_pos hp] at h; exact ⟨h, hpq hp⟩
+  · simp only [_root_.guard, if_neg hp] at h; cases h
+
+theorem binary_ops (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) :
+    Scalars.binary op ≠ .comma ∧ Scalars.binary op ≠ .both ∧ Scalars.binary op ≠ .either := by
+  obtain ⟨h₁, h₂, h₃⟩ := hop
+  cases op <;> first | contradiction | exact ⟨nofun, nofun, nofun⟩
+
+theorem rest_apart (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) {i : Item}
+    (hi : stores op ∨ ∃ v, i = .value v) {v : Val} {m : Mem} {X Y : Log} {o : Out Item}
+    (h : rest K op s t u i X (v, m, Y) = some o) : apart X Y := by
+  revert h
+  unfold rest evalBinary
+  split
+  · obtain hi | ⟨w, rfl⟩ := hi
+    · cases hi
+    intro h
+    simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h
+    exact (of_guard id h).2
+  · split
+    · rename_i o hb
+      obtain hi | ⟨w, rfl⟩ := hi
+      · simp only [stores, hb, Bool.false_eq_true] at hi
+      intro h
+      simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h
+      exact (of_guard id h).2
+    · rename_i hb; exact absurd hb (binary_ops hop).1
+    · rename_i hb; exact absurd hb (binary_ops hop).2.1
+    · rename_i hb; exact absurd hb (binary_ops hop).2.2
+    · intro h
+      cases i with
+      | value => cases h
+      | place p o =>
+        simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h
+        exact (of_guard id h).2
+    · intro h
+      cases i with
+      | value => cases h
+      | place p o =>
+        simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h
+        obtain ⟨⟨old, R⟩, hR, h⟩ := Option.bind_eq_some_iff.mp h
+        have := (of_guard id h).2
+        rw [apart_iff] at this ⊢
+        exact fun a ha => this a (List.mem_append_left _ ha)
+    · intro h; cases h
+
+/-- The rest of an operator with smaller logs. -/
+theorem rest_less (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) {i j : Item}
+    (hi : stores op ∨ ∃ v, i = .value v) {v : Val} {m m' : Mem} {X X' Y Y' L₁ L₂ Z : Log}
+    (hX : Less X (settle L₁ ++ X')) (hY : Less Y (settle L₂ ++ Y'))
+    (he : events L₂ = [] ∨ events L₁ ++ events X' = [])
+    (h : rest K op s t u i X (v, m, Y) = some (j, m', Z)) :
+    ∃ Z', rest K op s t u i X' (v, m, Y') = some (j, m', Z') ∧ Less Z (settle (L₂ ++ L₁) ++ Z') := by
+  have tru : ∀ {q : Prop} [Decidable q], q → (guard q : Option Unit) = some () := fun h => if_pos h
+  have hXY := less_pair hX hY he
+  have hap := apart_less hX.drop hY.drop
+  revert h
+  unfold rest evalBinary
+  split
+  · obtain hi | ⟨w, rfl⟩ := hi
+    · cases hi
+    intro h
+    simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h ⊢
+    obtain ⟨h, hp⟩ := of_guard hap h
+    obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    exact ⟨_, by simp only [tru hp, Option.bind_some, ha, hb]; rfl, hXY⟩
+  · split
+    · rename_i o hb
+      obtain hi | ⟨w, rfl⟩ := hi
+      · simp only [stores, hb, Bool.false_eq_true] at hi
+      intro h
+      simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h ⊢
+      obtain ⟨h, hp⟩ := of_guard hap h
+      obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      exact ⟨_, by simp only [tru hp, Option.bind_some, ha]; rfl, hXY⟩
+    · rename_i hb; exact absurd hb (binary_ops hop).1
+    · rename_i hb; exact absurd hb (binary_ops hop).2.1
+    · rename_i hb; exact absurd hb (binary_ops hop).2.2
+    · intro h
+      cases i with
+      | value => cases h
+      | place p o =>
+        simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h ⊢
+        obtain ⟨h, hp⟩ := of_guard hap h
+        obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨⟨_, m₂, W⟩, hb, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨h, hq⟩ := of_guard (apart_less (less_pair_effects hX hY) fun _ h => .inl h) h
+        cases h
+        refine ⟨X' ++ Y' ++ W, by simp only [tru hp, Option.bind_some, ha, hb, tru hq]; rfl, ?_⟩
+        rw [← List.append_assoc]
+        exact hXY.append (.refl W)
+    · intro h
+      cases i with
+      | value => cases h
+      | place p o =>
+        simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h ⊢
+        obtain ⟨⟨old, R⟩, hR, h⟩ := Option.bind_eq_some_iff.mp h
+        have hR' : events R = [] := by
+          have := (rvalue_moves (K := K) (t := s) (r := fun m => some (.place p o, m, []))
+            (.done (fun _ _ => .rfl) (fun _ _ => .rfl) rfl)) m old m R (by
+              simp only [rvalue, Option.bind_eq_bind, Option.bind_some, hR]; rfl)
+          exact this.2.2.1
+        have hXR : Less (X ++ R) (settle L₁ ++ (X' ++ R)) := less_left hX (.refl R)
+        obtain ⟨h, hp⟩ := of_guard (apart_less hXR.drop hY.drop) h
+        obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨u', hu, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨⟨_, m₂, W⟩, hc, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨h, hq⟩ := of_guard (apart_less (less_pair_effects hX hY) fun _ h => .inl h) h
+        cases h
+        refine ⟨X' ++ R ++ Y' ++ W, by
+          simp only [hR, tru hp, Option.bind_some, ha, hu, hb, hc, tru hq]; rfl, ?_⟩
+        rw [← List.append_assoc]
+        exact (less_pair hXR hY (he.imp id fun h => by rw [events_append, hR', List.append_nil]; exact h)).append
+          (.refl W)
+    · intro h; cases h
+
+/-- Accesses in progress conflict like complete ones. -/
+theorem apart_settled {X Y : Log} (h : apart X (settle Y)) : apart X Y := by
+  rw [apart_iff] at h ⊢
+  intro a ha b hb
+  by_cases hp : ∃ c lo hi, b = .bytes .pending c lo hi
+  · obtain ⟨c, lo, hi, rfl⟩ := hp
+    refine Eq.trans ?_ (h a ha _ (Less.mem_settle_iff.mpr (.inr ⟨c, lo, hi, rfl, hb⟩)))
+    cases a with
+    | event => rfl
+    | bytes k => cases k <;> rfl
+  · exact h a ha b (Less.mem_settle_iff.mpr (.inl ⟨hb, fun c lo hi e => hp ⟨c, lo, hi, e⟩⟩))
+
+theorem binary_hoisted (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) {xs ys : List C.exp}
+    {l l' r r' : Mem → Option (Out Item)} (hl : Hoisted Γ xs l l')
+    (hr : Hoisted Γ ys (fun m => rvalue K t (r m)) (fun m => rvalue K t (r' m)))
+    (hc : Cross xs (fun m => left K op s (l' m)) ys) :
+    Hoisted Γ (ys ++ xs) (fun m => evalBinary K op s t u (l m) r) (fun m => evalBinary K op s t u (l' m) r') := by
+  intro m j m' Z h
+  dsimp only at h ⊢
+  rw [binary_rest hop] at h
+  obtain ⟨⟨i, m₁, X⟩, h₁, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨⟨v, m₂, Y⟩, h₂, h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h₂ h
+  have hl' : Hoisted Γ xs (fun m => left K op s (l m)) (fun m => left K op s (l' m)) :=
+    Hoisted.op (f := left K op s) (fun _ _ _ h => left_ref h) (by unfold left; split <;> rfl) hl
+  obtain ⟨m₀, L₁, X', p₁, h₃, hX⟩ := hl' m _ _ _ h₁
+  obtain ⟨m₃, L₂, Y', p₂, h₄, hY⟩ := hr m₁ _ _ _ h₂
+  -- the operands do not conflict
+  have ha : apart X Y := rest_apart hop (left_value h₁) h
+  have ha' : apart (settle L₁ ++ X') L₂ := apart_settled
+    (apart_less hX.cover (fun a h => hY.cover a (List.mem_append_left _ h)) ha)
+  obtain ⟨m₄, m₅, L₁', X'', q₁, q₂, h₅, hlog, he⟩ := hc.run p₁ h₃ p₂ ha'
+  have hX' : Less X (settle L₁' ++ X'') := hlog ▸ hX
+  have he' : events L₂ = [] ∨ events L₁' ++ events X'' = [] := he.imp id fun h => by
+    have := congrArg events hlog
+    simp only [events_append, events_settle] at this
+    rw [this]; exact h
+  obtain ⟨Z', h₆, hZ⟩ := rest_less hop (left_value h₁) hX' hY he' h
+  refine ⟨m₅, L₂ ++ L₁', Z', perform_append.mpr ⟨m₄, L₂, L₁', q₁, q₂, rfl⟩, ?_, hZ⟩
+  rw [binary_rest hop]
+  exact Option.bind_eq_some_iff.mpr ⟨_, h₅, Option.bind_eq_some_iff.mpr ⟨_, h₄, h₆⟩⟩
+
 end LCC.Cparser.CSemantics.Objects.Temp
