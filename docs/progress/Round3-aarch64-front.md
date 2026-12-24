@@ -60,6 +60,53 @@ Premises that remain:
 
 The theorems use the axioms `propext`, `Classical.choice` and `Quot.sound`.
 
+## The claim, checked against CompCert's sources
+
+Done on 2026-12-24 by the second agent of the lane, by reading the Coq and OCaml
+files of CompCert 3.17 next to the Lean files, not from memory. "Same" means
+the same cases with the same guards in the same order of priority.
+
+| LCC | CompCert | how | result |
+|---|---|---|---|
+| `Compiler.transf_c_program` with `CminorBackend`, `SelBackend`, `OptBackend`, `RtlBackend`, `LtlBackend`, `LinearBackend` | `driver/Compiler.v` | read | same passes in the same order: SimplExpr, SimplLocals, Cshmgen, Cminorgen, Selection, RTLgen, Tailcall if `optim_tailcalls`, Inlining, Renumber, Constprop and Renumber if `optim_constprop`, CSE if `optim_CSE`, Deadcode if `optim_redundancy`, Unusedglob, Allocation, Tunneling, Linearize, CleanupLabels, Debugvar if `debug`, Stacking, Asmgen. The `print_*` steps of upstream are the identity and absent |
+| `Driver/Compopts.lean`, `Clflags.compilerOptions` | `driver/Compopts.v`, `extraction/extraction.v` | read | the same ten queries from the same flags; `va_strict` is false |
+| `Op.lean`, `Eval.lean` | `aarch64/Op.v` | read; `type_of_condition` and `type_of_operation` compared by a script, 151 cases each | same constructors in the same order, same `eval_condition`, `eval_operation`, `eval_addressing`, shifts and extensions, types, `negate_condition`, `shift_stack_*`, `offset_addressing`, `is_trivial_op`, `op_depends_on_memory`, `globals_*`, `builtin_arg_ok` |
+| `Archi.lean`, `Floats.lean`, `Target/Float.lean` | `aarch64/Archi.v` | read | 64-bit pointers, little endian, alignments 8, no `splitlong`; default NaN positive with the top payload bit; `choose_nan`: the first signaling NaN, else the first NaN, else the default; `fma` operand order and `fma_invalid_mul_is_nan`; the two ABI kinds |
+| `SelectOp.lean`, `SelectLong.lean` | `aarch64/SelectOp.vp`, `SelectLong.vp` | read | every `Nondetfunction` has the same cases in the same order; no platform builtin on either side |
+| `SelectDiv.lean` | `backend/SelectDiv.vp` | read | same; as upstream it recognises 64-bit constants only as two halves, see Upstream findings |
+| `ConstpropOp.lean` | `aarch64/ConstpropOp.vp` | read | same, with the `symbol_is_relocatable` guard of `addr_strength_reduction` |
+| `CombineOp.lean`, `ValueAOp.lean`, `NeedOp.lean` | `aarch64/CombineOp.v`, `ValueAOp.v`, `NeedOp.v` | read | same |
+| `Machregs.lean` | `aarch64/Machregs.v` | read | same registers, names, `destroyed_*`, `two_address_op`, `builtin_constraints` |
+| `Conventions1.lean` | `aarch64/Conventions1.v` | read | same callee-save sets, `loc_result`, normalization of small arguments and results; `loc_arguments` is written with a cursor instead of three counters and gives the same locations, with Apple's stack slots for variadic calls |
+| `Stacklayout.lean` | `aarch64/Stacklayout.v` | read | same `make_env` |
+| `Builtins.lean`, `Events.lean` | `aarch64/Builtins1.v`, `common/Builtins0.v` | read | same; of the standard builtins only `fsqrt` depends on the NaN rules, and has the AArch64 ones |
+| `Cparser/Machine.lean` | `cparser/Machine.ml`, `aarch64/CBuiltins.ml`, `aarch64/Machregsaux.ml`, `driver/Frontend.ml` | read | same sizes, `char` unsigned on Linux and signed on macOS, `wchar_t`, `va_list`, builtin functions. **Difference:** the dummy types `__int128_t` and `__uint128_t` that upstream declares on macOS for the system's headers are missing, since the shared pre-parser knows one builtin type name. A header that uses them is a syntax error here. Not fixed: the pre-parser and its proofs belong to the x86-64 compiler |
+| `Pipeline.symbols` | `aarch64/extractionMachdep.v` | read | `symbol_is_relocatable` is `C2C.atom_is_external` on macOS and `atom_needs_GOT_access` on Linux; `symbol_is_aligned` is `C2C.atom_is_aligned` |
+| generated modules | `backend/*.v`, `cfrontend/*.v` | `tools/specialise.py aarch64 --check`, and every edit of `tools/specialise_aarch64.py` read | the copies are the x86-64 files with the listed edits. Nothing in `LCC/AArch64` is `partial`, `unsafe`, `implemented_by` or `extern`; the three `csimp` rules have proofs |
+
+No other difference was found, and nothing had to be fixed in the
+definitions. The assembly language and Asmgen were not read again here: they
+are of round 2 and lane aarch64-back, and the printed text of 301 C files is
+compared with upstream below.
+
+What the theorems take as parameters, and what is validated:
+
+| parameter | role | vacuous? |
+|---|---|---|
+| `Allocation.RegallocOracle` | the allocator. `Allocation.transf_function` accepts its answer only if `check_function` succeeds, as in `Allocation.v` | no: the driver passes `Regalloc.regalloc_with_config` (IRC), and its code is the one of upstream on the corpus |
+| `Linearize.EnumerationOracle` | order of the blocks. `Linearize.enumerate` checks that it has no duplicates and all reachable nodes | no: `Linearizeaux` |
+| `compile_switch` | not a parameter: `Switchaux.compile_switch`, and Selection still runs `validate_switch` on its result | |
+| `Inlining.InliningOracle`, `Selection.IfConversionHeuristic`, `RTLgen.BranchPredictionOracle`, `SimplExpr.FreshIdentOracle` | heuristics and the first free name; the proofs hold for every choice | no: `Inliningaux`, `Selectionaux`, `RTLgenaux`, the atom table |
+| `SelectOp.SymbolRelocationOracle`, `Asmgen.Symbols` | which symbols need the GOT, which are aligned: booleans, any value is correct | no |
+| `CompilerOptions` | ten booleans | no |
+| `Asm.Relocation` | the two parts of a symbol address, with the equation `high + low = address` as a field | no: `Relocation.ofLow` builds one from any `low` |
+| `ExternalCalls` | semantics of external functions and inline assembly with `extcall_properties`: CompCert's two axioms as a class | no: `SystemCalls.externalCalls` and `Library.calls` (the functions of a C library given in Lean) are instances |
+| `Cstrategy.StrategyDecisions` | decidability of two predicates | no: `Complements.strategyDecisions` builds it from `Classical.choice` |
+
+`lcc-aarch64` calls `Compiler.transf_c_program` with these instances
+(`Pipeline.withOracles`), and `PipelineProof.compile_refines` is the theorem
+for exactly this call.
+
 ## From the raw C text
 
 The front end of `lcc-aarch64` is not proved for all inputs. It is checked for
@@ -203,9 +250,79 @@ have the fixes, as listed edits; the x86-64 sources still have the defects:
   variables from 1. With `-fstruct-passing` a new `_res` can be taken for a
   global variable `_res`, which gives wrong code.
 
-`Val.sign_ext` and `zero_ext` with a width of 0 or less give 0 in LCC, where
-CompCert's `sign_ext` behaves as for width 1. The smart constructors never
-produce such widths.
+`Val.sign_ext` and `zero_ext` with a width of 0 or less give 0 in LCC. So they
+do in CompCert 3.17: `Zsign_ext` in `lib/Zbits.v` ends in
+`if Z.odd x && zlt 0 n then -1 else 0`. An earlier version of this note said
+that CompCert behaves as for width 1 there; that was the definition of older
+releases.
+
+## Limits, by the programs of tests/c that each one blocks
+
+Counted by `tests/aarch64-coverage.sh`; the construct behind a refusal was read
+in the program, and for four programs checked on a copy without it.
+
+| limit | where it is | programs of tests/c |
+|---|---|---|
+| `-g` and the dump options in `lcc-aarch64` | driver, expansion and printer; unverified code | 0: no program asks for them, and all 84 compile |
+| Debugvar | the pass is in `LtlBackend` with its proof and runs if `debug ()`; the driver never sets it without `-g` | 0 |
+| builtins without a semantics | `ExpandedCompiler`, from CompCert C to expanded assembly | 4, all `va_start`: 22, 51, 75, 76. They have `Compiler.transf_c_program_correct` with the premise `ExternalCalls`, as in CompCert, but no instance of this premise describes `va_start`, which reads the frame of its caller |
+| no static bound for the stack (recursion, calls through pointers) | the same | 10 have the theorem with the premise `FitsStack`; from the raw text the conclusion allows a fault below the stack instead |
+| definitions of variadic functions | raw text: source semantics of the lanes typed, elab and c2c | 5: the four above and 65, whose function never reads its additional arguments |
+| volatile objects | the same, and the machine code of lane aarch64-back | 2: 61 and 80 are accepted without the qualifier. 63 needs this and the next line |
+| `inline` definition with a later `extern` declaration | raw text | 1 (63), together with volatile |
+| packed structures | raw text | 1: 66 is accepted without the attribute |
+| a `switch` that jumps into a loop | raw text, C-to-C passes | 1 (58) |
+| call of a function declared without a prototype and defined in the old style | raw text, check of C2C | 1 (64) |
+| `__builtin_memcpy_aligned`, `__builtin_clz` and other builtins in the source semantics | raw text | 2 (68, 82) |
+
+So below the raw text only `va_start` blocks programs of tests/c, and there
+is no way around it inside CompCert's model of external calls. Each of the
+13 refusals from the raw text is in the fragment of the lanes typed, elab and
+c2c; this lane takes their extensions by a merge and `tools/specialise.py
+aarch64`.
+
+## Upstream findings
+
+Recorded, not pursued and not reported. LCC does the same as CompCert, apart
+from the prologue, which lane aarch64-back changed on purpose.
+
+* **64-bit division by a constant is not strength-reduced on AArch64.**
+  Smallest program: `long f(long x) { return x / 10; }`. CompCert 3.17 for
+  AArch64 emits `movz x1, #10; sdiv x0, x0, x1`, where `int g(int x) { return
+  x / 10; }` gets the multiplication by a magic number, and where CompCert
+  for x86-64 multiplies for `long` too. The same for `%` and for the unsigned
+  operators. Reason, read off the sources: `backend/SelectDiv.vp` asks
+  `is_longconst`, which `aarch64/SelectLong.vp` does not define, so the name
+  is `SplitLong.is_longconst`, and that one only knows a constant made of two
+  32-bit halves (`Omakelong`), which the AArch64 port never builds. Right
+  would be an `is_longconst` in `aarch64/SelectLong.vp` that recognises
+  `Olongconst`, as the files of x86, RISC-V and PowerPC have. The code is
+  correct, only slower. Reproduced with the reference build; `lcc-aarch64`
+  emits the same.
+* **The prologue of a large frame stores through a misaligned SP** (found by
+  lane aarch64-back, which changed the prologue on purpose; its note has the
+  details). Smallest program:
+
+      int g(int, int, int, int, int, int, int, int, int);
+      int f(void) { char a[600]; a[0] = 1; return g(1, 2, 3, 4, 5, 6, 7, 8, 9) + a[0]; }
+
+  CompCert 3.17 emits `mov x15, sp; sub sp, sp, #616; stp x15, x30, [sp, #0];
+  sub sp, sp, #8`. At the `stp`, SP is 8 modulo 16 and is the base of a store.
+  The AAPCS64 wants SP at a multiple of 16 whenever it is used to access
+  memory, and Linux and macOS let the processor check it, so this should be a
+  fault there. Reason, read off `aarch64/Asmexpand.ml`, case `Pallocframe`:
+  with `sz1 = sz - linkofs` larger than 512, SP goes down by `sz1` first, and
+  `linkofs` is 8 modulo 16 when a call passes an odd number of 8-byte words
+  on the stack. Right is one `sub` by `sz` and `stp x15, x30, [sp, #linkofs]`,
+  which is what LCC emits. The smaller frames are fine: their `stp` writes SP
+  back without using the misaligned value. Reproduced as text with the
+  reference build; not run on a processor that checks SP (Unicorn does not).
+  In the comparison below it is the "corrected prologue": 1 of 301 files for
+  Linux, 3 for macOS, among them `tests/c/66_layout_bounds.c` for macOS.
+* `cparser/Machine.ml` marks the structure passing of the AArch64
+  configuration with `(* Wrong *)` itself (`SP_ref_callee`, `SR_ref`): known
+  upstream, CompCert's structures do not follow the AAPCS64. LCC has the same
+  values.
 
 ## Tests
 
@@ -246,7 +363,14 @@ All of them compile C or RTL programs and run or compare the results.
   allocations.
 * `tests/AArch64Boundary.lean`: dependencies and axioms, see above.
 
-Results of 2026-12-24:
+Results of 2026-12-24. Run again by the second agent of the lane the same
+day, on the tip 1ab34b9 with the reference compilers that lane aarch64-back
+built: the first row (same numbers), the emulator on tests/c (84 of 84 for
+both systems, with a limit of 600 seconds; `41_nbody` needs more than the 60
+of the default on a busy machine), tests/c from the raw text (same numbers),
+`tests/AArch64Boundary.lean`, `tools/specialise.py aarch64 --check`, and the
+builds (`lake build LCC`, 3051 jobs; with the four AArch64 executables, 3179).
+The other rows are the first agent's:
 
 | test | Linux | macOS |
 |---|---|---|
@@ -265,9 +389,17 @@ semantics before expansion, and 4 whose behavior is undefined according to
 `ccomp -interp`.
 
 `aarch64-run linux -coverage FILE.i` tells whether `ExpandedCompiler` accepts a
-program: of 190 C files (tests/c, CompCert's c, compression, raytracer and
-spass) 182 are covered and 131 of these have a static stack bound. The others
-use `va_start` (5) or builtins without a semantics (3).
+program. Counted again on 2026-12-24, after lane aarch64-back's last builtins:
+
+| programs | covered, static stack bound | covered, premise `FitsStack` | not covered |
+|---|---|---|---|
+| tests/c, 84 | 70 | 10 | 4, `__builtin_va_start` |
+| CompCert's test/c, compression, raytracer, spass, 101 | 24 | 77 | 0 |
+| CompCert's test/regression and tests/aarch64-upstream/c, 116 | 77 | 28 | 4, `__builtin_va_start`; 7 need options that the test program does not take |
+
+A unit without `main` has no bound, which is most of SPASS. No builtin without
+a semantics is left in these programs but `va_start`; the earlier version of
+this note counted 3 more.
 
 From the raw text to a process, with Linux's ABI. Accepted means that all checks
 succeed, so that one of the theorems above speaks about the ELF file. The files
@@ -298,3 +430,37 @@ Commands (Lean ones through `lean-job`):
     tests/aarch64-csmith-source.sh 200 259
     UPSTREAM=<dir> COMPCERT_ROOT=<compcert> tests/aarch64-c-compare.sh linux
     CCOMP=<x86-64 ccomp> RUNTIME=<its runtime> tests/aarch64-c.sh
+    UPSTREAM=<dir> COMPCERT_ROOT=<compcert> tests/aarch64-coverage.sh
+
+## Coverage of tests/c
+
+Output of `tests/aarch64-coverage.sh` on 2026-12-24 (tip 1ab34b9 with the
+script; about 8 minutes). The emulator is Unicorn as a Python module, with
+clang and lld as assembler and linker; nothing was installed for it.
+
+| 84 programs | Linux | macOS |
+|---|---|---|
+| compiled by `lcc-aarch64`: `Compiler.transf_c_program_correct` from CompCert C to assembly | 84 | 84 |
+| assembly text identical to upstream `ccomp` | 84, 0 with the corrected prologue, 0 other | 83, 1 with the corrected prologue, 0 other |
+| same output and status in the emulator as a reference build | 84, 0 not | 84, 0 not |
+| `ExpandedCompiler.transf_c_program_correct`: CompCert C to expanded assembly, static stack bound | 70 | |
+| `ExpandedCompiler.compile_correct`: the same with the premise `FitsStack` | 10 | |
+| not covered there: `__builtin_va_start` | 4 | |
+| **raw text to the Linux process, strongest theorem**: the process does what the text does | 61 | |
+| the same, or it stops at a `malloc` without room | 0 | |
+| no static stack bound: the same, or the beginning and a fault below the stack | 8 | |
+| no static stack bound, with `malloc` | 2 | |
+| accepted only with a run of the text | 0 | |
+| refused by the check of: C2C | 1 | |
+| refused by the check of: C-to-C passes | 1 | |
+| refused by the check of: Elab | 11 | |
+
+In the three classes of the brief: 71 programs have the strongest end-to-end
+theorem, from the characters of the text to the process, without a run of the
+text (61 with the exact conclusion, 10 with the two weaker ones); none is
+accepted only with a run; 13 are refused, by the constructs in the table of
+limits above. Of the 71 files, 67 do in the emulator what gcc's build does, 2
+what CompCert's does where gcc refuses the program, and 2 convert numbers out
+of range, which C leaves undefined, and are not compared. The rows for macOS
+that are empty have no counterpart: the process theorems are for Linux, and
+`tests/aarch64-source.sh` covers Apple's ABI up to expanded assembly.
