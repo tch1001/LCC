@@ -1159,10 +1159,7 @@ theorem evalUnary_local {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     cases i with
     | place => logs
     | _ => exact .none
-  · refine After.bind h fun i _ => ?_
-    cases i with
-    | place => exact After.fixed fun _ _ => by logs
-    | _ => exact .none
+  · exact After.bind h fun i _ => After.fixed fun _ _ => After.fixed fun _ _ => by logs
   · refine After.bind (load_local h) fun v _ => ?_
     cases v with
     | Vptr b o =>

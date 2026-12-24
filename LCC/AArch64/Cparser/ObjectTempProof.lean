@@ -292,7 +292,7 @@ theorem runLinkedMain_iff {n : Nat} {I : Linked} {f : C.fundef} {r : Int32} {t :
     rw [h]; rfl
 
 /-- The normal form does what the unit does, at any larger budget. -/
-theorem lower_runLinked (hX : X.Natural) (hl : base.late = true → X.Local) (hN : names p N₀ = some N) (ho : objects p = some os)
+theorem lower_runLinked (hX : X.Natural) {calm : Calm} (hl : base.late = true → X.Local calm) (hN : names p N₀ = some N) (ho : objects p = some os)
     (hf : fits N base p os) {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace}
     (h : runHidden X n p N₀ = some r) : Objects.runLinked X n' (lowerProgram N base p) N₀ = some r := by
   simp only [fits, Bool.and_eq_true, beq_iff_eq] at hf
@@ -340,7 +340,7 @@ theorem lower_runLinked (hX : X.Natural) (hl : base.late = true → X.Local) (hN
     obtain ⟨m', L, h₁, rfl⟩ := runLinkedMain_iff.mp h
     have hf : f ∈ functions p := (List.mem_filter.mp (show f ∈ mains p by rw [hmain]; simp)).1
     obtain ⟨⟨v, m₂, L'⟩, h', u, _, _, _, hL, hv⟩ := runFun_pass (base := base)
-      (callWith_pass hX hl hcode hΛ hsym (place_distinct hpl) hflat hn) (fun h => callWith_local (hl h) hflat _) hΛ hsym
+      (callWith_pass hX hl hcode hΛ hsym (place_distinct hpl) hflat hn) (fun h => ⟨calm, callWith_local (hl h) hflat _⟩) hΛ hsym
       (place_distinct hpl) (hfun f hf) hn (vs := []) (vs' := []) .nil _ (hw ▸ h₁)
     rw [hr] at h'
     cases hv
@@ -351,7 +351,7 @@ theorem lower_runLinked (hX : X.Natural) (hl : base.late = true → X.Local) (hN
 /-- A defined run of the unit from Elab is the run of the unit after the
     passes: the same value and the same events, at the same or any larger
     budget. With `late`, the external functions have to be local. -/
-theorem validateLate_runLinked (hX : X.Natural) {late : Bool} (hl : late = true → X.Local) {p q : C.program}
+theorem validateLate_runLinked (hX : X.Natural) {late : Bool} {calm : Calm} (hl : late = true → X.Local calm) {p q : C.program}
     {N₀ : Names} (hc : validate p q N₀ late) {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace} (h : runLinked X n p N₀ = some r) :
     Objects.runLinked X n' q N₀ = some r := by
   unfold validate at hc
@@ -375,9 +375,9 @@ theorem validateLate_runLinked (hX : X.Natural) {late : Bool} (hl : late = true 
 theorem validate_runLinked (hX : X.Natural) {p q : C.program} {N₀ : Names} (hc : validate p q N₀)
     {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace} (h : runLinked X n p N₀ = some r) :
     Objects.runLinked X n' q N₀ = some r :=
-  validateLate_runLinked (late := false) hX (fun h => by cases h) hc hn h
+  validateLate_runLinked (late := false) (calm := {}) hX (fun h => by cases h) hc hn h
 
-theorem validateLate_behaves (hX : X.Natural) {late : Bool} (hl : late = true → X.Local) {p q : C.program}
+theorem validateLate_behaves (hX : X.Natural) {late : Bool} {calm : Calm} (hl : late = true → X.Local calm) {p q : C.program}
     {N₀ : Names} (hc : validate p q N₀ late) {t : Trace} {r : Int32} (h : Behaves X p t r N₀) :
     Objects.Behaves X q t r N₀ :=
   let ⟨n, h⟩ := h

@@ -89,7 +89,7 @@ variable {base : Plan}
 structure Ready (w : World) (Γ' : Ctx) (base : Plan) (k : Nat) (ts : List C.typ) : Prop where
   sited : Sited Γ' base k ts
   vacant : Vacant w (Sites Γ' base k ts.length)
-  near : base.late = true → LocalOracle Γ'.call
+  near : base.late = true → ∃ calm, LocalOracle Γ'.call calm
 
 variable {xs ys ts : List C.typ}
 
@@ -285,9 +285,8 @@ theorem reading_pass : ∀ {a : C.exp} (k : Nat), reading a → pass N base k a 
       · rfl
 
 /-- The member of an object. -/
-def Item.member (K : Composites) (f : String) (t : Ctypes.type) : Item → Option Item
-  | .place b o => Objects.member K f t b o
-  | _ => none
+def Item.member (K : Composites) (f : String) (t : Ctypes.type) (i : Item) : Option Item :=
+  i.base.bind fun p => Objects.member K f t p.1 p.2
 
 /-- A fixed object is found without a change. -/
 theorem fixed_fits (hΓ : CtxT w Γ Γ') : ∀ {a : C.exp}, fixed a → ∃ r r' : Option Item,
@@ -310,25 +309,29 @@ theorem fixed_fits (hΓ : CtxT w Γ Γ') : ∀ {a : C.exp}, fixed a → ∃ r r'
         | none => rfl
         | some t => cases r with
           | none => rfl
-          | some i => cases i with
-            | value | bits => rfl
-            | place b o =>
-              simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
-              cases Objects.member Γ.names.toComposites f t b o <;> rfl
+          | some i =>
+            simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
+            cases i.base with
+            | none => rfl
+            | some p =>
+              simp only [Option.bind_some]
+              cases Objects.member Γ.names.toComposites f t p.1 p.2 <;> rfl
       · simp only [Objects.eval, hr', evalUnary, hΓ.type, ← hΓ.names]
         cases Γ.type e with
         | none => rfl
         | some t => cases r' with
           | none => rfl
-          | some i => cases i with
-            | value | bits => rfl
-            | place b o =>
-              simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
-              cases Objects.member Γ.names.toComposites f t b o <;> rfl
+          | some i =>
+            simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
+            cases i.base with
+            | none => rfl
+            | some p =>
+              simp only [Option.bind_some]
+              cases Objects.member Γ.names.toComposites f t p.1 p.2 <;> rfl
       · refine Fits.step fun t _ => hf.bind fun _ _ hi => ?_
-        cases hi with
-        | place hb => exact member_fits hb _ _ _
-        | bits | value => exact .none
+        refine (base_fits hi).bind ?_
+        rintro ⟨b, o⟩ ⟨b', _⟩ ⟨hb, rfl⟩
+        exact member_fits hb _ _ _
 
 theorem further_types (Γ : Ctx) (t : Ctypes.type) (as : List C.exp) :
     Γ.further t as = match Cop.classify_fun t with
@@ -545,7 +548,7 @@ theorem assignment_simT {late : Bool} {a a' b : C.exp} {s t' : Ctypes.type} {u :
 
 /-- `*p = f()` finds the place after the call, if the call has no conflict with it. -/
 theorem late_simT {late : Bool} {a a' b : C.exp} {s t' : Ctypes.type} {u : C.typ} {t : C.typ}
-    {q : Option Ctypes.type} (hΓ : CtxT w Γ Γ') (hφ : LocalOracle Γ'.call) {l : Mem → Option (Out Item)}
+    {q : Option Ctypes.type} (hΓ : CtxT w Γ Γ') (hφ : ∃ calm, LocalOracle Γ'.call calm) {l : Mem → Option (Out Item)}
     (hl : SimT no no w ItemRel (l w.left) (Objects.eval Γ' w.right a')) (hread : reading a')
     (ha' : a'.etyp = a.etyp) (hb : ∀ w' X, Into no X w w' → Result base k w' Γ Γ' b)
     (hr : isResult Γ.names b) (ha : fixed a = true ∨ late = true ∧ computed a = true)
@@ -585,7 +588,14 @@ theorem late_simT {late : Bool} {a a' b : C.exp} {s t' : Ctypes.type} {u : C.typ
     exact fun x hx => (this x hx).1
   have hap' := (hX₀.ext hu.toExt).apart hX hap
   rw [hsame] at hc'
-  obtain ⟨-, hreads, hlate⟩ := eval_later hread hl₀' (After.frame (eval_local hφ c) hc' (Pos.le_refl _)) (After.dead (eval_local hφ c) hc') hap'
+  obtain ⟨calm, hφ⟩ := hφ
+  obtain ⟨-, -, hrest, -⟩ := eval_local hφ c _ _ _ _ hc'
+  obtain ⟨-, hreads, hlate⟩ := eval_later hφ hread hl₀' (hrest _ (Pos.le_refl _)) (fun b o ⟨lo, hi, h, _⟩ => by
+    rw [← hsame]
+    rcases hX₀.cover _ h with ⟨a, -, ha⟩ | ⟨_, _, _, _, _, h⟩
+    · cases ha with
+      | bytes hb => exact w₁.inj.mi_mappedblocks _ _ _ hb
+    · exact h.elim) hap'
   obtain ⟨z', hz', hzz⟩ := cast_fits (u₁.rel_ptr hm POfs.zero) _ _ _ hz
   rw [← hj.type] at hz'
   obtain ⟨⟨x', _, Z'⟩, hZ', u₂, hu₂, rfl, rfl, hZZ, hxx⟩ := store_sim (hu.toExt.item hj) hzz _ hZ

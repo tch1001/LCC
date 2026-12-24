@@ -92,9 +92,9 @@ def Table.name (s : Specifier) (T : Table) : init_name → Option Table
   | .Init_name (.Name x d as _) i => do
       let hidden := if s.storage = .static then x :: T.hidden else T.hidden
       match (do
-        guard (as.all isHint)
         let (t, c) ← s.type T.scope
-        T.scope.named (decide (s.storage = Storage.extern)) x t c d i) with
+        let (t, c) ← T.scope.named (decide (s.storage = Storage.extern)) x t c d i
+        return (← T.scope.aligned (s.aligns ++ (← alignings as)) t, c)) with
       | none =>
           guard (isBare i && (s.storage = .typedef || s.storage = .extern || declaresFunction d))
           return { T with scope := ← T.scope.declare x .unknown, hidden }
@@ -171,6 +171,15 @@ def modern (ρ : Scope) (ds : List definition) (body : statement) (l : loc) :
   | .JUSTBASE => if ds.isEmpty then some (.JUSTBASE, body) else none
   | _ => none
 
+/-- A function starts with a declaration of `__func__`, an array with its name
+    (6.4.2.2). -/
+def opened (f : String) (l : loc) : statement → statement
+  | .BLOCK ss l' =>
+      let i := .SINGLE_INIT (.CONSTANT (.CONST_STRING .EncNone (f.toList.map Char.toNat)))
+      .BLOCK (.DEFINITION (.DECDEF ([.SpecStorage .STATIC, .SpecCV .CV_CONST, .SpecType .Tchar],
+        [.Init_name (.Name "__func__" (.ARRAY .JUSTBASE [] false none) [] l) i]) l) :: ss) l'
+  | s => s
+
 def enterParams (ρ : Scope) : List (Option String × Ty) → Option Scope
   | [] => some ρ
   | (some x, t) :: ps => enterParams ((ρ.enter x (.object t (.slot ρ.next))).past 1) ps
@@ -210,11 +219,11 @@ def Table.item (T : Table) : definition → Option Table
       guard (as.all isHint)
       let (ρ, ds, ss) ← defineAll T.scope ss
       let s ← specifier ss
-      guard (s.storage ∈ [.plain, .static, .extern])
+      guard (s.aligns.isEmpty && s.storage ∈ [.plain, .static, .extern])
       let hidden := if s.storage = .static then f :: T.hidden else T.hidden
       guard (!s.inline || hidden.contains f)
       let (t, c) ← s.type ρ
-      let (d, body) ← modern ρ old body l d
+      let (d, body) ← modern ρ old (opened f l body) l d
       let (.Tfunction ts r cc, _) ← declared ρ none t c d | none
       let ρ ← ρ.declare f (.object (.Tfunction ts r cc) (.symbol (.file f)))
       let (out, ps) := hiddenParam (.Tfunction ts r cc) (← parameters ρ (← definedParams d))

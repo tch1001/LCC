@@ -244,6 +244,12 @@ def member (K : Composites) (f : String) (t : Ctypes.type) (b : Block) (o : Ptro
       at' (Ctypes.union_field_offset K.env (K.atom f) (← PTree.get s K.env).co_members)
   | _ => none
 
+/-- Where the structure is whose member is taken. The value of a structure, as in
+    `f().x`, is the address of its bytes. -/
+def Item.base : Item → Option (Block × Ptrofs)
+  | .place b o | .value (.Vptr b o) => some (b, o)
+  | _ => none
+
 /-- One more or one less, converted back to the type of the object. -/
 def stepped (K : Composites) (d : Cop.incr_or_decr) (v : Val) (t : Ctypes.type) (m : Mem) :
     Option Val := do
@@ -260,7 +266,8 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
       let (.place b o, m, X) ← r | none
       return (.value (.Vptr b o), m, X)
   | .Odot f => do
-      let (.place b o, m, X) ← r | none
+      let (i, m, X) ← r
+      let (b, o) ← i.base
       return (← member K f t b o, m, X)
   | .Oarrow f => do
       let (.Vptr b o, m, X) ← load K t r | none
@@ -385,7 +392,8 @@ def evalMore (r : Option (Out Val)) (rs : Mem → Option (Out (List Val))) :
 def digits (base : Nat) (s : String) : Nat :=
   s.toList.foldl (fun n c => n * base + (if c.isDigit then c.toNat - 48 else c.toLower.toNat - 87)) 0
 
-/-- A floating-point constant, rounded to nearest. An overflow has no value.
+/-- A floating-point constant, rounded to nearest. An overflow is infinite,
+    as the constant `1e10000` for `HUGE_VAL` in glibc's headers.
     The exponent of a hexadecimal constant is a power of 2. -/
 def real (f : C.float_cst) (k : C.fkind) : Option Val :=
   let base := if f.hex then 16 else 10
@@ -399,11 +407,9 @@ def real (f : C.float_cst) (k : C.fkind) : Option Val :=
   match k with
   | .FFloat => do
       let x := if m = 0 then Float.to_single Float.zero else Float32'.from_parsed b (Pos.ofNat2 m) e
-      guard (Flocq.BinaryFloat.is_finite x)
       return .Vsingle x
   | .FDouble => do
       let x := if m = 0 then Float.zero else Float.from_parsed b (Pos.ofNat2 m) e
-      guard (Flocq.BinaryFloat.is_finite x)
       return .Vfloat x
   | _ => none
 

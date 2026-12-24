@@ -100,7 +100,7 @@ theorem locate_eval (hN : Γ'.names = N) {p k o b} (h : locate N p = some (k, o)
       cases hs.symm.trans eq
       rw [CSemantics.Mode.eval_unop, ih hp hb]
       simp only [CSemantics.Objects.Ctx.type, hN, ht]
-      simp [CSemantics.Objects.evalUnary, Spot.item, hq]
+      simp [CSemantics.Objects.evalUnary, CSemantics.Objects.Item.base, Spot.item, hq]
   | case4 => simp [locate] at h
 
 /-- The value and the effect of an assignment to a known place. -/
