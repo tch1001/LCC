@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random macro definitions and texts: where the verified preprocessor accepts
+"""Random macros, texts and conditions: where the verified preprocessor accepts
 a source, its tokens are those of gcc -E.
 
 usage: preprocess-random.py [COUNT [SEED]]
@@ -9,7 +9,8 @@ many arguments, and are called across replacements and lines. A text ends with
 `;`, since a macro name at the end of a file is refused. Fails if a text
 differs, or if gcc reports an error for an accepted source. Prints the refused
 sources that gcc accepts without `#` in its text, since these can only be the
-cases that C leaves open.
+cases that C leaves open. Refused conditions are only counted: gcc allows
+shifts by 64 and more, and operands without a value that have no effect.
 """
 from pathlib import Path
 import random
@@ -58,8 +59,26 @@ class Generator:
             text += self.random.choice([" ", "  "] if joins else ["", " "]) + t
         return text
 
+    def condition(self, depth=3):
+        r = self.random
+        if depth == 0 or r.random() < .15:
+            n = r.choice([0, 1, 2, 3, 7, 62, 63, 2**31, 2**32 - 1, 2**63 - 1, r.randint(0, 2**63 - 1), 2**63, 2**64 - 1])
+            text = r.choice([str(n), hex(n), hex(n).upper().replace("X", "x"), "0" + oct(n)[2:]])
+            return text + r.choice(["", "", "", "u", "L", "ul", "LLU"]) if r.random() < .95 else "name"
+        k = r.random()
+        if k < .15:
+            return r.choice("!~+-") + " " * r.randint(0, 1) + self.condition(depth - 1)
+        if k < .3:
+            return f"({self.condition(depth - 1)})"
+        if k < .37:
+            return " ".join([self.condition(depth - 1), "?", self.condition(depth - 1), ":", self.condition(depth - 1)])
+        op = r.choice(["||", "&&", "|", "^", "&", "==", "!=", "<", ">", "<=", ">=", "<<", ">>", "+", "-", "*", "/", "%"])
+        return f"{self.condition(depth - 1)} {op} {self.condition(depth - 1)}"
+
     def source(self):
         r = self.random
+        if r.random() < .5:
+            return "".join(f"#if {self.condition()}\n{i}\n#endif\n" for i in range(2))
         arity = {name: r.choice([None, 0, 1, 1, 2, 2]) for name in NAMES}
         arity |= {"A": None, "B": None, "C": None, "cat": 2, "str": 1}
         lines = []
@@ -106,7 +125,8 @@ def main():
                 refused += 1
                 if fine and "#" not in re.sub(r'"(?:\\.|[^"\\])*"', "", gcc.stdout):
                     unclear += 1
-                    print(f"{source.read_text()}refused\ngcc: {gcc.stdout}")
+                    if not source.read_text().startswith("#if"):
+                        print(f"{source.read_text()}refused\ngcc: {gcc.stdout}")
                 continue
             bad += 1
             print(f"{source.read_text()}{why}\ngcc: {gcc.stdout}{gcc.stderr}")

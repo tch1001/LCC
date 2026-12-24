@@ -4,6 +4,8 @@
    instructions against words that LLVM's assembler produces for the text in
    the comments. -/
 import LCC.AArch64.Overflow
+import LCC.AArch64.SafeEnding
+import LCC.AArch64.ExecutableUnits
 import LCC.AArch64.Machine.CopyStep
 import LCC.AArch64.Machine.VolatileStep
 
@@ -50,7 +52,15 @@ namespace LCC.AArch64
 #print axioms Executable.overflow_faults
 #print axioms Executable.executable_resize
 #print axioms Executable.executable_overflow
+#print axioms Executable.overflow_safe
+#print axioms Machine.Step.restrict
+#print axioms Follow.follow_behaves
+#print axioms Executable.overflow_mach
 #print axioms Executable.overflow_run
+#print axioms Executable.units_correct
+#print axioms Executable.units_overflow
+#print axioms Executable.executable_defined
+#print axioms Executable.overflow_defined
 #print axioms Machine.exec_writes
 #print axioms Machine.exec_reads
 

@@ -61,6 +61,7 @@ compile() {
     "executable "*|"translated "*)
       sed 's/^[a-z]* \([0-9]*\).*/\1/' <<< "$verdict" > "$work/$name.stack"
       [ -n "$static" ] || echo "$status" > "$work/$name.status"
+      case $verdict in *margin*) echo "${verdict##*margin }" > "$work/$name.margin" ;; esac
       echo "$name: $verdict" ;;
     *) echo "$name: $verdict (status $status)" ;;
   esac
@@ -80,4 +81,10 @@ if [ "$all" = 1 ]; then
     { echo "tests/aarch64-executable.txt has other programs"; bad=1; }
 fi
 python3 "$repo/tests/aarch64-elf.py" "$work" "${programs[@]}" || bad=1
+# Programs for any stack, with little of it.
+free=()
+for item in "${programs[@]}"; do
+  [ ! -f "$work/${item%%=*}.margin" ] || free+=("$item")
+done
+[ ${#free[@]} -eq 0 ] || python3 "$repo/tests/aarch64-overflow.py" "$work" "${STACKS:-4096 65536}" "${free[@]}" || bad=1
 [ "$bad" -eq 0 ]
