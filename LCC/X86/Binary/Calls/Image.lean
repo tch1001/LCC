@@ -252,8 +252,15 @@ theorem Image.table_sound {u : Image} {T V} (h : u.table = some (T,V)) : u.Table
     have hx := Image.mem_imports.mp hx
     exact ⟨hx.symbol,hx.function⟩
 
+/-- Conditions on the program and its names. Several external functions may
+    have the same name and different signatures, as calls of a variadic
+    function do. -/
+abbrev Image.Shape (name : Ident → String) (p : Asm.program) : Prop :=
+  p.prog_main ∈ definedIds p ∧ name p.prog_main = "main" ∧ p.prog_main ∈ p.prog_public ∧
+    (prog_defs_names p).Nodup ∧ ((definedIds p ++ variableIds p).map name).Nodup
+
 def checkImage (name : Ident → String) (p : Asm.program) (exe : ByteArray) : Bool :=
-  decide (Header exe true) && decide (Loadable exe) && decide (Shape name p) &&
+  decide (Header exe true) && decide (Loadable exe) && decide (Image.Shape name p) &&
     match Image.table ⟨name,p,exe⟩ with
     | some t => closed t.1
     | none => false
@@ -261,12 +268,12 @@ def checkImage (name : Ident → String) (p : Asm.program) (exe : ByteArray) : B
 /-- One execution of the expanded Asm within the given number of steps shows
     the conditions of guarded lines. The result is its stack depth. -/
 def checkImageRun (name : Ident → String) (p : Asm.program) (exe : ByteArray) (fuel : Nat) : Option Nat :=
-  if Header exe true ∧ Loadable exe ∧ Shape name p then
+  if Header exe true ∧ Loadable exe ∧ Image.Shape name p then
     (Image.table ⟨name,p,exe⟩).bind fun t => survey (guarded t.1 t.2 (Genv.globalenv p)) p fuel
   else none
 
 theorem checkImage_sound {name p exe} (h : checkImage name p exe = true) :
-    Header exe true ∧ Loadable exe ∧ Shape name p ∧
+    Header exe true ∧ Loadable exe ∧ Image.Shape name p ∧
       ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧ Image.Table ⟨name,p,exe⟩ T V ∧ closed T = true := by
   simp only [checkImage, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨h1,h2⟩,h3⟩,ht⟩ := h
@@ -274,7 +281,7 @@ theorem checkImage_sound {name p exe} (h : checkImage name p exe = true) :
   next t hs => exact ⟨h1,h2,h3,t.1,t.2,hs,Image.table_sound hs,ht⟩
 
 theorem checkImageRun_sound {name p exe fuel depth} (h : checkImageRun name p exe fuel = some depth) :
-    Header exe true ∧ Loadable exe ∧ Shape name p ∧ ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧
+    Header exe true ∧ Loadable exe ∧ Image.Shape name p ∧ ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧
       Image.Table ⟨name,p,exe⟩ T V ∧ Enough p depth ∧ Safe p T V := by
   unfold checkImageRun at h
   split at h <;> try contradiction
