@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Random units for the source semantics of objects.
 
-usage: elab-random.py DIRECTORY COUNT [SEED]
+usage: elab-random.py DIRECTORY COUNT [SEED [temps]]
 
 Each unit defines structures, unions, enumerations and arrays, initializes
 objects with and without braces and designators, changes them through
-pointers, and returns a hash of their members. The units have no
+pointers, and returns a hash of their members. With a last argument `temps`,
+functions take and return structures, and there are compound literals. The units have no
 undefined behaviour, so every compiler gives the same exit value.
 """
 import random
@@ -47,8 +48,10 @@ class Record:
 
 
 class Unit:
-    def __init__(self, seed):
+    def __init__(self, seed, temps):
         self.r = random.Random(seed)
+        self.temps = temps
+        self.builders = []
         self.records = []
         self.count = 0
         self.text = []
@@ -296,6 +299,67 @@ class Unit:
                          f"{body} return s{other}; }}")
         self.walkers.append((f, t))
 
+    # Structures as values
+
+    def literal(self, t):
+        """An object without a name. `t` is a record."""
+        self.auto = False
+        return f"({t.name}) {self.whole(t)}"
+
+    def builder(self):
+        """A function that takes and returns a structure."""
+        r = self.r
+        t = r.choice(self.records)
+        f = self.fresh("mk")
+        self.auto = False
+        first = self.change("x", t)
+        k = r.random()
+        if k < 0.3:
+            body = f"return a > {r.randint(0, 9)} ? y : {self.literal(t)};"
+        elif k < 0.6:
+            body = f"{t.name} x = {self.whole(t)}; {first} if (a & 1) return y; return x;"
+        else:
+            other = [g for g, u in self.builders if u is t]
+            call = f"{r.choice(other)}(a + 1, x)" if other else "x"
+            body = f"{t.name} x = y; {first} while (a < 4) {{ {self.change('x', t)} a++; }} return {call};"
+        self.text.append(f"static {t.name} {f}(int a, {t.name} y) {{ {body} }}")
+        self.builders.append((f, t))
+
+    def made(self, x, t, depth=2):
+        """A structure of type `t` that is no variable."""
+        r = self.r
+        fs = [f for f, u in self.builders if u is t]
+        if fs and depth and r.random() < 0.6:
+            arg = x if r.random() < 0.5 else self.made(x, t, depth - 1)
+            return f"{r.choice(fs)}({r.randint(0, 9)}, {arg})"
+        return self.literal(t)
+
+    def exchange(self, x, t):
+        """A statement that uses new objects of the type of the variable x."""
+        r = self.r
+        walk = [f for f, u in self.walkers if u is t]
+        reads = self.leaves(t, "")
+        k = r.randrange(6)
+        if k == 0 and walk:
+            return f"h = h * 31 + {r.choice(walk)}(&{self.literal(t)}, {r.randint(0, 9)});"
+        if k == 1:
+            y = self.fresh("p")
+            return f"{{ {t.name} *{y} = &{self.literal(t)}; {self.change('(*' + y + ')', t)} {x} = *{y}; }}"
+        if k == 2 and reads:
+            p, u = r.choice(reads)
+            cast = "(int) " if u.name in ("double", "float") else ""
+            return f"h += {cast}({self.literal(t)}){p};"
+        if k == 3:
+            y, i = self.fresh("v"), self.fresh("i")
+            return (f"for (int {i} = 0; {i} < {r.randint(1, 3)}; {i}++) "
+                    f"{{ {t.name} {y} = {self.made(x, t)}; {self.change(y, t)} {x} = {y}; }}")
+        if k == 4:
+            y = self.fresh("p")
+            n = r.randint(1, 3)
+            items = ", ".join(r.choice([x, self.literal(t), self.made(x, t)]) for _ in range(n))
+            return f"{{ {t.name} *{y} = ({t.name}[]) {{ {items} }}; {x} = {y}[{r.randrange(n)}]; }}"
+        return f"{x} = {self.made(x, t)};"
+
     def plain(self):
         f = self.fresh("g")
         reads = [("x", Scalar(self.r.choice(list(INTS)))), ("y", Scalar(self.r.choice(list(INTS))))]
@@ -322,6 +386,8 @@ class Unit:
             self.plain()
         for _ in range(r.randint(0, 2)):
             self.function()
+        for _ in range(r.randint(1, 3) if self.temps else 0):
+            self.builder()
         body, last = [], []
         for _ in range(r.randint(2, 5)):
             t = self.type(3)
@@ -353,6 +419,8 @@ class Unit:
                 last += self.mix(y, t)
             for _ in range(r.randint(0, 3)):
                 last.append(self.change(x, t))
+            for _ in range(r.randint(1, 3) if self.temps and isinstance(t, Record) else 0):
+                last.append(self.exchange(x, t))
             for f, u in self.walkers:
                 if u is t:
                     last.append(f"h = h * 31 + {f}(&{x}, {r.randint(0, 9)});")
@@ -373,9 +441,10 @@ class Unit:
 def main():
     out, count = Path(sys.argv[1]), int(sys.argv[2])
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    temps = sys.argv[4:] == ["temps"]
     out.mkdir(parents=True, exist_ok=True)
     for i in range(seed, seed + count):
-        (out / f"r{i:05}.c").write_text(Unit(i).unit())
+        (out / f"r{i:05}.c").write_text(Unit(i, temps).unit())
 
 
 main()
