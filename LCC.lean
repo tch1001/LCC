@@ -561,6 +561,7 @@ import LCC.Cfrontend.C2CScalarFunction
 import LCC.Cfrontend.C2CScalarFundef
 import LCC.Cfrontend.C2CScalarUnit
 import LCC.Cfrontend.C2CScalarProgram
+import LCC.Cfrontend.C2CTrace
 import LCC.Cfrontend.C2CObjectCells
 import LCC.Cfrontend.C2CObjectExpr
 import LCC.Cfrontend.C2CObjectContext
@@ -573,6 +574,7 @@ import LCC.Cfrontend.C2CObjectTree
 import LCC.Cfrontend.C2CObjectValue
 import LCC.Cfrontend.C2CObjectStmt
 import LCC.Cfrontend.C2CObjectJump
+import LCC.Cfrontend.C2CObjectQuiet
 import LCC.Cfrontend.C2CObjectUnitTree
 import LCC.Cfrontend.C2CObjectFrame
 import LCC.Cfrontend.C2CObjectFunction

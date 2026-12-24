@@ -123,10 +123,12 @@ private def body (s : String) : String := "int main(void){ " ++ s ++ " }"
 #guard undefined ("int f(int x){ return x; } " ++ body "return ((int(*)(void))f)();")
 #guard undefined (body "int x=1; float *p=(float*)&x; int *q=(int*)((char*)&x+1); return *q;")
 
-/-! Functions without a definition have no typed result yet. -/
+/-! Functions without a definition have no result without a model of them. See ObjectLinked.lean. -/
 
 #guard undefined "int f(void); int main(void){ return f(); }"
-#guard undefined "int printf(const char*,...); int main(void){ printf(\"%d\",1); return 0; }"
+#guard undefined "int printf(const char*,...); int main(void){ printf(\"a\"); return 0; }"
+-- Csem has no value for more arguments than parameters.
+#guard unsupported "int printf(const char*,...); int main(void){ printf(\"%d\",1); return 0; }"
 
 /-! Forms that a check rejects. -/
 
@@ -143,7 +145,7 @@ example [ExternalCalls] {opts : Pipeline.Options} {name text : String} {c : Capt
     ∀ b, ProgramBehaves (AsmexpandProof.semantics q) b ↔ b = .Terminates E0 (I32.repr 90) :=
   (compileObjects_levels h run compiled).2.expanded
 
-#print axioms Cfrontend.C2CProof.Objects.expr_exits
+#print axioms Cfrontend.C2CProof.Objects.expr_runs
 #print axioms Cfrontend.C2CProof.Objects.sound
 #print axioms Cfrontend.C2CProof.Objects.Linked.calls
 #print axioms Cfrontend.C2CProof.Objects.place_sized

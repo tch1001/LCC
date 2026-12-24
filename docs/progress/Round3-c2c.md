@@ -116,8 +116,8 @@ Asm is covered by `compileObjects_levels` and `compileObjects_behaviors`
 
 Semantic proof, for all programs and all evaluation orders of Csem:
 
-- `expr_exits` (`C2CObjectValue.lean`): every Csem reduction sequence of a translated expression
-  comes to the typed value and the typed memory, up to block numbers. `Den.exits`
+- `expr_runs` (`C2CObjectValue.lean`): every Csem reduction sequence of a translated expression
+  comes to the typed value and the typed memory, up to block numbers. `Den.runs`
   (`C2CObjectOrder.lean`) does the interleaving. Operands may run in any order, calls may start
   at any point that a context allows, and other operands may have run before, partly or not at
   all.
@@ -158,7 +158,8 @@ more than a minute and now takes 0.4 s.
 Tests (not proofs): `tests/integration/ObjectTyped.lean` has 61 checks of accepted and rejected units, among
 them the 22 unchanged corpus files, and the axiom checks. `tests/integration/check-objects.sh` compares
 01-07, 09, 10, 12, 13, 16-18, 20, 23-26, 29, 31-35 and two more units with native LCC and GCC runs;
-`FULL=1` adds 08 and 28. 160 units of the random generator of lane elab passed `objectPasses` and
+`FULL=1` adds 08 and 28, but the run of these two over objects has not been completed yet; 08 is
+proved and compared in the scalar fragment. 160 units of the random generator of lane elab passed `objectPasses` and
 `objectConversion`. For 60 of them the machine check ran as well: 58 were accepted, with the results
 of GCC, and 2 were rejected.
 
@@ -167,5 +168,32 @@ Not covered:
 - Those two units copy a structure with padding. The expansion copies eight bytes at a time through
   a register. If one of them is indeterminate, CompCert's loads make the whole word undefined, and
   the machine check fails. The Csem part covers such units.
-- Functions without a definition, bit-fields, volatile objects, compound literals and builtin
-  functions. Structures as parameters and results.
+- Bit-fields, volatile objects, compound literals and builtin functions. Structures as parameters
+  and results.
+
+## 2026-12-24 · Functions of the environment: events in every evaluation order
+
+Units that call functions without a definition are covered from Elab to the Asm of the compiler:
+`compileLinked_behaviors` (`LCC/Driver/Integration/ObjectTyped.lean`). If the elaborated unit has the
+typed behaviour (events t, result r) for a model X of the imported functions, and `compileLinked`
+returns p, then the converted unit in Csem and p in Asm have exactly the behaviour `.Terminates t r`.
+
+- All theorems about expressions, statements and calls now carry the events: `Runs ge r O s`
+  (`C2CTrace.lean`) says that every execution from s, after the events O, ends with the result and
+  the whole trace r. Reductions are silent. Only the external call emits something.
+- `Agrees X` (`C2CObjectFunction.lean`) is the premise about the environment: `external_call` of
+  `EF_external name sg` has exactly the effect of X where X is defined, and X respects renamed blocks
+  and unrelated memory (`Natural`, `Local` of lane typed). `Agrees.library` proves it for the
+  instance `Library.calls` of any library of decision trees, so nothing is assumed there.
+  `Agrees.none` needs no property of the instance and gives the earlier theorem.
+- Two unordered calls with events have no typed result, since each order prints another text:
+  `putchar('a') + putchar('b')` is rejected. Calls that only read (`strlen`) may stand in one
+  expression, also with one call that has events.
+- `runFun_quiet` (`C2CObjectQuiet.lean`): a run without external functions has no events.
+
+Tests: `tests/integration/ObjectLinked.lean`. The unchanged files 14, 27 and 30 have the results 0, 106
+and 20 and their texts.
+
+Csem casts exactly the declared parameters, as CompCert's rule `cast_arguments` does. A call
+`printf("%d", x)` with more arguments than parameters therefore has no behaviour in Csem, and
+`linkedConversion` refuses such units. Only variadic calls without further arguments are covered.
