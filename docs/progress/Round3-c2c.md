@@ -281,4 +281,21 @@ structures are a builtin), 41 47 (`__builtin_sqrt`). `openCheck` still covers th
 The compiler's helper functions such as `__compcert_i64_utod` are calls in the expanded program. Their
 meaning is the one that CompCert gives them by name (`Open.assist` in `External.lean`).
 
+### Recursion: correct, or out of stack
+
+`compileCode` is `compileStatic` without the bound on the stack (`codeCheck` instead of `staticCheck`), so it
+accepts recursive programs (08, 28, 60). `compileCode_behaviors`: either the only behaviour of the expanded
+program is `.Terminates t r`, or `t = t₁ ++ t₂` and `Open.Overflows … q' t₁`: after the events `t₁` the
+program starts a function whose frame does not leave 16 bytes of the 8 MiB. Which case holds is not decided
+statically. `openCheck` decides it by a run. For programs with any behaviour in `Csem`:
+`ExpandedCompiler.backward_or_overflows`. The proof is `star_run` in `Static/Overflow.lean`: the simulation
+goes on until a step needs more stack, and only the start of a function does (`usage_step`).
+
+### Structure parameters
+
+Csem copies a structure argument when the function starts, like the typed semantics (`bind_vars` in
+`C2CObjectFrame.lean`). The typed log of a call shows the bytes of the argument, so conflicts with other
+operands are refused. 11, 53, 77 and 78 pass `compileWide` and the run of `compileWideExpanded` now. Their
+expansion has copies of structures, which `staticCheck` and `codeCheck` refuse.
+
 Tests: `tests/integration/ObjectStatic.lean`.
