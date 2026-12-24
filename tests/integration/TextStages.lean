@@ -2,6 +2,7 @@
   Which stage of `translateText` refuses a C file, for the choice of what to
   extend next. Best compiled with tests/lean-native.sh.
   With SYSTEM_HEADERS=1 the headers are those of the installed system.
+  TEXT_FLAGS=-fstruct-passing sets this option for files without a line of flags.
   usage: TextStages.lean FILE.c...
   Stages: preprocessor, parser, driver, typing (the source semantics and the
   tree of the elaborator), transformations (the driver's C passes), conversion
@@ -18,6 +19,62 @@ def say (s : String) : IO Unit := do
   out.putStrLn s
   out.flush
 
+/-- Why the stage `typing` refuses a unit. `source`: the source semantics gives no
+    meaning to the top-level declaration at this line. `typed`: the typed semantics
+    gives none to this global of the elaborated program. `check`: both have one,
+    and the comparison of these objects fails. This is a diagnosis for the
+    tables of refusals, not a part of the checks. -/
+def why (src : List Cparser.definition) (p₀ : C.program) (temps : Bool) : String := Id.run do
+  let N := Cparser.ElabProof.Objects.numbered src p₀
+  let p := if temps then
+      match Cparser.CSemantics.Objects.names p₀ N with
+      | some M => Cparser.CSemantics.Objects.Temp.hide M p₀
+      | none => p₀
+    else p₀
+  let symbol (o : Cparser.ElabProof.Objects.Object) : String := match o.symbol with
+    | .file x => x
+    | .block f i => s!"{f}.{i}"
+  match Cparser.ElabProof.Objects.table src temps, Cparser.CSemantics.Objects.names p N,
+      Cparser.CSemantics.Objects.objects p with
+  | some T, some N', some os =>
+      let xs := Cparser.CSemantics.Objects.externals p os
+      let W : Cparser.ElabProof.Objects.World :=
+        ⟨N', N'.env, Cparser.ElabProof.Objects.unitLinks (T.objects ++ T.externals) (os ++ xs), temps⟩
+      let bad := ((T.objects ++ T.externals).zip (os ++ xs)).filterMap fun (a, b) =>
+        if (Cparser.ElabProof.Objects.checkObject W a b).isSome then none else some (symbol a)
+      let count := if T.objects.length == os.length && T.externals.length == xs.length then ""
+        else s!" {T.objects.length}+{T.externals.length} objects for {os.length}+{xs.length}"
+      return s!"check {String.intercalate " " (bad.take 4)}{count}"
+  | T, n, _ =>
+      if T.isNone then
+        let mut T' : Option Cparser.ElabProof.Objects.Table := some { scope := Cparser.ElabProof.Objects.builtinScope temps }
+        for d in src do
+          match T'.bind (·.item d) with
+          | some U => T' := some U
+          | none =>
+              return match d with
+                | .DECDEF (_, .Init_name (.Name x _ _ _) _ :: _) l => s!"source decl {x} {l.filename}:{l.lineno}"
+                | .DECDEF _ l => s!"source decl - {l.filename}:{l.lineno}"
+                | .FUNDEF _ (.Name x ..) _ _ l => s!"source fun {x} {l.filename}:{l.lineno}"
+                | _ => "source other"
+        return "source unit"
+      else if n.isNone then
+        let mut N' : Option Cparser.CSemantics.Objects.Names := some N
+        for g in p do
+          match N'.bind (·.add g) with
+          | some M => N' := some M
+          | none =>
+              return match g.gdesc with
+                | .Gdecl (.mk _ id _ _) => s!"typed decl {id.name}"
+                | .Gfundef f => s!"typed fun {f.fd_name.name}"
+                | .Gcompositedecl _ id _ => s!"typed tag {id.name}"
+                | .Gcompositedef _ id _ _ => s!"typed composite {id.name}"
+                | .Gtypedef id _ => s!"typed typedef {id.name}"
+                | .Genumdef id _ _ => s!"typed enum {id.name}"
+                | .Gpragma _ => "typed pragma"
+        return "typed names"
+      else return "typed objects"
+
 /-- The first stage that refuses. Units that call `malloc` have other checks (`heap`). -/
 def stage (opts : Pipeline.Options) (env : Cparser.Preprocess.Env) (path source candidate : String)
     (temps heap : Bool) : String := Id.run do
@@ -25,7 +82,8 @@ def stage (opts : Pipeline.Options) (env : Cparser.Preprocess.Env) (path source 
   let some text := Cparser.Preprocess.validate env source candidate | return "preprocessor"
   let .ok _ := Cparser.Parse.parse_string path text | return "parser"
   let some c := capture opts path candidate | return "driver"
-  let some _ := Source.scan L opts env path source candidate | return "typing"
+  let some _ := Source.scan L opts env path source candidate |
+    return s!"typing [{why c.parsed c.typed temps}]"
   unless unitPasses temps opts path c (!heap) do return "transformations"
   let xs := importsOf c.tr
   let tr := withImports c.tr xs
@@ -44,6 +102,11 @@ def stage (opts : Pipeline.Options) (env : Cparser.Preprocess.Env) (path source 
   unless boundedStack p stackLimit do return accepted ++ " without a bound on the stack"
   return accepted
 
+/-- How far a file got. -/
+def rank (s : String) : Nat :=
+  (["preprocessor", "parser", "driver", "typing", "transformations", "conversion", "compiler", "main",
+    "code", "calls", "expansion"].findIdx? fun p => s.startsWith p).getD 0
+
 def main (args : List String) : IO Unit := do
   let runtime := (← IO.getEnv "CCOMP_INCLUDE").getD "../runtime/include"
   let fixtures := "tests/preprocess/include"
@@ -56,27 +119,38 @@ def main (args : List String) : IO Unit := do
         ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1), ("WAVE_LEVEL", 4)]
       aliases := [("__COMPCERT_WCHAR_TYPE__", "int"), ("WAVE_NAME", "sol")]
       fuel := 1000000 }
+  let forced := ((← IO.getEnv "TEXT_FLAGS").getD "").splitOn " "
   for path in args do
     let name := (path.splitOn "/").getLast!
     let source ← Driver.Preprocess.readText path
+    let passing := source.startsWith "// FLAGS: -fstruct-passing\n" || forced.contains "-fstruct-passing"
     let flags : Clflags := if system then
         { option_std := "c11", stdlib_path := ((System.FilePath.mk runtime).parent.getD ".").toString
           prepro_options := ["-DWAVE_LEVEL=4", "-DWAVE_NAME=sol"].reverse
-          option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
+          option_fstruct_passing := passing
           option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
       else
       { use_standard_headers := false, option_std := "c11"
         prepro_options := ["-nostdinc", "-I" ++ fixtures, "-I" ++ runtime, "-DWAVE_LEVEL=4",
           "-DWAVE_NAME=sol"].reverse
-        option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
+        option_fstruct_passing := passing
         option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
-    let temps := flags.option_fstruct_passing
+    let passes := flags.option_fstruct_passing
     let env ← if system then Driver.Preprocess.environment Configuration.defaultConfig flags path source
       else pure small
     let cmd :: gcc := Frontend.preprocess_command Configuration.defaultConfig flags path
       | throw (IO.userError "empty preprocessing command")
     let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
-    let plain := stage { flags } env path source candidate temps false
-    if plain.startsWith "accepted" then say s!"{name} {plain}" else
-      let heap := stage { flags } env path source candidate temps true
-      say s!"{name} {if heap.startsWith "accepted" || heap == plain then heap else s!"{plain}, with malloc {heap}"}"
+    /- The semantics with temporary objects is that of units compiled with
+       -fstruct-passing. Without the option it is tried second: it also has
+       compound literals. -/
+    let both (temps : Bool) : String :=
+      let plain := stage { flags } env path source candidate temps false
+      if plain.startsWith "accepted" then plain else
+        let heap := stage { flags } env path source candidate temps true
+        if heap.startsWith "accepted" || heap == plain then heap else s!"{plain}, with malloc {heap}"
+    let first := both passes
+    if passes || first.startsWith "accepted" then say s!"{name} {first}" else
+      let second := both true
+      if second.startsWith "accepted" then say s!"{name} {second}, with temporary objects"
+      else say s!"{name} {if rank second > rank first then second else first}"
