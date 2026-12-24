@@ -20,6 +20,8 @@ structure Variant where
   type : C.typ
   atom : Ident
   fn : Ctypes.type
+  /-- The convention of the declared function. -/
+  cc : CallingConvention
 
 /-- The atoms of a unit. Its objects and functions are known by stamp. -/
 structure Table where
