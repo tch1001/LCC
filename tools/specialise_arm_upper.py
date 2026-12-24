@@ -96,9 +96,21 @@ MODULES = {
              "inject mi (Vptrofs i) (Vptrofs i) := .inject_int _"),
         ],
     },
-    "Memdata": {"source": "LCC/Common/Memdata.lean", "patch": "tools/arm_upper/Memdata.lean"},
-    "Memory": {"source": "LCC/Common/Memory.lean", "patch": "tools/arm_upper/Memory.lean",
-               "regexes": OFFSETS},
+    # Bytes and permissions do not depend on the target. The memory of the
+    # backend, LCC.Mem, has the same ones, which makes it easy to relate.
+    "Memdata": {
+        "source": "LCC/Common/Memdata.lean",
+        "imports": ["LCC.Common.Memdata"],
+        "drop": "size_chunk size_chunk_nat Quantity size_quantity_nat bytes_of_int int_of_bytes".split(),
+        "patch": "tools/arm_upper/Memdata.lean",
+    },
+    "Memory": {
+        "source": "LCC/Common/Memory.lean",
+        "imports": ["LCC.Common.Memory"],
+        "drop": "Permission perm_order perm_order_trans perm_order_dec PermKind".split(),
+        "patch": "tools/arm_upper/Memory.lean",
+        "regexes": OFFSETS,
+    },
     "Linking": {"source": "LCC/Common/Linking.lean"},
     "Globalenvs": {
         "source": "LCC/Common/Globalenvs.lean",
