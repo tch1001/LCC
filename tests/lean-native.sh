@@ -39,11 +39,13 @@ compile() {
 export -f compile
 xargs -P "${JOBS:-2}" -I{} bash -c 'compile "$1" "$2"' _ {} "$objects" < "$objects/modules"
 
-lake env lean -c "$output.c" "$test"
+lake env lean -R "$(dirname "$test")" -c "$output.c" "$test"
 sed "s|^|$objects/|; s|$|.o|" "$objects/modules" > "$objects/list"
 
 # Proofs import modules of Mathlib, whose code is not linked. Their
-# initializers do nothing here. A use of their code is an error of the linker.
+# initializers do nothing here. The compiler can share specialized functions
+# with these modules, whose code is copied. Any other use of their code is an
+# error of the linker.
 python3 -I - "$output.c" "$objects/modules" > "$output.stubs.c" <<'PY'
 import re, sys
 files = [sys.argv[1]] + ['.lake/build/ir/' + m.strip().replace('.', '/') + '.c' for m in open(sys.argv[2])]
@@ -55,4 +57,23 @@ for n in sorted(names):
     if not re.match(r'initialize_(LCC_|Init|Std|Lean)', n):
         print('LEAN_EXPORT lean_object* %s(uint8_t builtin) { return initialize_Std(builtin); }' % n)
 PY
-lake env leanc -o "$output" "$output.c" "$output.stubs.c" "@$objects/list"
+link() { lake env leanc -o "$output" "$output.c" "$output.stubs.c" "@$objects/list"; }
+for _ in 1 2 3 4; do
+  if link 2> "$output.log"; then exit 0; fi
+  python3 -I - "$output.log" >> "$output.stubs.c" <<'PY' || break
+import glob, re, sys
+missing = set(re.findall(r'undefined symbol: (lp_(?:mathlib|batteries)_\w*___at___\w+)', open(sys.argv[1]).read()))
+if not missing: sys.exit(1)
+for f in glob.iglob('.lake/packages/*/.lake/build/ir/**/*.c', recursive=True):
+    text = open(f).read()
+    for n in sorted(missing):
+        d = re.search(r'^LEAN_EXPORT [\w*]+ %s\([^;{}]*\)\{.*?^\}\n(?=LEAN_EXPORT|static|lean_object)' % n, text, re.M | re.S)
+        if d:
+            for callee in sorted(set(re.findall(r'\b(?:lp|lean)_\w+', d[0])) - {n}):
+                print(*re.findall(r'^(?:LEAN_EXPORT )?[\w*]+ %s\([^;{}]*\);' % callee, text, re.M)[:1])
+            print(d[0])
+            missing.remove(n)
+    if not missing: break
+PY
+done
+link

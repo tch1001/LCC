@@ -6,7 +6,7 @@
   program. The result differs from the compiler's code for the unit itself
   only in the names at these calls, which `compileWide` checks.
 -/
-import LCC.Driver.Integration.ObjectTyped
+import LCC.Driver.Integration.ObjectResults
 import LCC.Cfrontend.C2CObjectImports
 import LCC.X86.AsmexpandProof.OpenCheck
 import LCC.Cparser.ObjectConsole
@@ -73,20 +73,21 @@ variable {opts : Pipeline.Options} {name text : String} {c : Capture}
 /-- All static checks of a unit whose calls may have arguments beyond the
     parameters. The results are the compiler's Asm for the unit with its
     imports, whose behaviour is proved, and its Asm for the unit itself.
-    The second is the first with the imports taken back. -/
-def compileWide (opts : Pipeline.Options) (name : String) (c : Capture) :
+    The second is the first with the imports taken back. With `temps`,
+    functions of the unit can return structures. -/
+def compileWide (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false) :
     Option (Asm.program × Asm.program) :=
   let xs := importsOf c.tr
   let tr := withImports c.tr xs
-  if objectPasses opts name c && wideUnit c.tr.c2cState c.tr.cAst xs tr.csyntax then
+  if unitPasses temps opts name c && wideUnit c.tr.c2cState c.tr.cAst xs tr.csyntax then
     match traceResult opts tr, traceResult opts c.tr with
     | .ok p', .ok p =>
       if restore (baseAtom c.tr.c2cState c.tr.cAst) xs p' = p then some (p', p) else none
     | _, _ => none
   else none
 
-theorem compileWide_iff {p' p : Asm.program} :
-    compileWide opts name c = some (p', p) ↔ objectPasses opts name c ∧
+theorem compileWide_iff {p' p : Asm.program} {temps : Bool} :
+    compileWide opts name c temps = some (p', p) ↔ unitPasses temps opts name c ∧
       wideUnit c.tr.c2cState c.tr.cAst (importsOf c.tr) (withImports c.tr (importsOf c.tr)).csyntax ∧
       traceResult opts (withImports c.tr (importsOf c.tr)) = .ok p' ∧ traceResult opts c.tr = .ok p ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) p' = p := by
@@ -125,15 +126,16 @@ theorem traceResult_behaviors [ExternalCalls] {tr : Translation} {p : Asm.progra
     the compiler have exactly the typed events and result. The compiler's
     Asm for the unit itself is the same code, with the declared names. -/
 theorem compileWide_behaviors [ExternalCalls] (h : Execution opts name text c) {X : Objects.Model}
-    (hX : Agrees X) (hP : Plain X) {t : Trace} {r : Int32} (run : Objects.Behaves X c.typed t r)
-    {p' p : Asm.program} (compiled : compileWide opts name c = some (p', p)) :
+    (hX : Agrees X) (hP : Plain X) {temps : Bool} {t : Trace} {r : Int32}
+    (run : UnitBehaves temps X c.typed t r)
+    {p' p : Asm.program} (compiled : compileWide opts name c temps = some (p', p)) :
     traceResult opts c.tr = .ok p ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) p' = p ∧
       (∀ b, ProgramBehaves (Csem.semantics (withImports c.tr (importsOf c.tr)).csyntax) b ↔
         b = .Terminates t r) ∧
       ∀ b, ProgramBehaves (Asm.semantics p') b ↔ b = .Terminates t r := by
   obtain ⟨passes, unit, h₁, h₂, h₃⟩ := compileWide_iff.mp compiled
-  have csem := wideUnit_behaviors unit hX (.inr hP) (h.object_linked passes hX.natural run)
+  have csem := wideUnit_behaviors unit hX (.inr hP) (h.unit_linked passes hX.natural run)
   exact ⟨h₂, h₃, csem, traceResult_behaviors h₁ csem⟩
 
 /-! ## Models that do not look at declared types -/
@@ -196,9 +198,9 @@ theorem honest_console : Honest CSemantics.Objects.Console.library := by
     the first one before and after the expansion, with the external
     functions of the library `L`. -/
 def compileWideExpanded (L : CSemantics.Objects.Library) (opts : Pipeline.Options) (name : String)
-    (c : Capture) (fuel : Nat) : Option (Asm.program × Asm.program) :=
+    (c : Capture) (fuel : Nat) (temps : Bool := false) : Option (Asm.program × Asm.program) :=
   if opts.flags.option_g then none else
-  match compileWide opts name c with
+  match compileWide opts name c temps with
   | none => none
   | some (p', p) =>
     match expand opts (withImports c.tr (importsOf c.tr)) p', expand opts c.tr p with
@@ -213,8 +215,9 @@ def compileWideExpanded (L : CSemantics.Objects.Library) (opts : Pipeline.Option
     an import for each kind of call. The only behaviour of `q'` is the
     typed one, when the external functions are those of the library. -/
 theorem compileWideExpanded_behaviors {L : CSemantics.Objects.Library} (h : Execution opts name text c)
-    (hL : Honest L) (hP : Plain L.model) {t : Trace} {r : Int32} (run : Objects.Behaves L.model c.typed t r) {fuel : Nat}
-    {q' q : Asm.program} (compiled : compileWideExpanded L opts name c fuel = some (q', q)) :
+    (hL : Honest L) (hP : Plain L.model) {temps : Bool} {t : Trace} {r : Int32}
+    (run : UnitBehaves temps L.model c.typed t r) {fuel : Nat} {q' q : Asm.program}
+    (compiled : compileWideExpanded L opts name c fuel temps = some (q', q)) :
     ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
       ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q') b ↔

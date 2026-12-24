@@ -32,17 +32,18 @@ def main : List String → IO Unit
       { headers, predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1),
           ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1)]
         aliases := [("__COMPCERT_WCHAR_TYPE__", "int")] }
-    let flags : Clflags :=
-      { use_standard_headers := false, option_std := "c11"
-        prepro_options := ["-nostdinc", "-I" ++ fixtures, "-I" ++ runtime].reverse }
     for (path, image) in pairs (args.filter (· != "-damage")) do
+      let source ← IO.FS.readFile path
+      let flags : Clflags :=
+        { use_standard_headers := false, option_std := "c11"
+          prepro_options := ["-nostdinc", "-I" ++ fixtures, "-I" ++ runtime].reverse
+          option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n" }
       let cmd :: gcc := Frontend.preprocess_command Configuration.defaultConfig flags path
         | throw (IO.userError "empty preprocessing command")
-      let source ← IO.FS.readFile path
       let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
       let exe ← IO.FS.readBinFile image
-      let check (exe : ByteArray) := Source.compileImage Cparser.CSemantics.Objects.Console.library { flags }
-        256 200000 env path source candidate exe
+      let check (exe : ByteArray) := Source.compileImage console { flags }
+        256 200000 env path source candidate exe flags.option_fstruct_passing
       match check exe with
       | none => IO.println s!"{path} {image} refused"
       | some (i, r, t, _) =>
