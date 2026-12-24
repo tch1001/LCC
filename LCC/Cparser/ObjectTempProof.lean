@@ -9,7 +9,7 @@ namespace LCC.Cparser.CSemantics.Objects.Temp
 open Mem (perm valid_block)
 open Scalars (Fits)
 
-variable {X : Model} {N N₀ : Names} {base : Nat} {p : C.program} {os : List Object}
+variable {X : Model} {N N₀ : Names} {base : Plan} {p : C.program} {os : List Object}
 
 /-! ## The normal form of a unit -/
 
@@ -255,7 +255,7 @@ theorem runLinkedMain_iff {n : Nat} {I : Linked} {f : C.fundef} {r : Int32} {t :
     rw [h]; rfl
 
 /-- The normal form does what the unit does, at any larger budget. -/
-theorem lower_runLinked (hX : X.Natural) (hN : names p N₀ = some N) (ho : objects p = some os)
+theorem lower_runLinked (hX : X.Natural) (hl : base.late = true → X.Local) (hN : names p N₀ = some N) (ho : objects p = some os)
     (hf : fits N base p os) {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace}
     (h : runHidden X n p N₀ = some r) : Objects.runLinked X n' (lowerProgram N base p) N₀ = some r := by
   simp only [fits, Bool.and_eq_true, beq_iff_eq] at hf
@@ -268,7 +268,7 @@ theorem lower_runLinked (hX : X.Natural) (hN : names p N₀ = some N) (ho : obje
   simp only [link, hN, ho, Option.bind_eq_bind, Option.bind_some] at hI
   obtain ⟨⟨gs, Λ, m⟩, hpl, hI⟩ := Option.bind_eq_some_iff.mp hI
   cases hI
-  obtain ⟨bs, ⟨w, hl, hr, hb⟩, hg, hs, hc⟩ := place_steady hpl
+  obtain ⟨bs, ⟨w, hw, hr, hb⟩, hg, hs, hc⟩ := place_steady hpl
   have hΛ : LayoutRel w Λ Λ := layout_self (fun i b h => hb b (hs i b h)) (fun c b h => hb b (hc c b h))
   have hfun : ∀ f ∈ functions p, placed N base f := List.all_eq_true.mp hplaced
   have hsym : ∀ i b, Λ.symbol i = some b → i < base := fun i b h => by
@@ -286,6 +286,14 @@ theorem lower_runLinked (hX : X.Natural) (hN : names p N₀ = some N) (ho : obje
       · exact absurd h (imported_defined _ p _ f)
       · obtain ⟨_, _, h⟩ := builtins_external _ _ _ h
         cases h
+  have hflat : ∀ b f, calleeAt (gs.zip ((os ++ externals p os).map (lowerObject N base))) b = some (.defined f) →
+      nested f.fd_body = [] := by
+    intro b f h
+    rw [callee_lower] at h
+    obtain ⟨c, _, hc⟩ := Option.map_eq_some_iff.mp h
+    cases c with
+    | defined g => cases hc; exact lower_nested
+    | external => cases hc
   refine runLinked_iff.mpr ⟨⟨N, Λ, calleeAt (gs.zip ((os ++ externals p os).map (lowerObject N base))), m⟩,
     lower N base f, ?_, by rw [lower_mains, hmain]; rfl, ?_⟩
   · simp only [link, lower_names, hN, lower_objects p ho, Option.bind_eq_bind, Option.bind_some,
@@ -295,7 +303,7 @@ theorem lower_runLinked (hX : X.Natural) (hN : names p N₀ = some N) (ho : obje
     obtain ⟨m', L, h₁, rfl⟩ := runLinkedMain_iff.mp h
     have hf : f ∈ functions p := (List.mem_filter.mp (show f ∈ mains p by rw [hmain]; simp)).1
     obtain ⟨⟨v, m₂, L'⟩, h', u, _, _, _, hL, hv⟩ := runFun_pass (base := base)
-      (callWith_pass hX hcode hΛ hsym hn) hΛ hsym (hfun f hf) hn (vs := []) (vs' := []) .nil _ (hl ▸ h₁)
+      (callWith_pass hX hl hcode hΛ hsym hflat hn) (fun h => callWith_local (hl h) hflat _) hΛ hsym (hfun f hf) hn (vs := []) (vs' := []) .nil _ (hw ▸ h₁)
     rw [hr] at h'
     cases hv
     exact Objects.runLinkedMain_iff.mpr ⟨m₂, L', h', hL.events⟩
@@ -304,9 +312,9 @@ theorem lower_runLinked (hX : X.Natural) (hN : names p N₀ = some N) (ho : obje
 
 /-- A defined run of the unit from Elab is the run of the unit after the
     passes: the same value and the same events, at the same or any larger
-    budget. -/
-theorem validate_runLinked (hX : X.Natural) {p q : C.program} {N₀ : Names} (hc : validate p q N₀)
-    {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace} (h : runLinked X n p N₀ = some r) :
+    budget. With `late`, the external functions have to be local. -/
+theorem validateLate_runLinked (hX : X.Natural) {late : Bool} (hl : late = true → X.Local) {p q : C.program}
+    {N₀ : Names} (hc : validate p q N₀ late) {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace} (h : runLinked X n p N₀ = some r) :
     Objects.runLinked X n' q N₀ = some r := by
   unfold validate at hc
   split at hc
@@ -317,13 +325,25 @@ theorem validate_runLinked (hX : X.Natural) {p q : C.program} {N₀ : Names} (hc
   obtain ⟨os, ho, hs⟩ := Option.bind_eq_some_iff.mp hs
   obtain ⟨_, hf, hs⟩ := Option.bind_eq_some_iff.mp hs
   cases hs
-  have hf : fits M (top (hide N p)) (hide N p) os := by
-    cases hg : fits M (top (hide N p)) (hide N p) os with
+  have hf : fits M ⟨top (hide N p), late⟩ (hide N p) os := by
+    cases hg : fits M ⟨top (hide N p), late⟩ (hide N p) os with
     | true => rfl
     | false => simp [hg, guard] at hf
   obtain ⟨N', hN', h⟩ := Option.bind_eq_some_iff.mp h
   rw [hN] at hN'; cases hN'
-  exact Objects.validate_runLinked hX hc (Nat.le_refl _) (lower_runLinked hX hM ho hf hn h)
+  exact Objects.validate_runLinked hX hc (Nat.le_refl _) (lower_runLinked hX hl hM ho hf hn h)
+
+/-- The same without a condition on the external functions but `Natural`. -/
+theorem validate_runLinked (hX : X.Natural) {p q : C.program} {N₀ : Names} (hc : validate p q N₀)
+    {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace} (h : runLinked X n p N₀ = some r) :
+    Objects.runLinked X n' q N₀ = some r :=
+  validateLate_runLinked (late := false) hX (fun h => by cases h) hc hn h
+
+theorem validateLate_behaves (hX : X.Natural) {late : Bool} (hl : late = true → X.Local) {p q : C.program}
+    {N₀ : Names} (hc : validate p q N₀ late) {t : Trace} {r : Int32} (h : Behaves X p t r N₀) :
+    Objects.Behaves X q t r N₀ :=
+  let ⟨n, h⟩ := h
+  ⟨n, validateLate_runLinked hX hl hc (Nat.le_refl n) h⟩
 
 theorem validate_behaves (hX : X.Natural) {p q : C.program} {N₀ : Names} (hc : validate p q N₀)
     {t : Trace} {r : Int32} (h : Behaves X p t r N₀) : Objects.Behaves X q t r N₀ :=

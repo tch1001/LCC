@@ -11,12 +11,18 @@ open Mem (perm valid_block)
 open Ctypes (access_mode)
 open Scalars (Fits)
 
-variable {E S T U : Block → Prop} {X Y : Log} {w u : World} {Γ Γ' : Ctx} {base k : Nat} {σ : C.ident}
+variable {E S T U : Block → Prop} {X Y : Log} {w u : World} {Γ Γ' : Ctx} {base : Plan} {k : Nat} {σ : C.ident}
 
 /-! ## The object -/
 
 @[simp] theorem into_etyp : ∀ e : C.exp, (into σ e).etyp = e.etyp
   | .mk d t => by cases d <;> rfl
+
+theorem into_reading {σ : C.ident} : ∀ {e : C.exp}, reading (into σ e) = reading e
+  | .mk (.EVar _) _ | .mk (.EConst _) _ | .mk (.ESizeof _) _ | .mk (.EAlignof _) _ | .mk (.ECall _ _) _
+  | .mk (.ECompound _ _) _ | .mk (.EConditional _ _ _) _ => by simp only [into, reading]
+  | .mk (.EUnop _ e) _ | .mk (.ECast _ e) _ => by simp only [into, reading, into_reading]
+  | .mk (.EBinop _ a b _) _ => by simp only [into, reading, into_reading]
 
 theorem fixed_into : ∀ {e : C.exp}, fixed (into σ e) = fixed e
   | .mk (.EUnop op e) t => by
