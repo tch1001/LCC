@@ -108,6 +108,8 @@ inductive Op where
       at a fixed distance. Immediates which need more than 32 bits are there. -/
   | constant (kind : Option Alu) (dst : Reg) (disp : Int)
   | vector (k : Vector)
+  /-- MOVSB, MOVSW and MOVSL, also with REP. -/
+  | movs (rep : Bool) (n : Size)
   | jmp (cc : Option Nat) (disp : Int)
   | call (disp : Int)
   | callReg (src : Reg)
@@ -404,11 +406,14 @@ def decode : Parse Instruction := do
     return ⟨j+1+n,.lea32 r a⟩
   if b = 0x66 ∨ b = 0xf2 ∨ b = 0xf3 then
     let r ← octet 1
-    let hasRex := 0x40 ≤ r ∧ r < 0x50
+    let hasRex := decide (0x40 ≤ r ∧ r < 0x50)
     let j := if hasRex then 2 else 1
     let rex := if hasRex then r % 16 else 0
     let op ← octet j
     if op = 0x0f then decodeVector b (j+1) rex
+    else if op = 0xa5 ∨ op = 0xa4 then
+      need (hasRex = false ∧ (b = 0xf3 ∨ (b = 0x66 ∧ op = 0xa5)))
+      return ⟨2,.movs (decide (b = 0xf3)) (if b = 0x66 then .b2 else if op = 0xa5 then .b4 else .b1)⟩
     else
       -- Among the others only a 16-bit store has an operand-size override.
       need (b = 0x66 ∧ op = 0x89 ∧ rex < 8)
@@ -429,6 +434,9 @@ def decode : Parse Instruction := do
   if op = 0xc3 then
     need (hasRex = false)
     return ⟨1,.ret⟩
+  if op = 0xa4 then
+    need (hasRex = false)
+    return ⟨1,.movs false .b1⟩
   if op = 0x99 then return ⟨i+1,.extend wide⟩
   if 0xb8 ≤ op ∧ op < 0xc0 then
     let w := if wide then 8 else 4

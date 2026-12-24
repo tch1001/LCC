@@ -315,6 +315,25 @@ theorem Facts.argument_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
 
 /-! ## Stores -/
 
+/-- Corresponding cells and bytes at one backed position. -/
+theorem written_put {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm cs ys} {j : Nat}
+    (mem : MemRel E.w m mm) (bounded : Bounded m E.w.stk) (data : Data E.w m mm) (outside : E.Outside mm)
+    (le : cs.length ≤ j) (hd : j ≤ E.w.depth) (hv : Matched (MRel E.w) cs ys)
+    (hst : Put m E.w.stk (POfs.unsigned (ofs (j : Int))) cs m') :
+    MemRel E.w m' (write mm (E.w.top - j) ys) ∧ Bounded m' E.w.stk ∧
+      Data E.w m' (write mm (E.w.top - j) ys) ∧ E.Outside (write mm (E.w.top - j) ys) ∧
+      ∀ e, e + cs.length ≤ j → Above E m m' mm (write mm (E.w.top - j) ys) e := by
+  have := good.fits.room
+  have len := hv.1
+  have ha := stack_addr good.fits (k := (j : Int)) (n := cs.length) (by omega) (by omega)
+  rw [show ((E.w.top : Int) - (j : Int)).toNat = E.w.top - j by omega] at ha
+  refine ⟨mem.put good.fits good.fits.solid hst hv ha,bounded.put hst,
+    data.put good.fits good.fits.solid hst len ha (.inr good.fits.own),?_,
+    fun e he => .put good.fits hst rfl len.symm hd he⟩
+  intro a ha hf
+  rw [write_other (by omega)]
+  exact outside a ha hf
+
 /-- Corresponding stores at one backed position. -/
 theorem written {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm ch v x} {j : Nat}
     (mem : MemRel E.w m mm) (bounded : Bounded m E.w.stk) (data : Data E.w m mm) (outside : E.Outside mm)
@@ -323,16 +342,9 @@ theorem written {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm ch
     MemRel E.w m' (write mm (E.w.top - j) (digits (width ch) x.toNat)) ∧ Bounded m' E.w.stk ∧
       Data E.w m' (write mm (E.w.top - j) (digits (width ch) x.toNat)) ∧ E.Outside (write mm (E.w.top - j) (digits (width ch) x.toNat)) ∧
       ∀ e, e + width ch ≤ j → Above E m m' mm (write mm (E.w.top - j) (digits (width ch) x.toNat)) e := by
-  have := good.fits.room
-  have ha := stack_addr good.fits (k := (j : Int)) (n := width ch) (by omega) (by omega)
-  rw [show ((E.w.top : Int) - (j : Int)).toNat = E.w.top - j by omega] at ha
-  refine ⟨?_,bounded.store hst,data.store good.fits good.fits.solid hc hst hv ha (.inr (.inr good.fits.own)),?_,
-    fun e he => .store good.fits hst hc.chunk (digits_length ..) hd he⟩
-  · have := mem.stack_store good.fits hc (k := (j : Int)) (by omega) (by omega) hv hst
-    rwa [position_toNat good.fits hd] at this
-  · intro a ha hf
-    rw [write_other (by rw [digits_length]; omega)]
-    exact outside a ha hf
+  have len : (encode_val ch v).length = width ch := by rw [encode_val_length, hc.size]
+  have := written_put good mem bounded data outside (by rw [len]; exact le) hd (encoded_cells hc hv) (storev_put hst)
+  rwa [len] at this
 
 /-- A pointer stored with a 64-bit chunk is read back. -/
 theorem reload {m m' : LCC.Mem} {b b' : LCC.Block} {o o' : Ptrofs}
@@ -600,7 +612,7 @@ theorem Facts.data_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
   obtain ⟨b,o,rfl,hp⟩ := known_target h.data hcl hst
   obtain ⟨w1,w2,hb,a,n,hpl,lo,hi⟩ := h.data.write good.fits h.mem hc hp ha hv source hst
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
-  obtain ⟨above,fr⟩ := Above.data (mm := s.mem) (xs := digits (width ch) y.toNat) good.fits hst hb hpl
+  obtain ⟨above,fr⟩ := Above.data (mm := s.mem) (xs := digits (width ch) y.toNat) good.fits (storev_put hst) hb hpl
     lo hi (digits_length ..)
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq hop,
     (Facts.fresh (A := A) (e := e) (cs := cs) ?_ clear_flags).arrive next⟩

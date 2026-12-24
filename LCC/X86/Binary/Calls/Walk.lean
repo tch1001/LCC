@@ -103,6 +103,8 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
     exact lift (h.readAny_step good formed (fair checked) form place code sp next hx choices)
   | writeAny checked form place code next =>
     exact lift (h.writeAny_step good len formed deep (fair checked) form place code next hx choices)
+  | string checked form code count next =>
+    exact lift (h.string_step good len formed deep (fair checked) form code count next hx choices)
   | loadV form code place next => exact lift (h.loadV_step good formed form code place next hx choices)
   | storeV form code place source next =>
     exact lift (h.storeV_step good formed form code place source next hx choices)
