@@ -9,8 +9,7 @@
 #
 # The default is tests/aarch64-executable. The programs in its directory `long`
 # are compiled with `Source.translateExecutable`, without a run of the source,
-# so that nobody knows their output before. STATIC=1 does this for all. The text that is compiled includes
-# the file, and calls `exit` with the result of its main function.
+# so that nobody knows their output before. STATIC=1 does this for all.
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 run=${RUN:-$repo/.lake/build/bin/aarch64-source}
@@ -28,21 +27,10 @@ for file in "$@"; do
   rm -rf "$dir" "$work/$name".*
   mkdir -p "$dir"
   cp "$file" "$dir/program.c"
-  cat > "$dir/start.c" <<'EOF'
-void exit(int status);
-#define main program
-#include "program.c"
-#undef main
-int main(void)
-{
-  exit(program());
-  return 0;
-}
-EOF
   static=
   case ${STATIC:-0}$file in 0*/long/*|1*) static=--static ;; esac
   # shellcheck disable=SC2046
-  timeout "${TIMEOUT:-900}" "$run" linux "$dir/start.c" --elf "$work/$name.elf" $static -I "$dir" \
+  timeout "${TIMEOUT:-900}" "$run" linux "$dir/program.c" --elf "$work/$name.elf" $static -I "$dir" \
     $(sed -n '1s|^// FLAGS: *||p' "$file") > "$work/$name.out" 2> "$dir/verdict"
   status=$?
   verdict=$(tail -n 1 "$dir/verdict")

@@ -8,7 +8,8 @@ For each program WORK_DIR has NAME.elf, NAME.stack with the bytes of stack it
 was compiled for, perhaps NAME.in with its input, and perhaps NAME.out and
 NAME.status with the output and the exit status that are proved for the file.
 The process is set up as Linux does it: segments with their permissions,
-registers zero, the stack pointer below the arguments. Exactly the stated
+the stack pointer below the arguments. The other registers contain garbage,
+which a program may not notice. Exactly the stated
 amount of stack is there. The only system calls are write, read and
 exit_group.
 """
@@ -20,7 +21,7 @@ import sys
 
 from unicorn import (UC_ARCH_ARM64, UC_HOOK_INTR, UC_MODE_ARM, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, Uc, UcError)
 from unicorn.arm64_const import (UC_ARM64_REG_CPACR_EL1, UC_ARM64_REG_PC, UC_ARM64_REG_SP, UC_ARM64_REG_X0,
-                                 UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X8)
+                                 UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X8, UC_ARM64_REG_X29, UC_ARM64_REG_X30)
 
 PAGE = 4096
 TOP = 0x7FF0000000
@@ -48,6 +49,8 @@ def process(image, stack, data, limit):
     uc.mem_map(TOP - stack, stack + PAGE, UC_PROT_READ | UC_PROT_WRITE)
     uc.mem_write(TOP, struct.pack("<QQQQQ", 1, TOP + 0x800, 0, 0, 0))
     uc.reg_write(UC_ARM64_REG_SP, TOP)
+    for k, r in enumerate([*range(UC_ARM64_REG_X0, UC_ARM64_REG_X0 + 29), UC_ARM64_REG_X29, UC_ARM64_REG_X30]):
+        uc.reg_write(r, 0x5ED5C0DE00000001 + 0x1111 * k)
     out, state = bytearray(), {"status": None, "read": 0, "error": None}
 
     def service(uc, number, _):

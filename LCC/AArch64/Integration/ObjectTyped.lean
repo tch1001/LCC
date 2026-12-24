@@ -40,7 +40,7 @@ theorem Execution.parse (h : Execution opts name text c) :
 /-! ## From Csem to expanded assembly -/
 
 /-- `beh` is the one behavior of the program at the three levels. -/
-structure Levels [ExternalCalls] (o : Pipeline.Options) (s : Pipeline.Source) (N : Int)
+structure Levels [Caller] [ExternalCalls] (o : Pipeline.Options) (s : Pipeline.Source) (N : Int)
     (beh : ProgramBehavior) (q : Asm.Program) : Prop where
   csem : ∀ b, ProgramBehaves (Csem.semantics s.program) b ↔ b = beh
   asm : ∃ p, Pipeline.compile o s = .ok p ∧ Expand.expand_program o.abi p = .ok q ∧
@@ -48,7 +48,7 @@ structure Levels [ExternalCalls] (o : Pipeline.Options) (s : Pipeline.Source) (N
   expanded : ∀ rel b, ProgramBehaves (Expanded.semantics o.abi rel N q) b ↔ b = beh
 
 /-- A program with one behavior keeps it. -/
-theorem levels [ExternalCalls] {o : Pipeline.Options} {s : Pipeline.Source}
+theorem levels [Caller] [ExternalCalls] {o : Pipeline.Options} {s : Pipeline.Source}
     (defined : not_wrong beh) (csem : ∀ b, ProgramBehaves (Csem.semantics s.program) b ↔ b = beh)
     (compiled : Pipeline.expanded o s N = .ok q) : Levels o s N beh q := by
   obtain ⟨p, before, expansion⟩ := Pipeline.expanded_inv compiled

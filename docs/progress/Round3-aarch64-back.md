@@ -4,8 +4,8 @@ Branch `round3/aarch64-back`. New modules in `LCC/AArch64`, on top of the lane `
 
 The verified AArch64 range now ends at a Linux process: C (or, with the front end of `aarch64-front`,
 the raw source text), CompCert's passes, expansion of all pseudo-instructions, branch relaxation,
-encoding, layout, and a static ELF file whose process makes its system calls itself. No assembler,
-linker, C library or start-up code takes part. The sections go from top to bottom: expanded assembly,
+encoding, layout, and a static ELF file whose process makes its system calls itself, from the entry point
+to `exit_group`. No assembler, linker, C library or foreign start-up code takes part. The sections go from top to bottom: expanded assembly,
 machine words, processes and files.
 
 ## Expanded assembly
@@ -77,7 +77,9 @@ A simulation from arbitrary unexpanded `Asm` to expanded code is false:
 
 The proof therefore goes from Mach to expanded code, with return addresses of expanded code
 and an undefined caller stack pointer for `main` (`Mach.Origin`, a class whose default
-instance is the null pointer that all earlier theorems use). It reuses the per-instruction
+instance is the null pointer that all earlier theorems use). The address to which `main` returns is a parameter too
+(`Caller`; 0 by default). In CompCert it is the null pointer. For the program it is a number, as no part of the
+program is there. It reuses the per-instruction
 theorems of `Asmgen` by replaying them on the target registers.
 
 ## Machine words
@@ -112,11 +114,16 @@ with CompCert's passes from C:
   only partner is the kernel (`Kernel`: `write` and `read` of one byte, `exit_group`).
 - `Machine/Elf.lean` writes a static ELF file for Linux. The writer is not trusted: `write` reads its result back and
   compares it with the loaded program. `Elf.Started f N s` says what Linux does with a file: segments in memory with
-  their rights, zeros in other registers, `N` bytes of stack below a 16-aligned stack pointer.
-- `Executable.transf_c_executable` compiles CompCert C to such a file. `executable_correct` (backward simulation between
-  the C program and every process started from the file), `executable_refines`, `executable_run` (for programs that end
-  with `exit`) and `executable_safe` (the process of a program without undefined behavior never faults) have no
-  premise except the stack bound when the check is off.
+  their rights and `N` bytes of stack below a 16-aligned stack pointer. Nothing is assumed of the other registers.
+- `Machine/Ending.lean`: `running` is a process as Linux runs it, which ends with `exit_group`. `ending L` is the semantics
+  `L` with `exit` as the end of the execution (for CompCert `exit` is an external function that returns) and one byte as
+  the status. `running_backward` turns a simulation up to the return of `main` into one of the whole process.
+- The file starts with `bl main; mov x8, #94; svc #0` (`Elf.startWords`). `Elf.started_launch` and `Elf.returned` prove that this
+  calls `main` with an address outside the program in X30, and ends the process with the result of `main`.
+- `Executable.transf_c_executable` compiles CompCert C to such a file. `executable_correct` is a backward simulation between
+  `ending (Csem.semantics p)` and `running` for every process started from the file; `executable_refines` says the same of
+  behaviors, `executable_run` of an unfinished execution, and by `executable_safe` the process of a program without undefined
+  behavior never faults. There is no premise except the stack bound when the check is off.
 - `Integration/SourceExecutable.lean` (lane `aarch64-front`, on top of this) starts from the raw source text:
   `compileExecutable_correct` gives the bytes that the process writes and its status.
 
@@ -132,7 +139,6 @@ single encodings with LLVM's.
   stay volatile in all passes, and `hosted_correct` relates the process to `Csem.semantics (hosted p)`. Not proved: that
   each behavior of `hosted p` is one of `p` without the volatile events. This needs a condition on `p`, since CompCert does not
   check the bounds of an access to a volatile variable: `(&v)[100]` is an event there and another variable on the machine.
-- **`main` must call `exit`.** A return leads to address 0, the end of the model; a real process faults there.
 - Annotations, inline assembly, `CMN` with a register and block sizes for which a branch or an address does not
   fit its field are refused.
 - `Faithful` cannot hold for a library function whose events tell an address from the integer with the same bits,
@@ -148,7 +154,7 @@ single encodings with LLVM's.
 
 | check | result |
 |---|---|
-| `tests/aarch64-elf.sh`: `tests/c` and `tests/aarch64-elf` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel | 89 programs: 85 compiled (12 of them without a static stack bound), 77 agree with gcc, 5 with CompCert for x86-64, 3 differ; 4 refused |
+| `tests/aarch64-elf.sh`: `tests/c` and `tests/aarch64-elf` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel and garbage in all registers but SP; `main` returns or calls `exit` | 89 programs: 85 compiled (12 of them without a static stack bound), 77 agree with gcc, 5 with CompCert for x86-64, 3 differ; 4 refused |
 | `tests/aarch64-executable.sh`: the same from raw text with a proved output | 8 programs accepted (lane `aarch64-front` added 3), all agree |
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
 | `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |

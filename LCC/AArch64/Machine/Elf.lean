@@ -4,8 +4,8 @@
   `write` puts a loaded program into an executable file: one segment with
   headers, code and constants, one with the variables. `parse` reads the
   headers as the kernel does. `Started` describes the state in which Linux
-  starts a process: segments in memory, control at the entry point, general
-  registers zero, and an aligned stack pointer above the program. `zones` are
+  starts a process: segments in memory, control at the entry point, and an
+  aligned stack pointer above the program. `zones` are
   the rights of the process: those of the segments, and the stack.
 
   In front of the program there is start-up code, which calls `main` and
@@ -88,7 +88,6 @@ def zones (f : ByteArray) (size : Nat) (sp : Address) : Zones where
 structure Started (f : ByteArray) (size : Nat) (s : MState) : Prop where
   loaded : ∃ e, parse f = some e ∧ s.pc = BitVec.ofNat 64 e.entry ∧ ∀ g ∈ e.segments,
     g.address + g.size + size ≤ s.sp.toNat ∧ ∀ (x : Address) b, g.byte f x.toNat = some b → s.mem x = b
-  registers : ∀ r, s.x r = 0
   aligned : s.sp.toNat % 16 = 0
 
 /-! ## Writing -/
@@ -200,7 +199,7 @@ theorem started_stub (h : write r = some f) (started : Started f size s) :
     s.pc = BitVec.ofNat 64 entryPoint ∧ Stub (zones f size s.sp) s.mem s.pc (startWords s.pc r.start.pc) ∧
       target s.pc (((r.start.pc - s.pc) >>> 2).setWidth 26) = r.start.pc ∧ r.start.pc ≠ s.pc + 4 ∧ entryPoint + 12 ≤ r.lo := by
   have ok := write_ok h
-  obtain ⟨⟨e, he, pc, segments⟩, -, -⟩ := started
+  obtain ⟨⟨e, he, pc, segments⟩, -⟩ := started
   rw [checkFile, he] at ok
   simp only [Option.any_some, Bool.and_eq_true] at ok
   have ok := ok.1.1.1.1
@@ -243,7 +242,7 @@ theorem started_launch (h : write r = some f) (started : Started f size s) :
       @Launch caller r size s' := by
   obtain ⟨pc, stub, reach, ne, le⟩ := started_stub h started
   have ok := write_ok h
-  obtain ⟨⟨e, he, -, segments⟩, -, aligned⟩ := started
+  obtain ⟨⟨e, he, -, segments⟩, aligned⟩ := started
   rw [checkFile, he] at ok
   simp only [Option.any_some, Bool.and_eq_true] at ok
   obtain ⟨⟨⟨⟨-, code⟩, data⟩, -⟩, writable⟩ := ok

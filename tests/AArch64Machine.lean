@@ -33,6 +33,10 @@ namespace LCC.AArch64
 #print axioms Machine.systemCalls_faithful
 #print axioms MachineCompiler.process_correct
 #print axioms Machine.stubs_faithful
+#print axioms Machine.running_backward
+#print axioms Machine.Elf.started_launch
+#print axioms Machine.Elf.returned
+#print axioms Executable.executable_main
 #print axioms Executable.hosted_correct
 #print axioms Executable.hosted_same
 #print axioms Executable.executable_correct
@@ -103,9 +107,12 @@ def program : Asm.Program where
 def runFor (fuel : Nat) (s : MState) : Option Int32 :=
   match fuel with
   | 0 => none
-  | fuel + 1 => if s.pc = 0 then some ((s.x 0).setWidth 32) else (advance s).bind (runFor fuel)
+  | fuel + 1 => if s.pc = Caller.address then some ((s.x 0).setWidth 32) else (advance s).bind (runFor fuel)
 
 #guard ((load program 0x400000 16).bind fun r => runFor 100 r.start) == some 55
+
+-- bl 0x400100; mov x8, #94; svc #0
+#guard Elf.startWords 0x4000e8 0x400100 == [0x94000006#32, 0xd2800bc8#32, 0xd4000001#32]
 
 end Machine
 end LCC.AArch64

@@ -1,6 +1,6 @@
 /* A small C library over putchar, getchar and exit, for programs that are
    compiled to an executable file without a system library. It is included in
-   front of a test program, whose main function gets the name user_main.
+   front of a test program.
 
    printf is a macro: the arguments go into an array of numbers, since the
    variadic functions of C need builtins without a proof. */
@@ -440,5 +440,4 @@ static double sqrt(double x)
 
 static unsigned long strlen(const char *s) { unsigned long n = 0; while (s[n]) n++; return n; }
 
-#define main user_main
 #endif

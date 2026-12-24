@@ -11,6 +11,7 @@ variable {A : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {
 
 variable [Caller] [ExternalCalls]
 
+omit [Caller] in
 omit [ExternalCalls] in
 theorem undef_regs_other {r : Preg} {l : List Preg} (h : r ∉ l) (rs : Regset) : undef_regs l rs r = rs r := by
   induction l generalizing rs with
@@ -19,6 +20,7 @@ theorem undef_regs_other {r : Preg} {l : List Preg} (h : r ∉ l) (rs : Regset) 
     rw [undef_regs, List.foldl_cons]
     exact (ih (fun hm => h (List.mem_cons_of_mem _ hm)) _).trans (if_neg (by rintro rfl; exact h List.mem_cons_self))
 
+omit [Caller] in
 omit [ExternalCalls] in
 /-- The program counter behind the code of a builtin. -/
 theorem mark_pc {ef : ExternalFunction} {res : BuiltinRes Preg} {v : Val} {n : Nat} (hpc : rs .PC = .Vptr b o)
@@ -37,6 +39,7 @@ theorem mark_pc {ef : ExternalFunction} {res : BuiltinRes Preg} {v : Val} {n : N
   rw [Expanded.pass, Asm.set, if_pos rfl, same, hpc]
   exact congrArg (fun k => Val.Vptr b (o + k)) (BitVec.ofInt_natCast 64 (n + 1))
 
+omit [Caller] in
 omit [ExternalCalls] in
 theorem lower_volatile {e : Env} {pc : Address} {ef : ExternalFunction} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg}
     (h : lower e pc (.Pbuiltin ef args res) = some l) (v : volatileAccess (.Pbuiltin ef args res) = true) :

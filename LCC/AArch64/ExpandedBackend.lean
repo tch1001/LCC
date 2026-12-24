@@ -43,6 +43,7 @@ variable [Caller]
 variable {a : Archi.AbiKind} {syms : Asmgen.Symbols} {N : Int} {p : Linear.program}
     {xp : Asm.Program}
 
+omit [Caller] in
 theorem compile_inv (translated : compile a syms p = .ok xp) :
     ∃ mp tp, Stacking.transf_program (abi := ⟨a⟩) p = .ok mp ∧ Asmgen.transf_program syms mp = .ok tp ∧
       coveredProgram tp = true ∧ expand_program a tp = .ok xp := by
@@ -55,6 +56,7 @@ theorem compile_inv (translated : compile a syms p = .ok xp) :
     · contradiction
   · contradiction
 
+omit [Caller] in
 theorem covered_functions {mp : Mach.program} {tp : Asm.Program}
     (generated : Asmgen.transf_program syms mp = .ok tp) (cover : coveredProgram tp = true) :
     ∀ fb f tf, LCC.Genv.find_funct_ptr (LCC.Genv.globalenv mp) fb = some (.Internal f) →

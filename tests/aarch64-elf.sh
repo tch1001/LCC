@@ -26,8 +26,6 @@ for file in "$@"; do
   {
     echo '#include "start.h"'
     echo "#include \"$(realpath "$file")\""
-    echo '#undef main'
-    echo 'int main(void) { exit(user_main()); return 0; }'
   } > "$work/$name.c"
   [ ! -f "${file%.c}.in" ] || cp "${file%.c}.in" "$work/$name.in"
   # shellcheck disable=SC2086

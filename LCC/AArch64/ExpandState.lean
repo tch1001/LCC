@@ -251,6 +251,7 @@ attribute [local instance] undefinedOrigin
 
 variable [Caller]
 
+omit [Caller] in
 theorem inject_base {b : Block} {δ : Int} (h : j b = some (stk, δ)) :
     Val.inject j (.Vptr b POfs.zero) (.Vptr stk (POfs.repr δ)) :=
   .inject_ptr _ _ _ _ _ h (I64.add_zero_l _).symm
@@ -297,11 +298,13 @@ def usage (abi : Archi.AbiKind) (p : Mach.program) : Mach.State → Int
   | .State s fb _ _ _ _ => frameBytes abi p fb + stackBytes abi p s
   | .Callstate s _ _ _ | .Returnstate s _ _ => stackBytes abi p s
 
+omit [Caller] in
 theorem frameBytes_eq {fb : Block} {f : Mach.Function}
     (fn : LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f)) :
     frameBytes abi p fb = f.fn_stacksize + extra abi f.fn_sig := by
   simp only [frameBytes, fn]
 
+omit [Caller] in
 theorem Stack.usage (h : Stack syms abi p xp stk N j m tm s q) : q = N - stackBytes abi p s := by
   induction h with
   | nil => simp [stackBytes]

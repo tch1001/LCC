@@ -25,6 +25,7 @@ def afterCalls : Mach.code → List Mach.code
   | .Mcall .. :: c => c :: afterCalls c
   | _ :: c => afterCalls c
 
+omit [Caller] in
 theorem afterCalls_suffix {c k : Mach.code} (h : c ∈ afterCalls k) : c <:+ k := by
   induction k with
   | nil => cases h
@@ -55,6 +56,7 @@ def returns (syms : Symbols) (abi : Archi.AbiKind) (f : Mach.Function) : List (N
     | _, _ => []
   | .error _ => []
 
+omit [Caller] in
 theorem returns_unique {syms : Symbols} {abi : Archi.AbiKind} {f : Mach.Function} {c : Mach.code} {n : Nat} {ra ra' : Ptrofs}
     (h : (n, ra) ∈ returns syms abi f) (len : n = c.length) (tail : c <:+ f.fn_code) (h' : return_address syms abi f c ra') :
     ra' = ra := by
@@ -91,10 +93,12 @@ def builtinArgument {A : Type} (ge : Senv.T) (e : A → Val) (sp : Val) (m : Mem
   | .BA_splitlong hi lo => return Val.longofwords (← builtinArgument ge e sp m hi) (← builtinArgument ge e sp m lo)
   | .BA_addptr a b => return Val.addl (← builtinArgument ge e sp m a) (← builtinArgument ge e sp m b)
 
+omit [Caller] in
 theorem builtinArgument_complete {A : Type} {ge : Senv.T} {e : A → Val} {sp : Val} {m : Mem} {a : BuiltinArg A} {v : Val}
     (h : EvalBuiltinArg ge e sp m a v) : builtinArgument ge e sp m a = some v := by
   induction h <;> simp only [builtinArgument, bind, pure, Option.bind, *] <;> rfl
 
+omit [Caller] in
 theorem builtinArguments_complete {A : Type} {ge : Senv.T} {e : A → Val} {sp : Val} {m : Mem} {l : List (BuiltinArg A)}
     {vs : List Val} (h : EvalBuiltinArgs ge e sp m l vs) : l.mapM (builtinArgument ge e sp m) = some vs := by
   induction h with
@@ -106,6 +110,7 @@ def outgoing (rs : regset) (m : Mem) (sp : Val) : Loc → Option Val
   | .S .Outgoing ofs ty => load_stack m sp ty (POfs.repr (Stacklayout.fe_ofs_arg + 4 * ofs))
   | _ => none
 
+omit [Caller] in
 theorem outgoing_complete {rs : regset} {m : Mem} {sp : Val} {l : Loc} {v : Val} (h : ExtcallArg rs m sp l v) :
     outgoing rs m sp l = some v := by
   cases h with
@@ -116,6 +121,7 @@ def outgoingPair (rs : regset) (m : Mem) (sp : Val) : Rpair Loc → Option Val
   | .One l => outgoing rs m sp l
   | .Twolong hi lo => return Val.longofwords (← outgoing rs m sp hi) (← outgoing rs m sp lo)
 
+omit [Caller] in
 theorem outgoingPair_complete {rs : regset} {m : Mem} {sp : Val} {p : Rpair Loc} {v : Val} (h : ExtcallArgPair rs m sp p v) :
     outgoingPair rs m sp p = some v := by
   cases h with
@@ -123,6 +129,7 @@ theorem outgoingPair_complete {rs : regset} {m : Mem} {sp : Val} {p : Rpair Loc}
   | extcall_arg_twolong _ _ _ _ h₁ h₂ =>
     simp only [outgoingPair, outgoing_complete h₁, outgoing_complete h₂, bind, pure, Option.bind]
 
+omit [Caller] in
 theorem outgoingArguments_complete {rs : regset} {m : Mem} {sp : Val} {l : List (Rpair Loc)} {vs : List Val}
     (h : ListForall2 (ExtcallArgPair rs m sp) l vs) : l.mapM (outgoingPair rs m sp) = some vs := by
   induction h with
@@ -312,6 +319,7 @@ theorem Runner.Valid.only (ok : K.Valid syms) {s s' r : Mach.State} {t : Trace}
 
 @[noinline] def fromTable (table : Array Val) : regset := fun r => table.getD r.ctorIdx .Vundef
 
+omit [Caller] in
 omit [ExternalCalls] in
 theorem fromTable_tabulate (rs : regset) : fromTable (tabulate rs) = rs := by
   funext r
@@ -323,6 +331,7 @@ theorem fromTable_tabulate (rs : regset) : fromTable (tabulate rs) = rs := by
   | .Callstate s fb rs m => .Callstate s fb (fromTable (tabulate rs)) m
   | .Returnstate s rs m => .Returnstate s (fromTable (tabulate rs)) m
 
+omit [Caller] in
 omit [ExternalCalls] in
 theorem compact_eq (s : Mach.State) : compact s = s := by
   cases s <;> simp only [compact, fromTable_tabulate]
@@ -362,6 +371,7 @@ def frames : Mach.State → List Stackframe
 
 variable {p : Mach.program}
 
+omit [Caller] in
 omit [ExternalCalls] in
 theorem Runner.frame_eq (hK : K.ge = LCC.Genv.globalenv p) (fb : Block) : K.frame fb = frameBytes K.abi p fb := by
   unfold frame code frameBytes
@@ -370,6 +380,7 @@ theorem Runner.frame_eq (hK : K.ge = LCC.Genv.globalenv p) (fb : Block) : K.fram
   | none => rfl
   | some f => cases f <;> rfl
 
+omit [Caller] in
 omit [ExternalCalls] in
 theorem Runner.used_eq (hK : K.ge = LCC.Genv.globalenv p) {s : Mach.State} {u : Int} (hu : u = stackBytes K.abi p (frames s)) :
     K.used u s = usage K.abi p s := by
@@ -438,6 +449,7 @@ def runner (abi : Archi.AbiKind) (syms : Symbols) (call : ExternalFunction → L
     | _ => []) ge.genv_defs
   { abi, ge, call, back := fun fb n => (PTree.get fb table).bind (List.lookup n) }
 
+omit [Caller] in
 omit [ExternalCalls] in
 theorem mem_of_lookup {n : Nat} {ra : Ptrofs} {l : List (Nat × Ptrofs)} (h : l.lookup n = some ra) : (n, ra) ∈ l := by
   induction l with
@@ -452,6 +464,7 @@ theorem mem_of_lookup {n : Nat} {ra : Ptrofs} {l : List (Nat × Ptrofs)} (h : l.
       exact .head _
     · exact .tail _ (ih h)
 
+omit [Caller] in
 theorem runner_valid {abi : Archi.AbiKind} {call : ExternalFunction → List Val → Mem → Option (Val × Mem)}
     (hc : ∀ {ef ge vs m t v m' r}, external_call ef ge vs m t v m' → call ef vs m = some r → r = (v, m')) :
     (runner abi syms call p).Valid syms where

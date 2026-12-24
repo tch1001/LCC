@@ -7,11 +7,13 @@
   with the one of `SystemCalls`, for a kernel that writes every byte.
 
   In all languages before the machine `exit` returns, as the semantics of
-  external functions cannot say otherwise. `running` describes the process as
-  Linux runs it: it ends with the system call, and what the program would do
-  afterwards does not matter.
+  external functions cannot say otherwise. `Machine.running` describes the
+  process as Linux runs it: it ends with the system call, and what the program
+  would do afterwards does not matter. If `main` returns, the start-up code
+  calls `exit_group` with its result.
 -/
 import LCC.AArch64.MachineCompiler
+import LCC.AArch64.Machine.Elf
 import LCC.AArch64.OneRun
 import LCC.AArch64.Cfrontend.C2CObjectWiden
 import LCC.AArch64.Cparser.ObjectBuiltin
@@ -35,10 +37,11 @@ def device : Objects.Library := system.builtins
 
 theorem agrees_device [ABI] : @Cfrontend.C2CProof.Objects.Agrees device.calls device.model := .builtins _
 
-/-- What a program does up to its first `exit`: the bytes that it writes, and
-    the status. -/
-def outcome : Trace → Option (List Int32 × Int32)
-  | .Event_annot "putchar" [.EVint n] :: t => (outcome t).map fun (l, r) => (n :: l, r)
+/-- What a program does up to its first `exit`, or up to the return of `main`
+    with the value `r`: the bytes that it writes, and the status. -/
+def outcome (r : Int32) : Trace → Option (List Int32 × Int32)
+  | [] => some ([], SystemCalls.lowByte r)
+  | .Event_annot "putchar" [.EVint n] :: t => (outcome r t).map fun (l, r) => (n :: l, r)
   | .Event_annot "exit" [.EVint n] :: _ => some ([], n)
   | _ => none
 
@@ -52,10 +55,11 @@ def asCall : Event → Event
 /-- The system calls that write these bytes, one by one. -/
 def writes (bytes : List Int32) : Trace := bytes.map fun n => .Event_syscall "putchar" [.EVint n] (.EVint 1)
 
-theorem outcome_calls {t : Trace} {bytes : List Int32} {status : Int32} (h : outcome t = some (bytes, status)) :
-    ∃ rest, t.map asCall = writes bytes ++ .Event_syscall "exit" [.EVint status] (.EVint 1) :: rest := by
+theorem outcome_calls {r : Int32} {t : Trace} {bytes : List Int32} {status : Int32} (h : outcome r t = some (bytes, status)) :
+    (∃ rest, t.map asCall = writes bytes ++ .Event_syscall "exit" [.EVint status] (.EVint 1) :: rest) ∨
+      t.map asCall = writes bytes ∧ status = SystemCalls.lowByte r := by
   induction t generalizing bytes with
-  | nil => contradiction
+  | nil => cases h; exact .inr ⟨rfl, rfl⟩
   | cons e t ih =>
     unfold outcome at h
     split at h <;> try contradiction
@@ -63,12 +67,13 @@ theorem outcome_calls {t : Trace} {bytes : List Int32} {status : Int32} (h : out
       cases eq
       obtain ⟨⟨l, r⟩, h, eq⟩ := Option.map_eq_some_iff.mp h
       cases eq
-      obtain ⟨rest, e⟩ := ih h
-      exact ⟨rest, by rw [List.map_cons, e]; rfl⟩
+      rcases ih h with ⟨rest, e⟩ | ⟨e, last⟩
+      · exact .inl ⟨rest, by rw [List.map_cons, e]; rfl⟩
+      · exact .inr ⟨by rw [List.map_cons, e]; rfl, last⟩
     · rename_i eq
       cases eq
       cases h
-      exact ⟨_, rfl⟩
+      exact .inl ⟨_, rfl⟩
 
 /-- Functions with a meaning of their own that makes no system calls. -/
 def quiet : ExternalFunction → Bool
@@ -211,9 +216,9 @@ theorem service_star (only : onlyServices p) (h : Star (@Expanded.Step device.ca
     exact .step (service_step only h) ih List.map_append
 
 /-- The program terminates with system calls as its events. -/
-theorem service_terminates (only : onlyServices p) {r : Int32}
-    (h : ProgramBehaves (@Expanded.semantics device.calls a rel N p) (.Terminates t r)) :
-    ProgramBehaves (@Expanded.semantics SystemCalls.externalCalls a rel N p) (.Terminates (t.map asCall) r) := by
+theorem service_terminates [Caller] (only : onlyServices p) {r : Int32}
+    (h : ProgramBehaves (@Expanded.semantics _ device.calls a rel N p) (.Terminates t r)) :
+    ProgramBehaves (@Expanded.semantics _ SystemCalls.externalCalls a rel N p) (.Terminates (t.map asCall) r) := by
   cases h with
   | program_runs s _ init run =>
     cases run with
@@ -222,32 +227,6 @@ theorem service_terminates (only : onlyServices p) {r : Int32}
 end
 
 /-! ## The process -/
-
-/-- The process is about to end itself with this status. -/
-inductive Ends (zones : Zones) : MState → Int32 → Prop where
-  | intro {s : MState} (mapped : s.pc ≠ 0) (allowed : Allowed zones s) (word : fetch s = svc) (number : s.x 8 = 94) :
-      Ends zones s (((s.x 0).setWidth 8).setWidth 32)
-
-/-- A process as Linux runs it, with these rights to memory. It terminates
-    with `exit_group`. If it uses memory without the right to do so, it goes
-    wrong. If `main` returns, control goes to address 0, where nothing is
-    mapped, and it goes wrong too. -/
-def running (zones : Zones) (symbols : Senv.T) (start : MState) : Semantics where
-  State := MState
-  Genv := Unit
-  step := fun _ s t s' => ProcessStep zones s t s' ∧ ∀ r, ¬ Ends zones s r
-  initial_state := (· = start)
-  final_state := Ends zones
-  globalenv := ()
-  symbolenv := symbols
-
-omit abi in
-theorem running_determinate (zones : Zones) (symbols : Senv.T) (start : MState) : Determinate (running zones symbols start) where
-  sd_determ _ _ _ _ _ h₁ h₂ := h₁.1.determ h₂.1
-  sd_traces _ _ _ h := h.1.length
-  sd_initial_determ _ _ h₁ h₂ := h₁.trans h₂.symm
-  sd_final_nostep _ r h _ _ h' := h'.2 r h
-  sd_final_determ _ _ _ h₁ h₂ := by cases h₁; cases h₂; rfl
 
 omit abi in
 /-- A run of the process with a call of `exit`, up to this call. -/
@@ -260,14 +239,14 @@ theorem run_until_exit {zones : Zones} {s s' : MState} {t : Trace} (h : Star (fu
   | step h _ eq ih =>
     subst eq
     cases h with
-    | instruction mapped allowed h =>
+    | instruction allowed h =>
       obtain ⟨s₁, run, final⟩ := ih e
-      refine ⟨s₁, .step ⟨.instruction mapped allowed h, ?_⟩ run rfl, final⟩
-      rintro _ ⟨_, _, word, _⟩
+      refine ⟨s₁, .step ⟨.instruction allowed h, ?_⟩ run rfl, final⟩
+      rintro _ ⟨_, word, _⟩
       rw [advance_svc word] at h
       contradiction
-    | service mapped allowed word h =>
-      have step := ProcessStep.service mapped allowed word h
+    | service allowed word h =>
+      have step := ProcessStep.service allowed word h
       cases h with
       | read => cases bytes <;> simp [writes, Eapp] at e
       | write r number =>
@@ -279,7 +258,7 @@ theorem run_until_exit {zones : Zones} {s s' : MState} {t : Trace} (h : Star (fu
           obtain ⟨s₁, run, final⟩ := ih tail
           cases head
           refine ⟨s₁, .step ⟨step, ?_⟩ run rfl, final⟩
-          rintro _ ⟨_, _, _, exit⟩
+          rintro _ ⟨_, _, exit⟩
           exact absurd (number.symm.trans exit) (by decide)
       | exit r number =>
         cases bytes with
@@ -287,7 +266,33 @@ theorem run_until_exit {zones : Zones} {s s' : MState} {t : Trace} (h : Star (fu
         | nil =>
           injection e with head
           cases head
-          exact ⟨_, .refl _, .intro mapped allowed word number⟩
+          exact ⟨_, .refl _, .intro allowed word number⟩
+
+omit abi in
+/-- A run without `exit`. -/
+theorem run_until_return {zones : Zones} {s s' : MState} {t : Trace} (h : Star (fun _ : Unit => ProcessStep zones) () s t s')
+    {bytes : List Int32} (e : t = writes bytes) (symbols : Senv.T) (start : MState) :
+    (running zones symbols start).Star s (writes bytes) s' := by
+  subst e
+  have no : ∀ e ∈ writes bytes, isExit e = false := by
+    intro e h
+    obtain ⟨n, -, rfl⟩ := List.mem_map.mp h
+    rfl
+  generalize writes bytes = t at h no
+  induction h with
+  | refl => exact .refl _
+  | step h _ e ih =>
+    subst e
+    refine .step ⟨h, fun r ends => ?_⟩ (ih fun e he => no e (List.mem_append_right _ he)) rfl
+    cases ends with
+    | intro allowed word number =>
+      cases h with
+      | instruction _ h => rw [advance_svc word] at h; contradiction
+      | service _ _ h =>
+        cases h with
+        | write _ other => exact absurd (number.symm.trans other) (by decide)
+        | read _ other => exact absurd (number.symm.trans other) (by decide)
+        | exit => exact absurd (no _ (List.mem_append_left _ (List.mem_singleton.mpr rfl))) (by simp [isExit])
 
 /-- A kernel that writes every byte. -/
 def writing : World where
@@ -315,31 +320,43 @@ theorem writes_possible (bytes : List Int32) : ∀ w : World, w.io = writing.io 
       obtain ⟨w', h'⟩ := ih w₁ hw₁
       exact ⟨w', .possible_trace_cons (.possible_event_syscall _ _ _ _ _ h) h'⟩
 
-/-- **The words in memory as a process.** With a kernel that writes every
-    byte, the process has exactly one behavior: it writes the bytes that the
-    program gives to `putchar`, one by one, and ends with the status that the
-    program gives to `exit`. -/
-theorem process_exact {a : Archi.AbiKind} {N lo : Nat} {p : Asm.Program} {i : Loading} {t : Trace} {r : Int32}
-    (exact_ : ∀ rel, ProgramBehaves (@Expanded.semantics device.calls a rel N p) (.Terminates t r))
-    {bytes : List Int32} {status : Int32} (out : outcome t = some (bytes, status))
-    (only : onlyServices p) (loads : load p lo N Machine.stub = some i) (stubs : onlyStubs p)
-    {s : MState} (launch : Launch i N s) {zones : Zones} (le : (i.zones N s.sp).Le zones) (symbols : Senv.T)
-    (b : ProgramBehavior) :
-    ProgramBehaves (running zones symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status := by
+attribute [local instance] Elf.caller in
+/-- **The file as a process.** With a kernel that writes every byte, the
+    process has exactly one behavior: it writes the bytes that the program
+    gives to `putchar`, one by one, and ends with the status that the program
+    gives to `exit` or returns from `main`. -/
+theorem process_exact {a : Archi.AbiKind} {N lo : Nat} {p : Asm.Program} {i : Loading} {f : ByteArray} {t : Trace} {r : Int32}
+    (exact_ : ∀ rel, ProgramBehaves (@Expanded.semantics _ device.calls a rel N p) (.Terminates t r))
+    {bytes : List Int32} {status : Int32} (out : outcome r t = some (bytes, status))
+    (only : onlyServices p) (loads : load p lo N Machine.stub = some i) (stubs : onlyStubs p) (written : Elf.write i = some f)
+    {s : MState} (started : Elf.Started f N s) (symbols : Senv.T) (b : ProgramBehavior) :
+    ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b ∧ possible_behavior writing b ↔
+      b = .Terminates (writes bytes) status := by
   letI := SystemCalls.externalCalls
-  have library := stubs_faithful (load_stub loads) a (i.zones N s.sp) N stubs
+  obtain ⟨s', step, sp, ne, ne', launch⟩ := Elf.started_launch written started
+  have library := stubs_faithful (load_stub loads) a (i.zones N s'.sp) N stubs
+  have start := process_before step ne ne' (LCC.Genv.to_senv (LCC.Genv.globalenv p))
+  rw [← launch.link] at start
   have sim := compose_forward_simulations (Machine.machine_forward library (load_launch loads rfl launch))
-    (process_forward i _ s le)
+    (compose_forward_simulations (process_forward i _ s' (sp ▸ Elf.written_zones written _) launch.outside) start)
+  rw [launch.link] at sim
   have run := forward_simulation_same_safe_behavior sim (service_terminates only (exact_ _)) trivial
-  obtain ⟨rest, trace⟩ := outcome_calls out
-  have run : ProgramBehaves (running zones symbols s) (.Terminates (writes bytes) status) := by
+  have run : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) (.Terminates (writes bytes) status) := by
     cases run with
     | program_runs _ _ init run =>
       cases init
       cases run with
-      | state_terminates _ _ _ run _ =>
-        obtain ⟨s₁, run, final⟩ := run_until_exit run trace symbols s
-        exact .program_runs (L := running zones symbols s) s _ rfl (.state_terminates _ _ _ run final)
+      | state_terminates _ s₁ _ run final =>
+        have run : Star (fun _ : Unit => ProcessStep (Elf.zones f N s.sp)) () s (t.map asCall) s₁ :=
+          Star.imp run fun _ _ _ h => h.1
+        rcases outcome_calls out with ⟨rest, trace⟩ | ⟨trace, rfl⟩
+        · obtain ⟨s₁, run, final⟩ := run_until_exit run trace symbols s
+          exact .program_runs (L := running (Elf.zones f N s.sp) symbols s) s _ rfl (.state_terminates _ _ _ run final)
+        · obtain ⟨s₂, no, step, ends⟩ := Elf.returned written started run final.pc
+          rw [← final.value] at ends
+          have run : (running (Elf.zones f N s.sp) symbols s).Star s (writes bytes) s₂ :=
+            star_right _ (run_until_return run trace symbols s) ⟨step, no⟩ (E0_right _).symm
+          exact .program_runs (L := running (Elf.zones f N s.sp) symbols s) s _ rfl (.state_terminates _ _ _ run ends)
   obtain ⟨w', possible⟩ := writes_possible bytes writing rfl
   constructor
   · rintro ⟨h, allowed⟩
