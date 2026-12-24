@@ -496,6 +496,12 @@ import LCC.ARM.Machine.IntegerStep
 import LCC.ARM.Machine.Copies
 import LCC.ARM.Machine.Floating
 import LCC.ARM.Machine.LoadStore
+import LCC.ARM.Machine.Copy
+import LCC.ARM.Machine.Position
+import LCC.ARM.Machine.World
+import LCC.ARM.Machine.Jumps
+import LCC.ARM.Machine.Program
+import LCC.ARM.Machine.Compiler
 import LCC.Driver.Integration.CandidateAudit
 import LCC.Cparser.ElabLoopCheck
 import LCC.Driver.Integration.LoopRuns

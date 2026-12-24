@@ -70,6 +70,7 @@ structure Faithful (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Pro
       Start A' fixed (returned cfg (ef_sig ef) v r') m' s'
   determ : ∀ {ef : ExternalFunction} {s s₁ s₂ : MState} {t₁ t₂ : ARM.Trace}, lib.run ef s t₁ s₁ → lib.run ef s t₂ s₂ →
     ARM.MatchTraces (Genv.globalenv p).toSenv t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂)
+  events : ∀ {ef : ExternalFunction} {s s' : MState} {tr : ARM.Trace}, lib.run ef s tr s' → tr.length ≤ 1
 
 /-- The start-up code has loaded the program with `size` bytes of stack and
     calls `main`. -/
@@ -105,6 +106,14 @@ theorem semantics_determinate (h : Faithful cfg ext size p fixed address lib) (s
   sd_initial_determ _ _ h₁ h₂ := h₁.trans h₂.symm
   sd_final_nostep := fun s _ h _ _ h' => h'.2 h.1
   sd_final_determ _ _ _ h₁ h₂ := h₁.2.trans h₂.2.symm
+
+theorem semantics_single (h : Faithful cfg ext size p fixed address lib) (symbols : Senv.T) (start : MState) :
+    single_events (semantics t lib symbols start) := by
+  rintro s _ s' ⟨⟨tr, h', rfl⟩, -⟩
+  simp only [Adapter.trace, List.length_map]
+  cases h' with
+  | instruction => exact Nat.zero_le _
+  | library _ ex => exact h.events ex
 
 /-! ## Instructions of the program -/
 
