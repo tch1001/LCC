@@ -146,24 +146,24 @@ theorem holds_ne (f : Flags) : holds 1#4 f = !f.z := by
   simp only [holds, show parts 3 1 (1 : BitVec 4) = (0, 1) by decide]; rfl
 
 /-- A conditional move. -/
-theorem After.move {c : BitVec 4} {a d : Reg} {o : Operand} {v : BitVec 32} (hd : d ≠ 15#4) (ho : operand s o = some v) :
-    After t (.inst c (.alu .mov false a d o) :: l) s Q ↔ After t l (s.setR d (if holds c s.flags then v else s.x d)).next Q := by
+theorem After.move {c : BitVec 4} {d : Reg} {o : Operand} {v : BitVec 32} (hd : d ≠ 15#4) (ho : operand s o = some v) :
+    After t (.inst c (.alu .mov false 0#4 d o) :: l) s Q ↔ After t l (s.setR d (if holds c s.flags then v else s.x d)).next Q := by
   rw [After.cons]
-  have : perform t c (.alu .mov false a d o) s = some (s.setR d (if holds c s.flags then v else s.x d)).next := by
+  have : perform t c (.alu .mov false 0#4 d o) s = some (s.setR d (if holds c s.flags then v else s.x d)).next := by
     unfold perform
     split
-    · simp only [exec, ho, alu, Option.bind_eq_bind, Option.bind_some]; exact if_neg hd
+    · simp only [exec, ho, alu, Option.bind_eq_bind, Option.bind_some]; exact if_neg (by simp [hd])
     · have same : upd s.x d (s.x d) = s.x := by funext r; simp only [upd]; split <;> simp [*]
       simp only [MState.setR, same]
   rw [this]
   simp
 
-theorem After.move_reg {c : BitVec 4} {a d m : Reg} (hd : d ≠ 15#4) (hm : m ≠ 15#4) :
-    After t (.inst c (.alu .mov false a d (.shift m 0#2 0#5)) :: l) s Q ↔ After t l (s.setR d (if holds c s.flags then s.x m else s.x d)).next Q :=
+theorem After.move_reg {c : BitVec 4} {d m : Reg} (hd : d ≠ 15#4) (hm : m ≠ 15#4) :
+    After t (.inst c (.alu .mov false 0#4 d (.shift m 0#2 0#5)) :: l) s Q ↔ After t l (s.setR d (if holds c s.flags then s.x m else s.x d)).next Q :=
   After.move hd (by simp [operand, MState.r, hm, shiftConst])
 
-theorem After.move_shift {c : BitVec 4} {a d m n : Reg} {ty : BitVec 2} (hd : d ≠ 15#4) (hm : m ≠ 15#4) (hn : n ≠ 15#4) :
-    After t (.inst c (.alu .mov false a d (.shiftReg m ty n)) :: l) s Q ↔
+theorem After.move_shift {c : BitVec 4} {d m n : Reg} {ty : BitVec 2} (hd : d ≠ 15#4) (hm : m ≠ 15#4) (hn : n ≠ 15#4) :
+    After t (.inst c (.alu .mov false 0#4 d (.shiftReg m ty n)) :: l) s Q ↔
       After t l (s.setR d (if holds c s.flags then shiftVar ty ((s.x n).setWidth 8).toNat (s.x m) else s.x d)).next Q :=
   After.move hd (if_neg (by rintro (h | h) <;> contradiction))
 

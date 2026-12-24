@@ -80,25 +80,29 @@ theorem operand_rep (h : Core A rs s) {o : Operand} (ho : operandOf so = some o)
 
 /-! ## Arithmetic -/
 
-theorem exec_alu {n : Reg} {o : Operand} (h : operand s o = some w) :
+/-- `mov` and `mvn` have no first operand, and its field is 0. -/
+theorem exec_alu {n : Reg} {o : Operand} (h : operand s o = some w) (hn : op = .mov ∨ op = .mvn → n = 0 := by decide) :
     exec t (.alu op false n (num d) o) s = some (s.setR (num d) (alu op (s.r n) w s.flags.c).1).next := by
   simp [exec, h]
+  exact hn
 
 theorem alu_fits (st : Start A Z r m s) (hw : words i = 1) (hl : aluOp op false d a so = some l)
-    (hv : ∀ w, Rep A (eval_shift_op so r.rs) w → Rep A v (alu op (s.x (num a)) w s.flags.c).1) :
+    (hv : ∀ w, Rep A (eval_shift_op so r.rs) w → Rep A v (alu op (s.x (num a)) w s.flags.c).1)
+    (hn : op = .mov ∨ op = .mvn → a = .IR0 := by first | exact fun _ => rfl | (rintro (h | h) <;> cases h)) :
     Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.IR d) v)), m⟩ := by
   obtain ⟨o, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨w, hw', hr⟩ := operand_rep st.regs.core ho
-  have he := exec_alu (t := t) (op := op) (d := d) (n := num a) hw'
+  have he := exec_alu (t := t) (op := op) (d := d) (n := num a) hw' fun h => by rw [hn h]; rfl
   rw [r_num] at he
   exact .reg st (Option.some.inj hl).symm hw he rfl rfl (st.regs.core.setR d (hv w hr))
 
 theorem alu_fits_nf (st : Start A Z r m s) (hw : words i = 1) (hl : aluOp op false d a so = some l)
-    (hv : ∀ w, Rep A (eval_shift_op so r.rs) w → Rep A v (alu op (s.x (num a)) w s.flags.c).1) :
+    (hv : ∀ w, Rep A (eval_shift_op so r.rs) w → Rep A v (alu op (s.x (num a)) w s.flags.c).1)
+    (hn : op = .mov ∨ op = .mvn → a = .IR0 := by first | exact fun _ => rfl | (rintro (h | h) <;> cases h)) :
     Fits A Z t i l s ⟨.of (nextinstr_nf (set r.rs (.IR d) v)), m⟩ := by
   obtain ⟨o, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨w, hw', hr⟩ := operand_rep st.regs.core ho
-  have he := exec_alu (t := t) (op := op) (d := d) (n := num a) hw'
+  have he := exec_alu (t := t) (op := op) (d := d) (n := num a) hw' fun h => by rw [hn h]; rfl
   rw [r_num] at he
   exact .reg st (Option.some.inj hl).symm hw he rfl rfl (st.regs.core.setR d (hv w hr)).lose
 
@@ -122,7 +126,8 @@ theorem alus_fits (st : Start A Z r m s) (hw : words i = 1) (hl : aluOp op true 
   obtain ⟨f, hf'⟩ := Option.ne_none_iff_exists'.mp (hop (s.x (num a)) w s.flags.c)
   have he : exec t (.alu op true (num a) (num d) o) s =
       some ({ s.setR (num d) (alu op (s.x (num a)) w s.flags.c).1 with flags := f } : MState).next := by
-    simp only [exec, hw', r_num, Option.bind_eq_bind, Option.bind_some, num_ne, if_false]
+    have hn : ¬(op = .mov ∨ op = .mvn) := by rintro (rfl | rfl) <;> exact hop 0 0 false rfl
+    simp only [exec, hw', r_num, Option.bind_eq_bind, Option.bind_some, num_ne, hn, false_and, or_self, if_false]
     rw [show alu op (s.x (num a)) w s.flags.c = ((alu op (s.x (num a)) w s.flags.c).1, some f) from by rw [← hf']]
     rfl
   refine .reg st (Option.some.inj hl).symm hw he rfl rfl ?_
@@ -168,8 +173,8 @@ theorem set_fits_nf {x : Inst} (st : Start A Z r m s) (hw : words i = 1) (hl : l
     Fits A Z t i l s ⟨.of (nextinstr_nf (set r.rs (.IR d) v)), m⟩ :=
   .reg st hl hw he rfl rfl (st.regs.core.setR d hv).lose hr
 
-theorem exec_shiftReg {ty : BitVec 2} {n : Reg} :
-    exec t (.alu .mov false n (num d) (.shiftReg (num a) ty (num b))) s =
+theorem exec_shiftReg {ty : BitVec 2} :
+    exec t (.alu .mov false 0 (num d) (.shiftReg (num a) ty (num b))) s =
       some (s.setR (num d) (shiftVar ty ((s.x (num b)).setWidth 8).toNat (s.x (num a)))).next := by
   simp [exec, operand, alu]
 

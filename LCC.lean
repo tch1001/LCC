@@ -604,6 +604,12 @@ import LCC.ARM.Machine.Process
 import LCC.ARM.Machine.Elf
 import LCC.ARM.Machine.Executable
 import LCC.ARM.Machine.Units
+import LCC.ARM.Services
+import LCC.ARM.Upper.Services
+import LCC.ARM.Machine.Kernel
+import LCC.ARM.Machine.Hosted
+import LCC.ARM.Machine.HostedLoader
+import LCC.ARM.Machine.HostedExecutable
 import LCC.Driver.Integration.CandidateAudit
 import LCC.Cparser.ElabLoopCheck
 import LCC.Driver.Integration.LoopRuns

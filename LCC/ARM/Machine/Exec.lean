@@ -254,7 +254,7 @@ def exec (i : Inst) (s : MState) : Option MState :=
   | .alu op flags n d o => do
     let b ← operand s o
     let (r, f) := alu op (s.r n) b s.flags.c
-    if d = 15 then none
+    if d = 15 ∨ ((op = .mov ∨ op = .mvn) ∧ n ≠ 0) then none
     match flags, f with
     | false, _ => return (s.setR d r).next
     | true, some f => return { (s.setR d r).next with flags := f }
