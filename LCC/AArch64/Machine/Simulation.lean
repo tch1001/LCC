@@ -53,7 +53,7 @@ theorem builtin_simulation {size' : Int} {p : Asm.Program} (lib_ok : Faithful ab
     have hbody : Expand.extraBody x args res = .ok body := by
       simpa only [Expand.builtinBody, hx] using hbody
     have hext : builtin_or_external_sem name sg _ vargs m t vres m' := hext
-    rw [builtin_or_external_sem, Expand.extra_unknown hx] at hext
+    rw [builtin_or_external_sem, ExtraBuiltin.unknown hx] at hext
     obtain ⟨pre, suf, code, -⟩ := find_split hinstr
     obtain ⟨rfl, rfl, value⟩ := (lib_ok.extra (program ▸ hfun) (by rw [code]; exact List.mem_append_right _ List.mem_cons_self) hx hext).inv
     rw [unsigned_toNat] at hcode

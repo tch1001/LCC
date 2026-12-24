@@ -193,20 +193,6 @@ theorem marked_effects (n : Nat) (ef : ExternalFunction) (res : BuiltinRes Mreg)
 
 /-! ## Known builtins -/
 
-theorem lookup_builtin_mem {A : Type} {sig_of : A → Signature} {name : String} {sg : Signature} {b : A}
-    {l : List (String × A)} (h : lookup_builtin sig_of name sg l = some b) : (name, b) ∈ l := by
-  induction l with
-  | nil => cases h
-  | cons x l ih =>
-    obtain ⟨n, c⟩ := x
-    simp only [lookup_builtin] at h
-    split at h
-    · rename_i e
-      cases h
-      rw [e.1]
-      exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (ih h)
-
 theorem expand_int {e : Env} {name : String} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg}
     {c : Code} {g : Ireg → Ireg → Code} (va : name ≠ "__builtin_va_start")
     (look : ∀ r a, (inlineInt r a).lookup name = some (g r a)) (none : inlineNone.lookup name = none)
@@ -295,21 +281,6 @@ private theorem known_call [ExternalCalls] {name : String} {sg : Signature} {bf 
   rw [show lookup_builtin standard_builtin_sig name sg standard_builtin_table = some bf from known] at call
   cases call with
   | intro _ _ h => exact ⟨rfl, rfl, h⟩
-
-/-- CompCert has no meaning for the names in `extraBuiltins`. -/
-theorem known_ordinary {name : String} {sg : Signature} {bf : standard_builtin} (h : knownBuiltin name sg = some bf) :
-    ExtraBuiltin.lookup name sg = none := by
-  have disjoint : ∀ x ∈ extraBuiltins, x.1 ∉ standard_builtin_table.map Prod.fst := by decide
-  cases h' : ExtraBuiltin.lookup name sg with
-  | none => rfl
-  | some b =>
-    exact absurd (List.mem_map.mpr ⟨_, lookup_builtin_mem h, rfl⟩) (disjoint _ (lookup_builtin_mem h'))
-
-theorem extra_unknown {name : String} {sg : Signature} {b : ExtraBuiltin} (h : ExtraBuiltin.lookup name sg = some b) :
-    lookup_builtin standard_builtin_sig name sg standard_builtin_table = none := by
-  cases h' : knownBuiltin name sg with
-  | none => exact h'
-  | some bf => rw [known_ordinary h'] at h; cases h
 
 private theorem builtin_expansion {e : Env} {l : Label} {name : String} {sg : Signature}
     {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg} {c : Code} (plain : ExtraBuiltin.lookup name sg = none)
@@ -479,7 +450,7 @@ theorem At.builtin {ef : ExternalFunction} {args : List (BuiltinArg Mreg)}
     | some bf =>
       obtain ⟨rfl, rfl, sem⟩ := known_call known call
       have mem := lookup_builtin_mem known
-      have plain := known_ordinary known
+      have plain := ExtraBuiltin.known_ordinary known
       cases bf <;> simp only [coveredExternal, known, specified, plain, Option.isSome_none, Bool.false_eq_true] at cov
       case BI_fsqrt =>
         refine unary_step plain (inj := Preg.FR) (g := fun r a => [.Pfsqrt .D r a]) (f := Expanded.fsqrt .D)

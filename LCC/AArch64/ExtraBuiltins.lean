@@ -88,6 +88,35 @@ def sem : (b : ExtraBuiltin) → builtin_sem b.sig.sig_res
 /-- The builtin with this name and this type. -/
 def lookup (name : String) (sg : Signature) : Option ExtraBuiltin := lookup_builtin sig name sg extraBuiltins
 
+theorem _root_.LCC.AArch64.lookup_builtin_mem {A : Type} {sig_of : A → Signature} {name : String} {sg : Signature} {b : A}
+    {l : List (String × A)} (h : lookup_builtin sig_of name sg l = some b) : (name, b) ∈ l := by
+  induction l with
+  | nil => cases h
+  | cons x l ih =>
+    obtain ⟨n, c⟩ := x
+    simp only [lookup_builtin] at h
+    split at h
+    · rename_i e
+      cases h
+      rw [e.1]
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
+/-- CompCert has no meaning for the names in `extraBuiltins`. -/
+theorem known_ordinary {name : String} {sg : Signature} {bf : standard_builtin}
+    (h : lookup_builtin standard_builtin_sig name sg standard_builtin_table = some bf) : lookup name sg = none := by
+  have disjoint : ∀ x ∈ extraBuiltins, x.1 ∉ standard_builtin_table.map Prod.fst := by decide
+  cases h' : lookup name sg with
+  | none => rfl
+  | some b =>
+    exact absurd (List.mem_map.mpr ⟨_, lookup_builtin_mem h, rfl⟩) (disjoint _ (lookup_builtin_mem h'))
+
+theorem unknown {name : String} {sg : Signature} {b : ExtraBuiltin} (h : lookup name sg = some b) :
+    lookup_builtin standard_builtin_sig name sg standard_builtin_table = none := by
+  cases h' : lookup_builtin standard_builtin_sig name sg standard_builtin_table with
+  | none => rfl
+  | some bf => rw [known_ordinary h'] at h; cases h
+
 theorem lookup_none {name : String} (h : name ∉ extraBuiltins.map Prod.fst) (sg : Signature) : lookup name sg = none := by
   unfold lookup
   generalize extraBuiltins = l at h

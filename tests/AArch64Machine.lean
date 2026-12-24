@@ -5,12 +5,14 @@
    the comments. -/
 import LCC.AArch64.Executable
 import LCC.AArch64.Machine.CopyStep
+import LCC.AArch64.Machine.ExtraStep
 
 namespace LCC.AArch64
 
 #print axioms Machine.decode_encode
 #print axioms Machine.instruction_step
 #print axioms Machine.copy_step
+#print axioms Machine.extra_step
 #print axioms Machine.machine_forward
 #print axioms Machine.load_loaded
 #print axioms MachineBackend.machine_backward
