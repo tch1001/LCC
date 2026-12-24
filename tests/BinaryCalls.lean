@@ -7,6 +7,7 @@ import LCC.X86.AsmexpandProof.Library
 import LCC.X86.Binary.Calls.Functions
 import LCC.X86.Binary.Calls.Allocator
 import LCC.X86.Binary.Calls.Strings
+import LCC.X86.Binary.Calls.Perform
 open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 
 #print axioms decode_append
@@ -92,6 +93,11 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Seen.strings_same
 #print axioms Wanted.obeys
 #print axioms Answers.strings
+#print axioms Performs.always
+#print axioms checkImageRaw_performs
+#print axioms checkImageRawWith_performs
+#print axioms checkImageWrites_performs
+#print axioms checkImageServed_arranged
 
 /-! ## External functions which exist -/
 
