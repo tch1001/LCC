@@ -6,6 +6,7 @@
    reaches one of its entry points. `Faithful` says what the proof needs of
    the library, and `Loaded` what it needs of the first state. -/
 import LCC.ARM.Machine.Jumps
+import LCC.ARM.Machine.Volatile
 import LCC.ARM.ExpandedReplay
 import LCC.ARM.ExpandedRun
 
@@ -94,6 +95,10 @@ structure Loaded [Caller] (cfg : Config) (size : Int) (p : Asm.Program) (Z : Zon
   memory : ∀ m₀ m stk, Genv.init_mem cfg p = some m₀ → Mem.alloc m₀ 0 size = (m, stk) → ∃ A : Place,
     A stk = some (s.x 13 - I32.repr size) ∧ World A Z.text address lib.entry (Genv.globalenv p) s.mem ∧
     MemRel A m s.mem ∧ Layout A Z m
+  /-- A program with builtins in its code has no volatile variable, so that
+      its volatile accesses are ordinary loads and stores. -/
+  calm : ∀ b f i, (Genv.globalenv p).find_funct_ptr b = some (.Internal f) → i ∈ f.fn_code → isBuiltin i = true →
+    Calm (Genv.globalenv p)
 
 variable [Caller]
 
@@ -251,7 +256,9 @@ theorem returned_at (cfg : Config) (sg : Signature) (v x : Val) (r : Regs) :
       ⟨set (returned cfg sg v r).rs PC x, (returned cfg sg v r).odd⟩ :=
   (Expanded.moves_at (Expanded.emit_copies) (.of (set_pair (loc_external_result cfg sg) v (undef_caller_save_regs r.rs))) x).1
 
-theorem simulation (plain : Plain cfg) (lib_ok : Faithful cfg ext size p Z address lib)
+theorem simulation (plain : Plain cfg) (ord : Ordinary cfg ext) (lib_ok : Faithful cfg ext size p Z address lib)
+    (calm : ∀ b f i, (Genv.globalenv p).find_funct_ptr b = some (.Internal f) → i ∈ f.fn_code → isBuiltin i = true →
+      Calm (Genv.globalenv p))
     {st st' : Expanded.State} {tr : ARM.Trace} {symbols : Senv.T} {start : MState} (reach : Reachable cfg ext size p st)
     (h : Matches Z address lib (Genv.globalenv p) st s) (step : Expanded.Step cfg (Genv.globalenv p) ext st tr st') :
     (∃ s', (semantics cfg.target lib Z symbols start).Plus s (Adapter.trace tr) s' ∧ Matches Z address lib (Genv.globalenv p) st' s') ∨
@@ -261,15 +268,41 @@ theorem simulation (plain : Plain cfg) (lib_ok : Faithful cfg ext size p Z addre
     rcases internal_simulation plain h step with r | ⟨d, r⟩
     · exact .inl r
     · exact .inr ⟨d, rfl, r⟩
-  | @builtin r m _ _ _ _ _ _ _ _ hf =>
+  | @builtin r m f ef args res vs _ v m' hf _ ha he =>
     cases h with
     | @intro A _ _ _ st₀ world pc =>
       obtain ⟨b, o, hpc, func, instr⟩ := fetch_some hf
       obtain ⟨base, hb, next⟩ := pc.internal b o _ hpc func (List.getElem?_eq_some_iff.mp instr).1
       obtain ⟨base', hb', placed⟩ := world.internal b _ func
       cases hb.symm.trans hb'
-      obtain ⟨l, hl, -⟩ := (⟨world, hpc, func, instr, hb, placed, next⟩ : Here A Z.text address lib.entry _ _ b o base _ r.rs s).lower
-      cases hl
+      have here : Here A Z.text address lib.entry _ f b o base (.Pbuiltin ef args res) r.rs s := ⟨world, hpc, func, instr, hb, placed, next⟩
+      obtain ⟨l, hl, size, holds⟩ := here.lower
+      have hl : builtinWords ef args res = some l := hl
+      obtain ⟨rfl, fits⟩ := volatile_step st₀ plain.little ord (calm b f _ func (List.mem_of_getElem? instr) rfl) hl ha he
+      have at' : (Expanded.Regs.of (nextinstr_nf (set_res res v (undef_regs (IR .IR14 :: (destroyed_by_builtin ef).map preg_of) r.rs)))).rs PC =
+          Val.offset_ptr (r.rs PC) 1 := by
+        have data : ∀ c args res, builtinWords c args res = some l →
+            ∀ x : Regset, set_res res v x PC = x PC := by
+          intro c args res h x
+          unfold builtinWords at h
+          split at h
+          · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+            unfold volatileLoad at h
+            split at h <;> first | rfl | cases h
+          · rfl
+          · cases h
+        show nextinstr_nf _ PC = _
+        rw [nextinstr_nf, nextinstr, set_same]
+        show Val.offset_ptr (set_res res v _ PC) 1 = _
+        rw [data ef args res hl, Asmgen.undef_preserve (by
+          unfold builtinWords at hl
+          split at hl <;> first | (simp [destroyed_by_builtin]; done) | cases hl)]
+      obtain ⟨s', ran, start', pc'⟩ := fits.moves here at'
+      rcases ran with ran | ⟨-, zero, -⟩
+      · refine .inl ⟨s', here.plus holds size ran, ?_⟩
+        obtain ⟨_, _, _, _, -, -, -, -, quiet, run⟩ := ran
+        exact .intro start' (world.congr fun a ha => (run.kept a ha.2.1).trans (quiet.keep a ha.2.1)) pc'
+      · cases zero
   | external hpc func hr ha he =>
     rename_i r r' m b ef args v m'
     cases h with
@@ -301,7 +334,7 @@ theorem matches_initial {start : MState} {st : Expanded.State} (loaded : Loaded 
 
 /-- The machine runs the loaded program as the semantics of expanded assembly
     says. -/
-theorem machine_forward (plain : Plain cfg) (lib_ok : Faithful cfg ext size p Z address lib) {start : MState}
+theorem machine_forward (plain : Plain cfg) (ord : Ordinary cfg ext) (lib_ok : Faithful cfg ext size p Z address lib) {start : MState}
     (loaded : Loaded cfg size p Z address lib start) :
     ForwardSimulation (Expanded.semantics cfg ext size p) (semantics cfg.target lib Z (Adapter.symbols p) start) := by
   refine forward_simulation_star (fun _ => rfl)
@@ -316,7 +349,7 @@ theorem machine_forward (plain : Plain cfg) (lib_ok : Faithful cfg ext size p Z 
       exact (show Rep A (.Vint n) (s.x 0) from value ▸ st₀.regs.core.x .IR0).symm
   · rintro st t st' ⟨tr, step, rfl⟩ s ⟨⟨st₀, t₀, init, run⟩, h⟩
     have reach : Reachable cfg ext size p st' := ⟨st₀, t₀ ** Adapter.trace tr, init, star_right _ run ⟨tr, step, rfl⟩ rfl⟩
-    rcases simulation plain lib_ok ⟨st₀, t₀, init, run⟩ h step with ⟨s', plus, h'⟩ | ⟨less, rfl, h'⟩
+    rcases simulation plain ord lib_ok loaded.calm ⟨st₀, t₀, init, run⟩ h step with ⟨s', plus, h'⟩ | ⟨less, rfl, h'⟩
     · exact .inl ⟨s', plus, reach, h'⟩
     · exact .inr ⟨less, rfl, reach, h'⟩
 
@@ -346,9 +379,9 @@ theorem expanded_receptive [Expanded.Offsets] (E : ExternalOk ext) (p : Asm.Prog
 
 /-- Every behaviour of the machine is one of the expanded assembly, or
     continues a behaviour in which that goes wrong. -/
-theorem machine_backward (plain : Plain cfg) (E : ExternalOk ext) (lib_ok : Faithful cfg ext size p Z address lib)
+theorem machine_backward (plain : Plain cfg) (E : ExternalOk ext) (ord : Ordinary cfg ext) (lib_ok : Faithful cfg ext size p Z address lib)
     {start : MState} (loaded : Loaded cfg size p Z address lib start) :
     BackwardSimulation (Expanded.semantics cfg ext size p) (semantics cfg.target lib Z (Adapter.symbols p) start) :=
-  Backward.forward_to_backward_simulation _ _ (machine_forward plain lib_ok loaded) (expanded_receptive E p) (semantics_determinate lib_ok start)
+  Backward.forward_to_backward_simulation _ _ (machine_forward plain ord lib_ok loaded) (expanded_receptive E p) (semantics_determinate lib_ok start)
 
 end LCC.ARM.A32

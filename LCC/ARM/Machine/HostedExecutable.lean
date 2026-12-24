@@ -26,7 +26,8 @@ def placeHosted [Caller] (cfg : Config) (lo size : Nat) (p : Asm.Program) : Exce
     | some (_,ef) => .error s!"the program needs {match ef with | .EF_external n _ | .EF_builtin n _ | .EF_runtime n _ => n | _ => "malloc or free"}"
     | none => match A32.loadHosted cfg.soft p lo size with
       | some r => .ok r
-      | none => .error "the program has instructions without machine code, or is too large"
+      | none => .error (if A32.quiet (Genv.globalenv p) then "the program has instructions without machine code, or is too large"
+          else "the program has a volatile global variable, and the machine has only memory")
 
 variable [Caller] {o : Options} {s : Source o.cfg} {lo size : Nat} {p : Asm.Program} {r : A32.Loading} {Z : A32.Zones} {start : A32.MState}
 

@@ -327,6 +327,7 @@ theorem instruction_step (st : Start A Z r m s) (plain : Plain cfg)
           | cases hb; done
           | cases hm; done
           | cases hl; done
+          | cases h; done
           | (cases hl; exact h₅ ⟨rfl, rfl⟩)
     exact fits.moves here (falls hb h)
   · cases i <;> first | exact absurd rfl hb | skip

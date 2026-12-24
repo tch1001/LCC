@@ -511,6 +511,7 @@ import LCC.ARM.Machine.Copy
 import LCC.ARM.Machine.Position
 import LCC.ARM.Machine.World
 import LCC.ARM.Machine.Jumps
+import LCC.ARM.Machine.Volatile
 import LCC.ARM.Machine.Program
 import LCC.ARM.Machine.Compiler
 import LCC.ARM.Machine.Data
