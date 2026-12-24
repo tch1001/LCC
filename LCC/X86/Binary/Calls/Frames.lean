@@ -248,16 +248,18 @@ theorem Frame.mono {E m mm A B e cs} (h : Frame E m mm A e cs) (hab : A.Entails 
     exact h.spill o (hc o ho)
 
 /-- The values which a function finds in the registers of its caller. -/
-structure Resumes (w : World) (A : Abs) (cs : Bank) (result : Bool) : Prop where
+structure Resumes (w : World) (A : Abs) (cs : Bank) (result : Yield) : Prop where
   link : A.link = false
   plain : ∀ r, num r ∈ A.plain → num r ∈ callee ∧ Scalar (cs.val r)
-  clean : ∀ r, num r ∈ A.clean → (num r ∈ callee ∧ Clean w (cs.val r) (cs.word (num r))) ∨ (num r = 0 ∧ result = true)
+  clean : ∀ r, num r ∈ A.clean → (num r ∈ callee ∧ Clean w (cs.val r) (cs.word (num r))) ∨ (num r = 0 ∧ result.clean = true)
+  short : ∀ r ∈ A.short, (r ∈ callee ∧ (cs.word r).toNat < 2^32) ∨ (r = 0 ∧ result.short = true)
+  stale : A.stale = true
 
 /-- Suspended callers. The outermost return slot belongs to the machine
     caller: Asm keeps a null sentinel there, the machine an address. The
     last two indices are what the active function relies on and promises:
-    the size of the argument area and whether it returns a clean RAX. -/
-inductive Stack (E : Env) (m : LCC.Mem) (mm : Machine.Mem) : Nat → Bank → Nat → Bool → Prop
+    the size of the argument area and what RAX holds on return. -/
+inductive Stack (E : Env) (m : LCC.Mem) (mm : Machine.Mem) : Nat → Bank → Nat → Yield → Prop
   | base {v result} (sentinel : Mem.loadv Mptr m (.Vptr E.w.stk (ofs 0)) = some Vnullptr) :
       Stack E m mm 0 ⟨E.entry.regs,v⟩ 0 result
   | call {f : Fn} {k : Nat} {l A} {e args : Nat} {cs cs' : Bank} {result}
@@ -271,13 +273,14 @@ inductive Stack (E : Env) (m : LCC.Mem) (mm : Machine.Mem) : Nat → Bank → Na
       Stack E m mm (e + A.frame + 8) cs' args result
 
 theorem Stack.weaken {E m mm e cs args args' result result'} (h : Stack E m mm e cs args result)
-    (le : args' ≤ args) (hr : result = true → result' = true) : Stack E m mm e cs args' result' := by
+    (le : args' ≤ args) (hr : result.Within result') : Stack E m mm e cs args' result' := by
   cases h with
   | base hs =>
     obtain rfl := Nat.le_zero.mp le
     exact .base hs
   | call t l a b asm ret fr k room tail =>
-    exact .call t l a ⟨b.link,b.plain,fun r h => (b.clean r h).imp_right fun ⟨h,h'⟩ => ⟨h,hr h'⟩⟩
+    exact .call t l a ⟨b.link,b.plain,fun r h => (b.clean r h).imp_right fun ⟨h,h'⟩ => ⟨h,hr.1 h'⟩,
+      fun r h => (b.short r h).imp_right fun ⟨h,h'⟩ => ⟨h,hr.2 h'⟩,b.stale⟩
       asm ret fr k (Nat.le_trans le room) tail
 
 /-- Stack arguments lie in the frame of the caller. -/

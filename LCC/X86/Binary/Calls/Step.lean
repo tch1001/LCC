@@ -298,6 +298,9 @@ def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State 
   | .move m a => some (m.exec (a.eval r) t)
   | .rip m d => some (m.exec (next + BitVec.ofInt 64 d) t)
   | .movslq d x => some { t with regs := set r d ((low (r x)).signExtend 64) }
+  | .widen d a =>
+    let v := BitVec.ofNat 32 (read s.mem (a.eval r).toNat 4)
+    some { t with regs := set r d (v.signExtend 64) }
   | .shld d x n =>
     let n := n % 32
     let v := low (r d) <<< n ||| low (r x) >>> (32 - n)

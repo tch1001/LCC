@@ -38,7 +38,7 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
   sound : ∀ f ∈ T, f.Sound T V
   lengths : ∀ f ∈ T, f.lines.length < 2^64
   /-- Registers hold no pointer at the start except RSP. -/
-  main : ∃ f ∈ T, f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given
+  main : ∃ f ∈ T, f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given ∧ f.brief = []
   /-- Link-time addresses leave room for a stack above them. -/
   bounded : ∀ f ∈ T, ∀ x ∈ f.texts, x.1 + x.2.length ≤ 2^45
   extent : ∀ v ∈ V, v.addr + v.size ≤ 2^45
@@ -340,7 +340,7 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
     exact fresh_block hm ha (Genv.find_var_info_iff.mp hg)
   have good := h.good entry limit fresh new (full := full)
   refine ⟨b,good,?_⟩
-  obtain ⟨f,hf,hid,hargs,hgiven⟩ := h.main
+  obtain ⟨f,hf,hid,hargs,hgiven,hbrief⟩ := h.main
   obtain ⟨fn,hsym,_,_⟩ := h.function f hf
   rw [hid] at hsym
   obtain ⟨_,_,old,hacc⟩ := storev_inv hst
@@ -382,7 +382,7 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
     have := entry.data v hv
     unfold Machine.Holds at this
     rwa [this] at hget
-  refine Facts.arrive (f := f) (k := 0) (pc := 0) (A := .entry f.given) (e := 0)
+  refine Facts.arrive (f := f) (k := 0) (pc := 0) (A := .entry f.given f.brief) (e := 0)
     (cs := bank (entryRegs p (.Vptr b (ofs 0)) .Vundef) s) ?_ (h.sound f hf).entry
   have undef : ∀ r, r ≠ .RSP → entryRegs p (.Vptr b (ofs 0)) .Vundef (.IR r) = .Vundef := by
     intro r hr
@@ -406,8 +406,7 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
       exact (BitVec.ofNat_toNat .. |>.trans (BitVec.setWidth_eq _)).symm
     · rw [undef r hr]
       trivial
-  · intro c n hc
-    exact nomatch hc
+  · exact nofun
   · intro r
     rw [show entryRegs p (.Vptr b (ofs 0)) .Vundef (.FR r) = .Vundef by simp [entryRegs, Pregmap.set, Pregmap.init]]
     trivial
@@ -473,5 +472,8 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
   · intro r hr
     rw [undef r fun e => hgiven (by rw [e] at hr; exact hr)]
     trivial
+  · intro r hr
+    rw [show (Abs.entry f.given f.brief).short = f.brief from rfl, hbrief] at hr
+    exact nomatch hr
 
 end LCC.Binary.Calls

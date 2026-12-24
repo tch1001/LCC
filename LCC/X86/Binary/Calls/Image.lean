@@ -102,29 +102,50 @@ theorem Image.mem_imports {u : Image} {x : Calls.Import} : x ∈ u.imports ↔ u
       rw [if_pos h.name, h.door]
       rfl
 
-/-- Operands of vector instructions at a fixed distance from RIP, and 64-bit
-    immediates: link-time addresses and sizes, for the function with these
-    bytes, by decoding one instruction after the other. -/
-def operands (a : Nat) (bytes : Bytes) : Nat → Nat → List (Nat × Nat)
-  | 0, _ => []
-  | fuel+1, pc => match Calls.Fn.fetch ⟨.xH,.xH,a,bytes,0,[],false,[],false,[],[]⟩ pc with
+/-- Whether an instruction loads a word of the table at the address in `t`. -/
+def tabular (t : Reg) : Option Instruction → Bool
+  | some ⟨_,.widen _ ⟨some b,some (_,4),0⟩⟩ => decide (b = t)
+  | _ => false
+
+/-- Operands of vector instructions at a fixed distance from RIP, 64-bit
+    immediates and jump tables: link-time addresses and sizes, for the
+    function with these bytes, by decoding one instruction after the other.
+    The lengths of the jump tables are given in the order of the code. -/
+def operands (a : Nat) (bytes : Bytes) : Nat → Nat → List Nat → List (Nat × Nat)
+  | 0, _, _ => []
+  | fuel+1, pc, tables =>
+    let fetch := Calls.Fn.fetch ⟨.xH,.xH,a,bytes,0,[],{},[],false,[],[],[]⟩
+    match fetch pc with
     | none => []
     | some i =>
       let at_ (disp : Int) := ((a : Int) + ((pc + i.size : Nat) : Int) + disp).toNat
+      let table := match i.op with
+        | .rip (.lea t) _ => tabular t (fetch (pc + i.size))
+        | _ => false
       (match i.op with
         | .rip (.loadV n _) disp => [(at_ disp,n.bytes)]
         | .rip (.mask _ _) disp => [(at_ disp,16)]
+        | .rip (.lea _) disp => if table then [(at_ disp,4 * tables.headD 0)] else []
         | .constant _ _ disp => [(at_ disp,8)]
-        | _ => []) ++ operands a bytes fuel (pc + i.size)
+        | _ => []) ++ operands a bytes fuel (pc + i.size) (if table then tables.tail else tables)
 
-/-- Constants of the code: floating-point numbers, masks, 64-bit integers. The
+/-- Lengths of the jump tables of a function. -/
+def tables (p : Asm.program) (id : Ident) : List Nat :=
+  match (Genv.find_symbol (Genv.globalenv p) id).bind (Genv.find_funct_ptr (Genv.globalenv p)) with
+  | some (.Internal fn) => fn.fn_code.filterMap fun
+    | .Pjmptbl _ t => some t.length
+    | _ => none
+  | _ => []
+
+/-- Constants of the code: floating-point numbers, masks, 64-bit integers and
+    jump tables. The
     compiler places them outside of all variables. They are in a segment
     which is not writable, and no relocation applies to them. The masks have
     to be aligned, as their instructions require. -/
 def Image.pool (u : Image) : List (Nat × Bytes) :=
   let vs := (variableIds u.program).filterMap fun id => (u.at 1 id).map fun x => (x.val.1.addr,x.val.1.size)
   let xs := (definedIds u.program).flatMap fun id => match u.at 2 id with
-    | some x => operands x.val.1.addr (x.val.2.bytes u.exe x.val.1.addr x.val.1.size) x.val.1.size 0
+    | some x => operands x.val.1.addr (x.val.2.bytes u.exe x.val.1.addr x.val.1.size) x.val.1.size 0 (tables u.program id)
     | none => []
   let rs := relocations u.exe
   let gs := segments u.exe
@@ -173,9 +194,15 @@ structure Image.Var (u : Image) (v : Calls.Var) (s : Symbol) (g : Segment) : Pro
 /-- Positions by decoding, one line after the other. -/
 def decodeLines (f : Calls.Fn) : Nat → Asm.code → List (Option Abs) → List Line
   | pc, i :: code, facts =>
-    let (emits,next) := match lower i with
-      | some ops => (f.follows ops pc).getD ([pc],pc)
-      | none => ([pc],pc + ((f.fetch pc).map Instruction.size).getD 0)
+    let after (pc : Nat) := pc + ((f.fetch pc).map Instruction.size).getD 0
+    let (emits,next) := match lower i, i with
+      | some ops, _ => (f.follows ops pc).getD ([pc],pc)
+      | none, .Pjmptbl .. =>
+        let p1 := after pc
+        let p2 := after p1
+        let p3 := after p2
+        ([pc,p1,p2,p3],after p3)
+      | none, _ => ([pc],after pc)
     ⟨i,facts.headD none,pc,emits,needs (facts.headD none) i⟩ :: decodeLines f next code facts.tail
   | _, [], _ => []
 
@@ -188,10 +215,10 @@ def Image.describe (u : Image) (ps : List Proposal) (xs : {xs // xs = u.imports}
         ps.find? fun p => decide (p.id = id) with
     | some (.Internal fn), some ⟨(s,g),hl⟩, some p =>
       let bytes := g.bytes u.exe s.addr s.size
-      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],false,[],false,[],cs.val⟩ 0 fn.fn_code p.facts
+      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],{},[],false,[],cs.val,[]⟩ 0 fn.fn_code p.facts
       if h : (Executable g s ∧ fn.fn_code = ls.map Line.instr) ∧
           ∀ r ∈ relocations u.exe, Separate s.addr s.size r.addr 8 then
-        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val⟩,rfl,s,g,
+        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val,p.brief⟩,rfl,s,g,
           hl,h.1.1,rfl,rfl,⟨fn,hs,hf,h.1.2⟩,rfl,h.2,xs.property,cs.property⟩
       else none
     | _, _, _ => none

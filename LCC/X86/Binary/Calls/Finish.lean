@@ -149,7 +149,7 @@ def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
     V.all (fun v => !v.shared || match Genv.find_var_info (Genv.globalenv p) v.block with
       | some g => g.gvar_readonly
       | none => true) &&
-    T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given)
+    T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given ∧ f.brief = [])
 
 theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
     (functions : ∀ f ∈ T, ∃ fn, Genv.find_symbol (Genv.globalenv p) f.id = some f.block ∧
