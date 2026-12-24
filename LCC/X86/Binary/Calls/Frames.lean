@@ -14,18 +14,15 @@ open Asm
 theorem read_other {mm : Machine.Mem} {p q n : Nat} {xs : Bytes}
     (h : q + n ≤ p ∨ p + xs.length ≤ q) : read (write mm p xs) q n = read mm q n := by
   unfold read
-  congr 1
-  apply List.map_congr_left
-  intro i hi
+  refine congrArg (fun xs => unsigned (List.map (· % 256) xs)) (List.map_congr_left fun i hi => ?_)
   have := List.mem_range.mp hi
   exact write_other (by omega)
 
 theorem read_congr {mm mm' : Machine.Mem} {q n : Nat} (h : ∀ i < n, mm' (q+i) = mm (q+i)) :
     read mm' q n = read mm q n := by
   unfold read
-  congr 1
-  apply List.map_congr_left
-  exact fun i hi => h i (List.mem_range.mp hi)
+  exact congrArg (fun xs => unsigned (List.map (· % 256) xs))
+    (List.map_congr_left fun i hi => h i (List.mem_range.mp hi))
 
 theorem read_write {mm : Machine.Mem} {p : Nat} (x : Word) :
     BitVec.ofNat 64 (read (write mm p (digits 8 x.toNat)) p 8) = x := by
@@ -37,28 +34,29 @@ theorem read_write {mm : Machine.Mem} {p : Nat} (x : Word) :
   rw [this, Nat.mod_eq_of_lt x.isLt, BitVec.ofNat_toNat, BitVec.setWidth_eq]
 
 /-- A load of the stack is unaffected by a store at another coordinate. -/
+theorem Put.slot {ch' : MemoryChunk} {m m' : LCC.Mem} {b : LCC.Block} {u : Val} {i j : Int} {cs : List Memval}
+    (hs : Put m b (POfs.unsigned (ofs j)) cs m')
+    (hi : i ≤ outer) (hj : j ≤ outer) (lo : -8 ≤ i) (lo' : -8 ≤ j)
+    (h : i ≤ j - cs.length ∨ j ≤ i - size_chunk ch')
+    (hl : Mem.loadv ch' m (.Vptr b (ofs i)) = some u) :
+    Mem.loadv ch' m' (.Vptr b (ofs i)) = some u := by
+  refine hs.load (.inr ?_) hl
+  rw [ofs_unsigned hi lo, ofs_unsigned hj lo']
+  omega
+
 theorem slot_other {ch ch' : MemoryChunk} {m m' : LCC.Mem} {b : LCC.Block} {v u : Val} {i j : Int}
     (hs : Mem.storev ch m (.Vptr b (ofs j)) v = some m')
     (hi : i ≤ outer) (hj : j ≤ outer) (lo : -8 ≤ i) (lo' : -8 ≤ j)
     (h : i ≤ j - size_chunk ch ∨ j ≤ i - size_chunk ch')
     (hl : Mem.loadv ch' m (.Vptr b (ofs i)) = some u) :
-    Mem.loadv ch' m' (.Vptr b (ofs i)) = some u := by
-  have hst := Mem.storev_store _ _ _ _ _ _ hs
-  unfold Mem.loadv at hl ⊢
-  dsimp only at hl ⊢
-  rw [Mem.load_store_other _ _ _ _ _ _ hst]
-  · exact hl
-  · right
-    rw [ofs_unsigned hi lo, ofs_unsigned hj lo']
-    omega
+    Mem.loadv ch' m' (.Vptr b (ofs i)) = some u :=
+  (storev_put hs).slot hi hj lo lo' (by rw [encode_length]; exact h) hl
+
+theorem Bounded.put {m m' b b' o cs} (h : Bounded m b) (hs : Put m b' o cs m') : Bounded m' b :=
+  fun o k p hp => h o k p (hs.perm.mp hp)
 
 theorem Bounded.store {ch m m' b b' o v} (h : Bounded m b)
-    (hs : Mem.storev ch m (.Vptr b' o) v = some m') : Bounded m' b := by
-  have := (storev_inv hs).2.2.2
-  intro o k p hp
-  refine h o k p ?_
-  unfold Mem.perm at hp ⊢
-  rwa [this] at hp
+    (hs : Mem.storev ch m (.Vptr b' o) v = some m') : Bounded m' b := h.put (storev_put hs)
 
 /-! ## Code -/
 
@@ -154,7 +152,7 @@ theorem Env.Good.means {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f
       rw [show ((E.bias : Int) + f.addr + ((next : Int) + disp)) = ((E.bias + a : Nat) : Int) by omega,
         BitVec.ofInt_natCast, BitVec.toNat_ofNat]
       exact Nat.mod_eq_of_lt (by omega)
-    have hx : read s.mem (E.at f next + BitVec.ofInt 64 disp).toNat 8 = unsigned (xs.take 8) := by
+    have hx : read s.mem (E.at f next + BitVec.ofInt 64 disp).toNat 8 = unsigned ((xs.take 8).map (· % 256)) := by
       unfold Machine.Holds at hold
       obtain ⟨n,hn⟩ : ∃ n, xs.length = 8 + n := ⟨xs.length - 8,by omega⟩
       rw [hn, Machine.fetch_add] at hold
@@ -355,40 +353,34 @@ theorem Stack.above {E : Env} {ge : genv} {m m' mm mm' e cs args result} (good :
     exact Stack.call t hl hab b asm' ret' fr' kp room ih'
 
 /-- A store strictly below a position does not reach it. -/
-theorem Above.store {E ch m m' v e j mm} {n : Nat} {xs : Bytes} (hw : E.w.Fits)
-    (hs : Mem.storev ch m (.Vptr E.w.stk (ofs ((j : Nat) : Int))) v = some m')
-    (hn : size_chunk ch = n) (len : xs.length = n) (hj : j ≤ E.w.depth) (h : e + n ≤ j) :
+theorem Above.put {E m m' e j mm cs} {n : Nat} {xs : Bytes} (hw : E.w.Fits)
+    (hs : Put m E.w.stk (POfs.unsigned (ofs ((j : Nat) : Int))) cs m')
+    (hn : cs.length = n) (len : xs.length = n) (hj : j ≤ E.w.depth) (h : e + n ≤ j) :
     Above E m m' mm (write mm (E.w.top - j) xs) e := by
   have := hw.limit
   have := hw.room
   refine ⟨?_,?_,?_⟩
   · intro ch' i u hi _ hc hl
-    exact slot_other hs (by omega) (by omega) (by omega) (by omega) (.inl (by omega)) hl
+    exact hs.slot (by omega) (by omega) (by omega) (by omega) (.inl (by omega)) hl
   · intro a ha _
     exact write_other (by omega)
   · intro o ho _
-    refine (storev_inv hs).2.2.1 _ _ (.inr (.inr ?_))
+    refine hs.old _ _ (.inr (.inr ?_))
     rw [ofs_unsigned (by omega) (by omega)]
     omega
 
 /-- A store to a variable does not reach the stack. -/
-theorem Above.data {E ch m m' v b o mm} {x n : Nat} {xs : Bytes} (hw : E.w.Fits)
-    (hs : Mem.storev ch m (.Vptr b o) v = some m') (hb : b ≠ E.w.stk) {a k : Nat}
+theorem Above.data {E m m' b o mm} {cells : List Memval} {x n : Nat} {xs : Bytes} (hw : E.w.Fits)
+    (hs : Put m b o cells m') (hb : b ≠ E.w.stk) {a k : Nat}
     (hp : E.w.place b = some (a,k)) (lo : a ≤ x) (hi : x + n ≤ a + k) (len : xs.length = n) :
     (∀ e ≤ E.w.depth, Above E m m' mm (write mm x xs) e) ∧
       ∀ {A e cs}, A.Formed → Frame E m mm A e cs → Frame E m' (write mm x xs) A e cs := by
-  have hst := Mem.storev_store _ _ _ _ _ _ hs
   have := hw.apart _ _ _ hp
   have := hw.room
   have load : ∀ {ch' i u}, Mem.loadv ch' m (.Vptr E.w.stk (ofs i)) = some u →
-      Mem.loadv ch' m' (.Vptr E.w.stk (ofs i)) = some u := by
-    intro ch' i u hl
-    unfold Mem.loadv at hl ⊢
-    dsimp only at hl ⊢
-    rw [Mem.load_store_other _ _ _ _ _ _ hst _ _ _ (.inl (Ne.symm hb))]
-    exact hl
+      Mem.loadv ch' m' (.Vptr E.w.stk (ofs i)) = some u := hs.load (.inl (Ne.symm hb))
   have cells : ∀ o, cell m' E.w.stk o = cell m E.w.stk o :=
-    fun o => (storev_inv hs).2.2.1 _ _ (.inl (Ne.symm hb))
+    fun o => hs.old _ _ (.inl (Ne.symm hb))
   refine ⟨fun e low => ⟨fun _ _ _ _ _ _ hl => load hl,fun a _ _ => write_other (by omega),
     fun o _ _ => cells o⟩,fun {A e cs} hA h => ⟨?_,fun r o hr => load (h.value r o hr),
     fun o ho => load (h.slot o ho),fun o ho => ?_⟩⟩
@@ -406,9 +398,9 @@ theorem Above.data {E ch m m' v b o mm} {x n : Nat} {xs : Bytes} (hw : E.w.Fits)
     exact hc i hi
 
 /-- A store away from all tracked slots of a frame. -/
-theorem Frame.other {E m m' mm A e cs ch v} {j n : Nat} {xs : Bytes} (hw : E.w.Fits) (hb : Bounded m E.w.stk)
-    (h : Frame E m mm A e cs) (hA : A.Formed) (hs : Mem.storev ch m (.Vptr E.w.stk (ofs (j : Int))) v = some m')
-    (hn : size_chunk ch = n) (len : xs.length = n) (hj : j ≤ E.w.depth) (low : e ≤ E.w.depth)
+theorem Frame.other {E m m' mm A e cs} {cells : List Memval} {j n : Nat} {xs : Bytes} (hw : E.w.Fits) (hb : Bounded m E.w.stk)
+    (h : Frame E m mm A e cs) (hA : A.Formed) (hs : Put m E.w.stk (POfs.unsigned (ofs (j : Int))) cells m')
+    (hn : cells.length = n) (len : xs.length = n) (hj : j ≤ E.w.depth) (low : e ≤ E.w.depth)
     (away : ∀ o, ((∃ r, (r,o) ∈ A.saved) ∨ A.slot = some o ∨ o ∈ A.spill) →
       j + 8 ≤ e + A.frame - o ∨ e + A.frame - o + n ≤ j) :
     Frame E m' (write mm (E.w.top - j) xs) A e cs := by
@@ -422,7 +414,7 @@ theorem Frame.other {E m m' mm A e cs ch v} {j n : Nat} {xs : Bytes} (hw : E.w.F
     intro ch' o u inside hz ha hl
     have := outer_eq
     have := (hb.coordinate (loadv_inv hl).1 (by omega) (by omega)).1
-    exact slot_other hs (by omega) (by omega) (by omega) (by omega) (by omega) hl
+    exact hs.slot (by omega) (by omega) (by omega) (by omega) (by omega) hl
   constructor
   · intro r o hr
     obtain ⟨hd,hv⟩ := h.saved r o hr
@@ -438,7 +430,7 @@ theorem Frame.other {E m m' mm A e cs ch v} {j n : Nat} {xs : Bytes} (hw : E.w.F
     obtain ⟨hd,hc⟩ := h.spill o ho
     refine ⟨hd,fun i hi => ?_⟩
     have := hc i hi
-    rwa [write_other (by omega), (storev_inv hs).2.2.1 _ _ (.inr (by
+    rwa [write_other (by omega), hs.old _ _ (.inr (by
       rw [ofs_unsigned (by omega) (by omega)]
       omega))]
 
@@ -503,9 +495,9 @@ theorem Active.high {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.
     active functions. -/
 theorem Active.write {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
     {m m' : LCC.Mem} {mm : Machine.Mem} {A o lo hi} (ha : Active E.table m E.w.stk A o lo hi)
-    {ch v} {j n : Nat} {xs : Bytes} (hb : Bounded m E.w.stk)
-    (hs : Mem.storev ch m (.Vptr E.w.stk (ofs (j : Int))) v = some m')
-    (hn : size_chunk ch = n) (length : xs.length = n) (hj : j ≤ E.w.depth) (h1 : lo ≤ outer - j)
+    {cells : List Memval} {j n : Nat} {xs : Bytes} (hb : Bounded m E.w.stk)
+    (hs : Put m E.w.stk (POfs.unsigned (ofs (j : Int))) cells m')
+    (hn : cells.length = n) (length : xs.length = n) (hj : j ≤ E.w.depth) (h1 : lo ≤ outer - j)
     (h2 : outer - j + n ≤ hi) : ∀ {e cs args result}, o = outer - ((e + A.frame : Nat) : Int) → A.Formed →
       e ≤ E.w.depth → Frame E m mm A e cs → Stack E m mm e cs args result →
       Frame E m' (Calls.write mm (E.w.top - j) xs) A e cs ∧
@@ -522,7 +514,7 @@ theorem Active.write {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E
     intro e cs args result ho formed low fr st
     obtain ⟨a1,a2,a3,a4⟩ := formed.2.2.2.2.2
     refine ⟨fr.other good.fits hb formed hs hn length hj low ?_,
-      st.above good (.store good.fits hs hn length hj (by omega)) low⟩
+      st.above good (.put good.fits hs hn length hj (by omega)) low⟩
     intro p hp
     have := inside formed hp
     have : p + 8 ≤ A.area.1 ∨ A.area.2 ≤ p := by
@@ -542,7 +534,7 @@ theorem Active.write {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E
     refine ⟨fr.other good.fits hb formed hs hn length hj low fun p hp => ?_,back ?_ ?_ fr' st'⟩
     · have := inside formed hp
       omega
-    · exact slot_other hs (by omega) (by omega) (by omega) (by omega) (.inr (by rw [mptr_size]; omega)) ret
+    · exact hs.slot (by omega) (by omega) (by omega) (by omega) (.inr (by rw [mptr_size]; omega)) ret
     · exact read_other (by omega)
 
 end LCC.Binary.Calls

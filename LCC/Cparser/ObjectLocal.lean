@@ -450,6 +450,12 @@ theorem After.mono {c : Mem → Option (Out α)} (h : After X c) (hr : ∀ b o, 
 
 variable {K : Composites}
 
+theorem carrier_same {F : Block → Int → Prop} {m m' : Mem} (hs : Agree F m m') {b : Block} {o : Ptrofs}
+    {sz : Ctypes.intsize} (hF : ∀ i, POfs.unsigned o ≤ i →
+      i < POfs.unsigned o + size_chunk (Cop.chunk_for_carrier sz) → F b i) :
+    carrier m' b o sz = carrier m b o sz := by
+  unfold carrier; rw [hs.loadv hF]
+
 /-- Read an object, then go on. -/
 theorem After.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem → Option (Out β)}
     (hk : ∀ v Y, After (X ++ Y) (k (v, Y))) :
@@ -462,6 +468,9 @@ theorem After.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem → Opt
     unfold Objects.fetch at h₁
     split at h₁
     · cases h₁; exact Writes.nil
+    · obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+      obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+      cases h₁; exact Writes.of_read
     · split at h₁
       · obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
         obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
@@ -479,6 +488,10 @@ theorem After.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem → Opt
   unfold Objects.fetch at h₁ ⊢
   split at h₁
   · rfl
+  · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+    obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+    cases h₁
+    rw [carrier_same hs fun i h₁ h₂ => hr _ i ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩))]
   · split at h₁
     · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
@@ -574,12 +587,75 @@ theorem assign_local {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
     · contradiction
   · contradiction
 
-/-! ## Operators -/
-
 /-- The log of a finished computation, up to its order and settled effects. -/
 macro "logs" : tactic => `(tactic| exact .done
   (by intro b o; constructor <;> first | exact id | (simp only [Reads.append, Reads.settle, List.nil_append]; grind))
   (by intro b o; constructor <;> first | exact id | (simp only [Writes.append, Writes.settle, List.nil_append]; grind)))
+
+/-- A store changes contents only. -/
+theorem store_keeps {t : Ctypes.type} {i : Item} {v w : Val} {m m₁ : Mem} {Z : Log}
+    (h : store K t i v m = some (w, m₁, Z)) :
+    m₁.nextblock = m.nextblock ∧ m₁.mem_access = m.mem_access := by
+  unfold store at h
+  split at h
+  · obtain ⟨⟨_, m₂, _⟩, hm, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    exact assign_keeps hm
+  · split at h
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, hm, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      have hm := Mem.storev_store _ _ _ _ _ _ hm
+      exact ⟨(Mem.store_put hm).next, (Mem.store_put hm).access⟩
+    · contradiction
+  · contradiction
+
+theorem store_local {t : Ctypes.type} {i : Item} {v : Val} : Local (store K t i v) := by
+  cases i with
+  | value => exact .none
+  | place b o => exact After.bind assign_local fun _ _ => by logs
+  | bits b o sz sg pos width =>
+    cases v with
+    | Vint x =>
+      intro m a m₁ L h
+      have nil : ∀ {P : Prop} c i, (Reads [] c i → P) ∧ (Writes [] c i → P) := by
+        intro P c i
+        constructor <;> (intro h; first | exact absurd h Reads.nil | exact absurd h Writes.nil)
+      refine ⟨fun c i => (nil c i).1, fun c i => (nil c i).2, ?_⟩
+      obtain ⟨_, hf, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨n, hn, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, hm, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      have hle : POfs.unsigned o + size_chunk (Cop.chunk_for_carrier sz) ≤ I64.modulus := by
+        unfold Mem.storev at hm
+        dsimp only at hm
+        split at hm
+        · assumption
+        · contradiction
+      have hm := Mem.storev_store _ _ _ _ _ _ hm
+      have hp := Mem.store_put hm
+      generalize hc : Val.Vint (insertBits (Cop.first_bit sz pos width) width n x) = c at hm hp
+      have hl : ((encode_val (Cop.chunk_for_carrier sz) c).length : Int) =
+          size_chunk (Cop.chunk_for_carrier sz) := by
+        rw [encode_val_length, size_chunk_conv]
+      refine ⟨fun n _ => hp.frame fun i h₁ h₂ => Writes.append.mpr (.inr (writes_span ⟨rfl, h₁,
+        by rwa [hl] at h₂⟩)), .of_access hp.access, fun F m' hs hr _ => ?_⟩
+      obtain ⟨m₁', hm'⟩ := hs.store hm
+      refine ⟨m₁', ?_, hp.same (Mem.store_put hm') hs fun c i hw => hw.imp id fun hw => ?_⟩
+      · refine Option.bind_eq_some_iff.mpr ⟨_, hf, Option.bind_eq_some_iff.mpr ⟨n, ?_,
+          Option.bind_eq_some_iff.mpr ⟨m₁', ?_, rfl⟩⟩⟩
+        · rw [carrier_same hs fun i h₁ h₂ =>
+            hr _ i (Reads.append.mpr (.inl (Reads.span.mpr ⟨rfl, h₁, h₂⟩)))]
+          exact hn
+        · simp only [hc, Mem.storev, if_pos hle, hm']
+      · rcases Writes.append.mp hw with hw | hw
+        · exact absurd hw Writes.of_read
+        · obtain ⟨rfl, h₁, h₂⟩ := Writes.span.mp hw
+          exact ⟨rfl, h₁, by rwa [hl]⟩
+    | _ => exact .none
+
+/-! ## Operators -/
 
 theorem evalUnary_local {op : C.unary_operator} {t : Ctypes.type} {r : Mem → Option (Out Item)}
     (h : Local r) : Local (fun m => evalUnary K op t (r m)) := by
@@ -587,13 +663,13 @@ theorem evalUnary_local {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
   split
   · exact After.bind (rvalue_local h) fun _ _ => After.fixed fun _ _ => by logs
   · refine After.bind h fun i _ => ?_
-    cases i
-    · logs
-    · exact .none
+    cases i with
+    | place => logs
+    | _ => exact .none
   · refine After.bind h fun i _ => ?_
-    cases i
-    · exact After.fixed fun _ _ => by logs
-    · exact .none
+    cases i with
+    | place => exact After.fixed fun _ _ => by logs
+    | _ => exact .none
   · refine After.bind (rvalue_local h) fun v _ => ?_
     cases v with
     | Vptr b o =>
@@ -606,10 +682,8 @@ theorem evalUnary_local {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     · exact After.bind (rvalue_local h) fun _ _ => After.step (fun _ _ => (unary_same · ..)) fun _ => by logs
     · exact After.bind (rvalue_local h) fun _ _ => by logs
     · refine After.bind h fun i _ => ?_
-      cases i
-      · refine After.fetch fun _ _ => After.step (fun _ _ => (stepped_same · ..)) fun _ => ?_
-        exact After.bind assign_local fun _ _ => After.fixed fun _ _ => by logs
-      · exact .none
+      refine After.fetch fun _ _ => After.step (fun _ _ => (stepped_same · ..)) fun _ => ?_
+      exact After.bind store_local fun _ _ => After.fixed fun _ _ => by logs
     · exact .none
 
 theorem evalSecond_local {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r) :
@@ -639,18 +713,14 @@ theorem evalBinary_local {op : C.binary_operator} {s t : Ctypes.type} {u : Optio
       · exact evalSecond_local k
       · logs
     · refine After.bind h fun i _ => ?_
-      cases i
-      · refine After.bind (rvalue_local k) fun _ _ => After.fixed fun _ _ => ?_
-        refine After.step (fun _ _ => (cast_same · ..)) fun _ => ?_
-        exact After.bind assign_local fun _ _ => After.fixed fun _ _ => by logs
-      · exact .none
+      refine After.bind (rvalue_local k) fun _ _ => After.fixed fun _ _ => ?_
+      refine After.step (fun _ _ => (cast_same · ..)) fun _ => ?_
+      exact After.bind store_local fun _ _ => After.fixed fun _ _ => by logs
     · refine After.bind h fun i _ => ?_
-      cases i
-      · refine After.bind (rvalue_local k) fun _ Y => After.fetch fun _ R => After.fixed fun _ _ => ?_
-        refine After.step (fun _ _ => (binary_same · ..)) fun _ => After.fixed fun _ _ => ?_
-        refine After.step (fun _ _ => (cast_same · ..)) fun _ => ?_
-        exact After.bind assign_local fun _ _ => After.fixed fun _ _ => by logs
-      · exact .none
+      refine After.bind (rvalue_local k) fun _ Y => After.fetch fun _ R => After.fixed fun _ _ => ?_
+      refine After.step (fun _ _ => (binary_same · ..)) fun _ => After.fixed fun _ _ => ?_
+      refine After.step (fun _ _ => (cast_same · ..)) fun _ => ?_
+      exact After.bind store_local fun _ _ => After.fixed fun _ _ => by logs
     · exact .none
 
 theorem converted_local {s t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r) :

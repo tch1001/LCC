@@ -16,32 +16,41 @@ inductive Source where
   | real
   | null
 
-/-- The initialization of a part of the type `type` at an offset. -/
+/-- Where a part of an object is. For a bit-field, `bits` says which bits of
+    the carrier at the offset it has. -/
+structure Spot where
+  offset : Ptrofs := POfs.zero
+  bits : Ctypes.bitfield := .Full
+  deriving DecidableEq
+
+/-- The initialization of a part of the declared type `type`. -/
 structure Step where
-  offset : Ptrofs
+  spot : Spot
   type : Ty
   source : Source
 
-/-- The offset of an array element of type `t`. -/
-def element (ce : Ctypes.composite_env) (t : Ty) (o : Ptrofs) (i : Nat) : Ptrofs :=
-  POfs.add o (I64.mul (POfs.repr (Ctypes.sizeof ce t))
+/-- The place of an array element of type `t`. -/
+def element (ce : Ctypes.composite_env) (t : Ty) (o : Spot) (i : Nat) : Spot where
+  offset := POfs.add o.offset (I64.mul (POfs.repr (Ctypes.sizeof ce t))
     (Cop.ptrofs_of_int .Signed (I32.repr (i : Int))))
 
-/-- The offset of a field. -/
-def fieldAt (ce : Ctypes.composite_env) (t : Ty) (f : Ident) (o : Ptrofs) : Option Ptrofs := do
+/-- The place of a field. -/
+def fieldAt (ce : Ctypes.composite_env) (t : Ty) (f : Ident) (o : Spot) : Option Spot := do
   let ms ← fields ce t
-  let r ← match t with
+  let (d, bits) ← match t with
     | .Tstruct .. => ok (Ctypes.field_offset ce f ms)
     | _ => ok (Ctypes.union_field_offset ce f ms)
-  match r with
-  | (d, .Full) => some (POfs.add o (POfs.repr d))
-  | _ => none
+  return ⟨POfs.add o.offset (POfs.repr d), bits⟩
+
+/-- The members that can have an initializer. An unnamed bit-field has none. -/
+def named (ce : Ctypes.composite_env) (t : Ty) : Option Ctypes.members := do
+  return (← fields ce t).filter fun m => !Ctypes.member_is_padding m
 
 /-- A part without an initializer becomes zero, a union through its first
     member. With `fill`, so do the elements of an array. Without it they are
     zero already, since the object has static storage. `d` bounds the nesting
     of arrays and structures. -/
-def blank (ce : Ctypes.composite_env) (fill : Bool) : Nat → Ptrofs → Ty → Option (List Step)
+def blank (ce : Ctypes.composite_env) (fill : Bool) : Nat → Spot → Ty → Option (List Step)
   | _, o, .Tint s i a => some [⟨o, .Tint s i a, .number 0⟩]
   | _, o, .Tlong s a => some [⟨o, .Tlong s a, .number 0⟩]
   | _, o, .Tfloat s a => some [⟨o, .Tfloat s a, .real⟩]
@@ -51,12 +60,12 @@ def blank (ce : Ctypes.composite_env) (fill : Bool) : Nat → Ptrofs → Ty → 
         return (← (List.range n.toNat).mapM fun i => blank ce fill d (element ce t o i) t).flatten
       else some []
   | d+1, o, .Tstruct i a => do
-      let ms ← fields ce (.Tstruct i a)
+      let ms ← named ce (.Tstruct i a)
       return (← ms.mapM fun m => do
         blank ce fill d (← fieldAt ce (.Tstruct i a) (Ctypes.name_member m) o)
           (Ctypes.type_member m)).flatten
   | d+1, o, .Tunion i a => do
-      let m ← (← fields ce (.Tunion i a)).head?
+      let m ← (← named ce (.Tunion i a)).head?
       blank ce fill d (← fieldAt ce (.Tunion i a) (Ctypes.name_member m) o) (Ctypes.type_member m)
   | _, _, _ => none
 
@@ -102,16 +111,24 @@ def Init.set (i : Init) (union : Bool) (k : Nat) (x : Init) : Init :=
 def partType (ce : Ctypes.composite_env) (t : Ty) (k : Nat) : Option Ty :=
   match t with
   | .Tarray u n _ => if (k : Int) < n then some u else none
-  | t => do return Ctypes.type_member (← (← fields ce t)[k]?)
+  | t => do return Ctypes.type_member (← (← named ce t)[k]?)
 
-/-- The element or member that a designator selects. -/
-def designated (ρ : Scope) (ce : Ctypes.composite_env) (t : Ty) : initwhat → Option Nat
+/-- The element or member that the designator `w` selects, with the
+    designators that are left for it. A member of an anonymous member selects
+    that one first. -/
+def designated (ρ : Scope) (ce : Ctypes.composite_env) (t : Ty) (w : initwhat) (ws : List initwhat) :
+    Option (Nat × {r : List initwhat // sizeOf r ≤ 1 + sizeOf w + sizeOf ws}) :=
+  match w with
   | .ATINDEX_INIT e => do
       guard (isArray t)
       let n ← integer (← constant ρ e)
       guard (0 ≤ n)
-      return n.toNat
-  | .INFIELD_INIT f => do (← fields ce t).findIdx? fun m => Ctypes.name_member m == field f
+      return (n.toNat, ⟨ws, by omega⟩)
+  | .INFIELD_INIT f => do
+      let fs ← way ce t f
+      let g ← fs.getLast?
+      let k ← (← named ce t).findIdx? fun m => Ctypes.name_member m == field g
+      return (k, if fs.length = 1 then ⟨ws, by omega⟩ else ⟨.INFIELD_INIT f :: ws, by simp⟩)
 
 abbrev Items := List (List initwhat × init_expression)
 
@@ -171,7 +188,9 @@ def place (ρ : Scope) (ce : Ctypes.composite_env) (d : Nat) (t : Ty) (y : Init)
       let u ← partType ce t k
       let (x, ⟨r, h⟩) ← match ws with
         | [] => consume ρ ce d u i is
-        | w :: ws => place ρ ce d u (y.part k) (← designated ρ ce u w) ws i is
+        | w :: ws => do
+            let (j, ⟨ws', _⟩) ← designated ρ ce u w ws
+            place ρ ce d u (y.part k) j ws' i is
       let (z, ⟨q, h'⟩) ← following ρ ce d t (y.set (isUnion t) k x) k r
       return (z, ⟨q, Nat.le_trans h' h⟩)
 termination_by (1 + sizeOf i + sizeOf is + sizeOf ws, 2 * d)
@@ -203,7 +222,8 @@ def fill (ρ : Scope) (ce : Ctypes.composite_env) (d : Nat) (t : Ty) (y : Init) 
       let (z, ⟨r, _⟩) ← place ρ ce d t y 0 [] i is
       fill ρ ce d t z false r
   | (w :: ws, i) :: is => do
-      let (z, ⟨r, _⟩) ← place ρ ce d t y (← designated ρ ce t w) ws i is
+      let (k, ⟨ws', _⟩) ← designated ρ ce t w ws
+      let (z, ⟨r, _⟩) ← place ρ ce d t y k ws' i is
       fill ρ ce d t z false r
 termination_by (sizeOf js, 2 * d)
 decreasing_by all_goals (simp_wf <;> omega)
@@ -211,7 +231,7 @@ end
 
 mutual
 /-- The assignments to the parts of an object, in the order of the parts. -/
-def Init.steps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (o : Ptrofs)
+def Init.steps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (o : Spot)
     (i : Init) : Option (List Step) :=
   match i with
   | .blank => Objects.blank ce fill d o t
@@ -223,19 +243,19 @@ def Init.steps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (o :
   | .parts is =>
       match d, t with
       | d+1, .Tarray u n _ => elementSteps ce fill d u n.toNat o 0 is
-      | d+1, .Tstruct s a => do memberSteps ce fill d (.Tstruct s a) o (← fields ce (.Tstruct s a)) is
+      | d+1, .Tstruct s a => do memberSteps ce fill d (.Tstruct s a) o (← named ce (.Tstruct s a)) is
       | _, _ => none
   | .member k i =>
       match d with
       | 0 => none
       | d+1 => do
-          let m ← (← fields ce t)[k]?
+          let m ← (← named ce t)[k]?
           i.steps ce fill d (Ctypes.type_member m) (← fieldAt ce t (Ctypes.name_member m) o)
 termination_by (sizeOf i, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- Elements from number `k` on, of `n`. -/
-def elementSteps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (n : Nat) (o : Ptrofs)
+def elementSteps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (n : Nat) (o : Spot)
     (k : Nat) (is : List Init) : Option (List Step) :=
   match is with
   | [] =>
@@ -250,7 +270,7 @@ termination_by (sizeOf is, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The fields `ms` of a structure of type `t`. -/
-def memberSteps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (o : Ptrofs)
+def memberSteps (ce : Ctypes.composite_env) (fill : Bool) (d : Nat) (t : Ty) (o : Spot)
     (ms : Ctypes.members) (is : List Init) : Option (List Step) :=
   match ms, is with
   | [], [] => some []
@@ -266,7 +286,7 @@ decreasing_by all_goals (simp_wf <;> omega)
 end
 
 /-- An initializer as assignments to the parts of an object, in order. -/
-def plan (ρ : Scope) (ce : Ctypes.composite_env) (fill : Bool) (t : Ty) (o : Ptrofs) :
+def plan (ρ : Scope) (ce : Ctypes.composite_env) (fill : Bool) (t : Ty) (o : Spot) :
     init_expression → Option (List Step)
   | .NO_INIT => none
   | .SINGLE_INIT e =>
@@ -399,7 +419,7 @@ theorem place_within {n ρ ce d t y k ws i is x} {r : Rest is} (h : place ρ ce 
           exact following_within hf ((hy.split hs).set (consume_within hc hi his)) (Nat.le_trans hr his)
       | w :: ws =>
           simp only [place, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
-          obtain ⟨y', hs, u, _, k', _, ⟨x, r, hr⟩, hc, ⟨z, q, hq⟩, hf, rfl, _⟩ := h
+          obtain ⟨y', hs, u, _, ⟨j, ws', hw⟩, _, ⟨x, r, hr⟩, hc, ⟨z, q, hq⟩, hf, rfl, _⟩ := h
           exact following_within hf ((hy.split hs).set (place_within hc (hy.split hs).part hi his)) (Nat.le_trans hr his)
 termination_by (1 + sizeOf i + sizeOf is + sizeOf ws, 2 * d)
 decreasing_by all_goals (simp_wf <;> omega)
@@ -431,7 +451,7 @@ theorem fill_within {n ρ ce d t y first js x} (h : fill ρ ce d t y first js = 
       exact fill_within hf (place_within hp hy (by omega) (by omega)) (Nat.le_trans hr (by omega))
   | (w :: ws, i) :: is =>
       simp only [fill, bind, Option.bind_eq_some_iff] at h
-      obtain ⟨_, _, ⟨z, r, hr⟩, hp, hf⟩ := h
+      obtain ⟨⟨k, ws', hw⟩, _, ⟨z, r, hr⟩, hp, hf⟩ := h
       simp at hjs
       exact fill_within hf (place_within hp hy (by omega) (by omega)) (Nat.le_trans hr (by omega))
 termination_by (sizeOf js, 2 * d)

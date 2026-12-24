@@ -393,11 +393,16 @@ import LCC.Cparser.ObjectTempAtoms
 import LCC.Cparser.ObjectMoves
 import LCC.Cparser.ObjectOrder
 import LCC.Cparser.ObjectHoist
+import LCC.Cparser.ObjectReading
+import LCC.Cparser.ObjectScatter
 import LCC.Cparser.ObjectPass
 import LCC.Cparser.ObjectTempSim
 import LCC.Cparser.ObjectTempMemory
 import LCC.Cparser.ObjectTempExpr
 import LCC.Cparser.ObjectTempLiteral
+import LCC.Cparser.ObjectTwin
+import LCC.Cparser.ObjectTempScatter
+import LCC.Cparser.ObjectPlaces
 import LCC.Cparser.ObjectTempPass
 import LCC.Cparser.ObjectTempStmt
 import LCC.Cparser.ObjectTempFrame
@@ -585,6 +590,7 @@ import LCC.Cfrontend.C2CScalarFundef
 import LCC.Cfrontend.C2CScalarUnit
 import LCC.Cfrontend.C2CScalarProgram
 import LCC.Cfrontend.C2CTrace
+import LCC.Cfrontend.C2CObjectCalm
 import LCC.Cfrontend.C2CObjectCells
 import LCC.Cfrontend.C2CObjectExpr
 import LCC.Cfrontend.C2CObjectContext
@@ -622,6 +628,9 @@ import LCC.X86.Binary.Calls.Image
 import LCC.X86.Binary.Calls.ImageExternal
 import LCC.X86.AsmexpandProof.Library
 import LCC.X86.AsmexpandProof.OpenCheck
+import LCC.X86.AsmexpandProof.Raw
+import LCC.X86.AsmexpandProof.Static.Builtin
+import LCC.X86.AsmexpandProof.Static.Copy
 import LCC.X86.AsmexpandProof.Static.Bound
 import LCC.X86.AsmexpandProof.Static.Overflow
 import LCC.X86.AsmexpandProof.Static.Typed

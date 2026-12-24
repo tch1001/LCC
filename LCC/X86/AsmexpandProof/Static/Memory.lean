@@ -23,6 +23,7 @@ structure Shared (bound stk : Block) (size : Int) (j : Meminj) (m tm : Mem) : Pr
   stack : Pos.le bound stk
   last : stk.succ = tm.nextblock
   range : ∀ x k p, Mem.perm tm stk x k p → 0 ≤ x ∧ x < size
+  wide : ∀ b x k p, Mem.perm tm b x k p → x < POfs.max_unsigned
 
 def byteAt (m : Mem) (b : Block) (x : Int) : Memval := ZMap.get x (PMap.get b m.mem_contents)
 
@@ -143,7 +144,7 @@ theorem Shared.changes (h : Shared bound stk size j m tm) (next : tm'.nextblock 
     unfold Mem.perm at this ⊢
     rwa [access]
   refine ⟨⟨inject_exten h.inj next access fun b x => ?_, h.globals, h.apart, h.next, h.stack,
-    h.last.trans next.symm, ?_⟩, ⟨inject_incr_refl _, fun x le hx => ⟨keep x hx, same _ _ (.inr le)⟩,
+    h.last.trans next.symm, ?_, ?_⟩, ⟨inject_incr_refl _, fun x le hx => ⟨keep x hx, same _ _ (.inr le)⟩,
     fun _ _ _ _ _ h => h⟩, keep⟩
   · by_cases out : b ≠ stk ∨ q ≤ x
     · exact .inl (same _ _ out)
@@ -152,6 +153,10 @@ theorem Shared.changes (h : Shared bound stk size j m tm) (next : tm'.nextblock 
       exact .inr (free x (by omega))
   · intro x k p hp
     refine h.range x k p ?_
+    unfold Mem.perm at hp ⊢
+    rwa [access] at hp
+  · intro b x k p hp
+    refine h.wide b x k p ?_
     unfold Mem.perm at hp ⊢
     rwa [access] at hp
 
@@ -220,13 +225,14 @@ theorem Shared.store {chunk : MemoryChunk} {a a' v v' : Val} (h : Shared bound s
   have own := Mem.store_valid_access_3 _ _ _ _ _ _ s₀
   have pos := size_chunk_pos chunk
   rw [Mem.address_inject h.inj (own.1 _ ⟨Int.le_refl _, by omega⟩) hj] at s₁
-  refine ⟨tm', s', ⟨inj, h.globals, h.apart, ?_, h.stack, ?_, ?_⟩, fun lo => ⟨inject_incr_refl _,
+  refine ⟨tm', s', ⟨inj, h.globals, h.apart, ?_, h.stack, ?_, ?_, ?_⟩, fun lo => ⟨inject_incr_refl _,
     fun x _ hx => ⟨⟨?_, ?_⟩, ?_⟩, fun _ _ _ _ _ => Mem.perm_store_1 _ _ _ _ _ _ s₀ _ _ _ _⟩⟩
   · rw [Mem.nextblock_store _ _ _ _ _ _ s₀]
     exact h.next
   · rw [Mem.nextblock_store _ _ _ _ _ _ s₁]
     exact h.last
   · exact fun x k p hp => h.range x k p (Mem.perm_store_2 _ _ _ _ _ _ s₁ _ _ _ _ hp)
+  · exact fun b x k p hp => h.wide b x k p (Mem.perm_store_2 _ _ _ _ _ _ s₁ _ _ _ _ hp)
   · exact Mem.perm_store_1 _ _ _ _ _ _ s₁ _ _ _ _ hx.1
   · exact fun b d hj hp => hx.2 b d hj (Mem.perm_store_2 _ _ _ _ _ _ s₀ _ _ _ _ hp)
   · refine byteAt_store s₁ ?_
@@ -268,7 +274,7 @@ theorem Shared.absorb {chunk : MemoryChunk} {b : Block} {o δ : Int} {v : Val} (
   have next := Mem.nextblock_store _ _ _ _ _ _ s
   refine ⟨⟨⟨⟨fun b₁ b₂ d x k p hj hp => h.inj.mi_inj.mi_perm b₁ b₂ d x k p hj (less _ _ _ _ hp),
     fun b₁ b₂ d x sz p hj hs hr => h.inj.mi_inj.mi_align b₁ b₂ d x sz p hj hs fun y hy => less _ _ _ _ (hr y hy),
-    ?_⟩, ?_, h.inj.mi_mappedblocks, ?_, ?_, ?_⟩, h.globals, h.apart, next ▸ h.next, h.stack, h.last, h.range⟩,
+    ?_⟩, ?_, h.inj.mi_mappedblocks, ?_, ?_, ?_⟩, h.globals, h.apart, next ▸ h.next, h.stack, h.last, h.range, h.wide⟩,
     fun lo => ⟨inject_incr_refl _, fun x _ hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, rfl⟩,
       fun _ _ _ _ _ => more _ _ _ _⟩⟩
   · intro b₁ x b₂ d hj hp
@@ -288,6 +294,37 @@ theorem Shared.absorb {chunk : MemoryChunk} {b : Block} {o δ : Int} {v : Val} (
     exact h.inj.mi_representable b₁ b' d x hj (hp.imp (less _ _ _ _) (less _ _ _ _))
   · intro b₁ x b₂ d k p hj hp
     refine (h.inj.mi_perm_inv b₁ x b₂ d k p hj hp).imp (more _ _ _ _) fun n hm => n (less _ _ _ _ hm)
+
+/-- Parallel stores of bytes at related addresses. -/
+theorem Shared.storebytes {b b' : Block} {o d : Int} {l l' : List Memval} (h : Shared bound stk size j m tm)
+    (s₀ : Mem.storebytes m b o l = some m') (hj : j b = some (b', d)) (hl : ListForall2 (memval_inject j) l l') :
+    ∃ tm', Mem.storebytes tm b' (o + d) l' = some tm' ∧ Shared bound stk size j m' tm' ∧
+      ∀ lo, Kept stk lo j j m m' tm tm' := by
+  obtain ⟨tm', s₁, inj⟩ := Mem.storebytes_mapped_inject h.inj s₀ hj hl
+  have same : l.length = l'.length := by
+    clear s₀ s₁
+    induction hl with
+    | nil => rfl
+    | cons _ _ ih => simp only [List.length_cons, ih]
+  have own := Mem.storebytes_range_perm _ _ _ _ _ s₀
+  refine ⟨tm', s₁, ⟨inj, h.globals, h.apart, ?_, h.stack, ?_, ?_, ?_⟩, fun lo => ⟨inject_incr_refl _,
+    fun x _ hx => ⟨⟨?_, ?_⟩, ?_⟩, fun _ _ _ _ _ => Mem.perm_storebytes_1 _ _ _ _ _ s₀ _ _ _ _⟩⟩
+  · rw [Mem.nextblock_storebytes _ _ _ _ _ s₀]
+    exact h.next
+  · rw [Mem.nextblock_storebytes _ _ _ _ _ s₁]
+    exact h.last
+  · exact fun x k p hp => h.range x k p (Mem.perm_storebytes_2 _ _ _ _ _ s₁ _ _ _ _ hp)
+  · exact fun b x k p hp => h.wide b x k p (Mem.perm_storebytes_2 _ _ _ _ _ s₁ _ _ _ _ hp)
+  · exact Mem.perm_storebytes_1 _ _ _ _ _ s₁ _ _ _ _ hx.1
+  · exact fun b d hj hp => hx.2 b d hj (Mem.perm_storebytes_2 _ _ _ _ _ s₀ _ _ _ _ hp)
+  · unfold byteAt
+    rw [Mem.storebytes_mem_contents _ _ _ _ _ s₁, PMap.gsspec]
+    split
+    · next e =>
+      subst e
+      refine Mem.setN_outside _ _ _ _ (Classical.byContradiction fun inside => hx.2 b d hj ?_)
+      exact Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ (own (x - d) (by omega)) (by constructor))
+    · rfl
 
 /-! ## Frames -/
 
@@ -316,7 +353,7 @@ theorem Shared.alloc {sz δ : Int} {b : Block} (h : Shared bound stk size j m tm
       | Cur => exact Mem.perm_cur_max _ _ _ _ any
       | Max => exact any))
   have fresh : b = m.nextblock := Mem.alloc_result _ _ _ _ _ a
-  refine ⟨j', ⟨inj, ?_, ?_, ?_, h.stack, h.last, h.range⟩, incr, at_b, ?_, fun _ _ _ _ => Mem.perm_alloc_1 _ _ _ _ _ a _ _ _ _⟩
+  refine ⟨j', ⟨inj, ?_, ?_, ?_, h.stack, h.last, h.range, h.wide⟩, incr, at_b, ?_, fun _ _ _ _ => Mem.perm_alloc_1 _ _ _ _ _ a _ _ _ _⟩
   · exact fun b' hb => incr _ _ _ (h.globals b' hb)
   · intro b₁ b₂ d hj hb
     by_cases e : b₁ = b
@@ -346,7 +383,7 @@ theorem Shared.free {sz δ : Int} {b : Block} (h : Shared bound stk size j m tm)
       ∀ x, δ ≤ x → x < δ + sz → Spare j m' tm stk x := by
   have less : ∀ b x k p, Mem.perm m' b x k p → Mem.perm m b x k p :=
     fun b' x k p => Mem.perm_free_3 _ _ _ _ _ f b' x k p
-  refine ⟨⟨Mem.free_left_inject h.inj f, h.globals, h.apart, ?_, h.stack, h.last, h.range⟩,
+  refine ⟨⟨Mem.free_left_inject h.inj f, h.globals, h.apart, ?_, h.stack, h.last, h.range, h.wide⟩,
     fun lo above => ⟨inject_incr_refl _,
       fun x _ hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, rfl⟩,
       fun b' d x hj le => Mem.perm_free_1 _ _ _ _ _ f b' x _ _ (.inl fun e => by
@@ -372,7 +409,8 @@ theorem Shared.free {sz δ : Int} {b : Block} (h : Shared bound stk size j m tm)
         · omega
 
 /-- The stack block is allocated before the program starts. -/
-theorem Shared.initial (a : Mem.alloc m 0 size = (tm, stk))
+theorem Shared.initial (a : Mem.alloc m 0 size = (tm, stk)) (small : size ≤ POfs.max_unsigned)
+    (wide : ∀ b x k p, Mem.perm m b x k p → x < POfs.max_unsigned)
     (inj : Mem.inject (Mem.flat_inj m.nextblock) m m) :
     Shared m.nextblock stk size (Mem.flat_inj m.nextblock) m tm ∧
       ∀ x, 0 ≤ x → x < size → Spare (Mem.flat_inj m.nextblock) m tm stk x := by
@@ -385,11 +423,17 @@ theorem Shared.initial (a : Mem.alloc m 0 size = (tm, stk))
       exact ⟨rfl, by assumption⟩
     · contradiction
   refine ⟨⟨Mem.alloc_right_inject inj a, ?_, fun b b' d hj _ => (flat b b' d hj).1, Pos.le_refl _,
-    fresh ▸ Pos.le_refl _, by rw [Mem.nextblock_alloc _ _ _ _ _ a, fresh], ?_⟩, ?_⟩
+    fresh ▸ Pos.le_refl _, by rw [Mem.nextblock_alloc _ _ _ _ _ a, fresh], ?_, ?_⟩, ?_⟩
   · intro b hb
     unfold Mem.flat_inj
     rw [if_pos hb]
   · exact fun x k p hp => Mem.perm_alloc_3 _ _ _ _ _ a _ _ _ hp
+  · intro b x k p hp
+    by_cases e : b = stk
+    · subst e
+      have := Mem.perm_alloc_3 _ _ _ _ _ a _ _ _ hp
+      omega
+    · exact wide b x k p (Mem.perm_alloc_4 _ _ _ _ _ a _ _ _ _ hp e)
   · intro x h₁ h₂
     refine ⟨Mem.perm_alloc_2 _ _ _ _ _ a _ _ ⟨h₁, h₂⟩, fun b d hj _ => ?_⟩
     obtain ⟨rfl, hb⟩ := flat _ _ _ hj

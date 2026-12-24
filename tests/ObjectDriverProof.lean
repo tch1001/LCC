@@ -77,8 +77,11 @@ def refused (src : String) (flags : LCC.Clflags := {}) : Bool :=
 #guard preserved "int f(volatile int *p){*p+=1; return *p;} int main(void){volatile int x=4; typedef volatile unsigned u; u a[2]={1,2}; return f(&x)*10+a[1];}"
 #guard refused "volatile int v; int main(void){v=1; return v;}"
 #guard refused "typedef volatile int t[2]; static t v; int main(void){return v[0];}"
--- Outside of the check: bit-fields, compound literals, variable arguments, debug calls.
-#guard refused "struct B{int x:3; int y:5;}; int main(void){struct B b={1,2}; return b.x+b.y;}"
+-- Bit-fields. The first store into one needs a written carrier in CompCert C.
+#guard preserved "struct B{int x:3; int y:5;} b={1,2}; int main(void){b.x=-2; return b.x+b.y;}"
+#guard checkedOnly "struct B{int x:3; int y:5;}; int main(void){struct B b={1,2}; return b.x+b.y;}"
+-- Outside of the check: alignments, compound literals, variable arguments, debug calls.
+#guard refused "struct B{_Alignas(16) int x; int y;}; int main(void){struct B b={1,2}; return b.x+b.y;}"
 #guard refused "int f(int *p){return p[1];} int main(void){int x=1; {int y=2; x+=y;} return f((int[]){x,2});}"
 #guard refused "int f(int n,...){return n;} int main(void){return f(1,2);}"
 #guard refused "int f(int x){return x;} int main(void){return f(1);}" { option_g := true }

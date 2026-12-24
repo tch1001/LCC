@@ -36,7 +36,7 @@ def elaborate (src : List definition) : IO Output := do
     | throw (IO.userError "not elaborated")
   unless (Diagnostics.Diag.run Diagnostics.check_errors ds).isOk do throw (IO.userError "not elaborated")
   let flags : LCC.Clflags := { option_fstruct_passing := true }
-  return ⟨p, Driver.FrontendHook.checkResultTransforms flags initial es p ds⟩
+  return ⟨p, Driver.FrontendHook.checkResultTransforms flags initial es p ds (late := true)⟩
 
 def shown (o : LCC.Int32 × Trace) : Int × String :=
   (o.1.toInt, String.ofList ((printed o.2).map Char.ofNat))
@@ -104,7 +104,7 @@ int printf(const char *, ...); struct P say(int n){printf(\"%d;\",n); return mk(
 def Q : String := "struct P{int x,y;}; int sum(struct P a){return a.x*10+a.y;}
 int at(struct P *p){return p->x*10+p->y;} int printf(const char *, ...); "
 
-#eval accept (include_str "c/21_compound_literal.c") 7 (passes := false)
+#eval accept (include_str "c/21_compound_literal.c") 7
 #eval accept (Q ++ "int main(void){return (int){3}+*&(int){4};}") 7
 #eval accept (Q ++ "int main(void){int *v=(int[]){1,2,3}; v[1]=7; return v[0]*100+v[1]*10+v[2];}") 173
 #eval accept (Q ++ "int main(void){struct P *p=&(struct P){.y=4}; p->x+=p->y; return at(p)+at(&(struct P){1,2});}") 56 (passes := false)
@@ -120,7 +120,7 @@ int at(struct P *p){return p->x*10+p->y;} int printf(const char *, ...); "
 #eval accept (Q ++ "int main(void){const char **s=(const char*[]){\"one\",\"two\"}; return printf(\"%s-%s;\",s[1],s[0]);}") 8 "two-one;"
 #eval accept (Q ++ "int main(void){double d=(double[]){1.5,2}[1]; float f=*(float[3]){0.25f}; return d*8+f*4+((double[2]){1})[1];}") 17
 #eval accept (Q ++ "int main(void){return sum(1?(struct P){1,2}:(struct P){3,4})+sum((0,(struct P){5,6}));}") 68
-#eval accept (Q ++ "int main(void){struct P p=(struct P){1,2}; p=(struct P){p.y,p.x}; return sum(p);}") 21 (passes := false)
+#eval accept (Q ++ "int main(void){struct P p=(struct P){1,2}; p=(struct P){p.y,p.x}; return sum(p);}") 21
 #eval accept (Q ++ "struct P f(int n){return (struct P){n,n+1};} int main(void){struct P *p=&(struct P){1,2}; *p=f(p->x); return sum(f(3))+at(p);}") 46 (passes := false)
 
 -- The part 3 of the array and the end of its lifetime with the iteration.

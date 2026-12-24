@@ -37,7 +37,8 @@ def set32 (regs : Reg → Word) (r : Reg) (v : LCC.Int32) : Reg → Word :=
 def write (m : Machine.Mem) (p : Nat) (xs : Bytes) : Machine.Mem :=
   fun a => if p ≤ a ∧ a < p + xs.length then xs[a-p]?.getD 0 else m a
 
-def read (m : Machine.Mem) (p n : Nat) : Nat := unsigned (Machine.fetch m p n)
+/-- The value of n bytes. A cell is a byte, so only its remainder matters. -/
+def read (m : Machine.Mem) (p n : Nat) : Nat := unsigned ((Machine.fetch m p n).map (· % 256))
 
 def Address.eval (a : Address) (regs : Reg → Word) : Word :=
   (a.base.map regs).getD 0 +
@@ -197,6 +198,9 @@ def Move.exec (m : Move) (p : Word) (s : State) : State :=
     let y := BitVec.ofNat 64 (read s.mem p.toNat 8)
     { s with xmm := set s.xmm d (if xor then s.xmm d ^^^ y else s.xmm d &&& y) }
   | .load n sign d => { s with regs := set s.regs d (n.extend sign (read s.mem p.toNat n.bytes)) }
+  | .merge n d =>
+    let old := (s.regs d).toNat
+    { s with regs := set s.regs d (BitVec.ofNat 64 (read s.mem p.toNat n.bytes + 256^n.bytes * (old / 256^n.bytes))) }
   | .store n x => { s with mem := write s.mem p.toNat (digits n.bytes (s.regs x).toNat) }
   | .lea d => { s with regs := set s.regs d p }
 
@@ -231,6 +235,14 @@ def Vector.exec (k : Vector) (s : State) : State :=
   | .toInt false wide d r =>
     let v := float r
     { s with regs := if wide then set s.regs d (fits (Float32'.to_long v)) else set32 s.regs d (fits (Float32'.to_int v)) }
+
+/-- String moves of elements of w bytes. Every element is read after the
+    ones before it are written. Addresses increase: the direction flag is not
+    in the state and taken to be clear, as the ABI has it at every call. -/
+def transfer (w : Nat) : Nat → Word → Word → State → State
+  | 0, _, _, s => s
+  | n+1, src, dst, s => transfer w n (src + BitVec.ofNat 64 w) (dst + BitVec.ofNat 64 w)
+      { s with mem := write s.mem dst.toNat (Machine.fetch s.mem src.toNat w) }
 
 /-- One instruction, given the address of its successor. -/
 def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State :=
@@ -317,6 +329,11 @@ def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State 
       let (v,_,o) := multiply true (r d) x
       some { t with regs := set r d v, flags := settle (mulFlags o) choice }
   | .vector k => some (k.exec t)
+  | .movs rep n =>
+    let count := if rep then (r 1).toNat else 1
+    let d := BitVec.ofNat 64 (n.bytes * count)
+    let moved := set (set r 6 (r 6 + d)) 7 (r 7 + d)
+    some { t with regs := if rep then set moved 1 0 else moved, mem := (transfer n.bytes count (r 6) (r 7) s).mem }
   | .jmp c disp =>
     let taken := (c.map (holds s.flags)).getD true
     some { s with rip := if taken then next + BitVec.ofInt 64 disp else next }

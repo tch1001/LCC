@@ -84,7 +84,22 @@ theorem TypedExpr.checked {e t} (h : TypedExpr W ρ e t) : checkExpr W ρ e t = 
         simp [ha.checked, hb.checked, verified hu, verified hy]
       · rename_i no; exact absurd ht (no _ _ hs)
   | index ha hb hy => simp [checkExpr, ha.checked, hb.checked, verified hy]
-  | member ha hy | arrow ha hy => simp [checkExpr, ha.checked, verified hy]
+  | offsetof hl hn hy =>
+      unfold checkExpr
+      split
+      · rename_i eq; cases hl.symm.trans eq
+      · rename_i eq; cases hl.symm.trans eq
+        simp [verified hn, verified hy]
+  | member ht ho h | arrow ht ho h =>
+      have ih := h.checked
+      rw [checkExpr]
+      split
+      · rename_i eq; cases ht.symm.trans eq
+      · rename_i eq; cases ht.symm.trans eq
+        split
+        · rename_i eq; cases ho.symm.trans eq
+        · rename_i eq; cases ho.symm.trans eq
+          simp [ih]
   | cond hs ht hr hy hc ha hb =>
       unfold checkExpr
       split
@@ -114,6 +129,14 @@ theorem TypedExpr.checked {e t} (h : TypedExpr W ρ e t) : checkExpr W ρ e t = 
       · rename_i eq; cases hs.symm.trans eq
         simp [h.checked]
 termination_by (sizeOf e, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
+theorem TypedAccess.checked {a t ops e} (h : TypedAccess W ρ a t ops e) :
+    checkAccess W ρ a t ops e = some ⟨h⟩ := by
+  match ops, h with
+  | [], .nil h => simp [checkAccess, h.checked]
+  | _ :: _, .cons h hy => simp [checkAccess, h.checked, verified hy]
+termination_by (sizeOf a, ops.length + 1)
 decreasing_by all_goals (simp_wf <;> omega)
 
 theorem TypedOperand.checked {n e t} (h : TypedOperand W ρ n e t) :

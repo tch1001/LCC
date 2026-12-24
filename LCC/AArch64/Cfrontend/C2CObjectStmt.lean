@@ -62,8 +62,8 @@ theorem value_exits (ok : A.Ok) (hx : tr A.K a = some x) (hu : A.start ≤ u)
     next z v' (A.start.le_trans hu hz) hl hv'
 
 theorem tr_ctype (ok : A.Ok) (hx : tr A.K a = some x) {t : Ctypes.type} (ht : A.Γ.type a = some t) :
-    typeof x.value = t :=
-  Option.some.inj ((tr_type hx).symm.trans (by
+    calm (typeof x.value) = t :=
+  Option.some.inj ((tr_calm hx).symm.trans (by
     rw [ok.setting.names, ← ok.active.rel.names]; exact ht))
 
 theorem test_exits (ok : A.Ok) (hx : tr A.K a = some x) (hu : A.start ≤ u) {b : Bool}
@@ -78,7 +78,7 @@ theorem test_exits (ok : A.Ok) (hx : tr A.K a = some x) (hu : A.start ≤ u) {b 
   cases hv
   refine value_exits ok hx hu hw fun z v' hz hl hv' => next z v' hz hl ?_
   subst hl
-  rw [tr_ctype ok hx ht]
+  rw [← calm_bool, tr_ctype ok hx ht]
   obtain ⟨_, h, rfl⟩ := truth_fits hv' t _ hc
   exact h
 
@@ -131,7 +131,7 @@ theorem return_exits (ok : A.Ok) (hx : tr A.K a = some x) (hu : A.start ≤ u)
   obtain ⟨y, hy, hrel⟩ := cast_fits hv' _ _ _ hc
   obtain ⟨m', hm'⟩ := ok.free hz
   have hcast : sem_cast v' (typeof x.value) A.f.fn_return z.right = some y := by
-    rw [tr_ctype ok hx ht, ok.result]; exact hy
+    rw [← calm_cast_left, tr_ctype ok hx ht, ok.result]; exact hy
   exact Runs.value (.step_return_2 _ _ _ _ _ _ _ _ hcast hm') (by only) (next z y m' hz rfl hrel hm')
 
 /-! ## Sequences and conditionals -/

@@ -41,7 +41,7 @@ def resultPasses (opts : FrontendHook.Options) (name : String) (c : Capture) : B
   match Diag.run ((AArch64.Cparser.Elab.elab_file c.parsed).run (elabInput opts.flags name))
       (DiagState.reset { opts.diagnostics with messages := #[] }) with
   | .error _ => false
-  | .ok (_, d) => checkResultTransforms opts.flags initialEnvironment.1 c.tr.elabState c.typed d
+  | .ok (_, d) => checkResultTransforms opts.flags initialEnvironment.1 c.tr.elabState c.typed d (late := true)
 
 /-- The check of the driver's transformations for one of the two semantics. -/
 def unitPasses (temps : Bool) (opts : FrontendHook.Options) (name : String) (c : Capture) : Bool :=
@@ -52,13 +52,13 @@ def unitPasses (temps : Bool) (opts : FrontendHook.Options) (name : String) (c :
 /-- The events and the result of the elaborated unit are those of the unit
     given to C2C, whose semantics is always `Objects`. -/
 theorem Execution.unit_linked (h : Execution opts name text c) {temps : Bool}
-    (passes : unitPasses temps opts name c) {X : Objects.Model} (hX : X.Natural) {t : Trace} {r : Int32}
+    (passes : unitPasses temps opts name c) {X : Objects.Model} (hX : X.Natural) (hl : X.Local) {t : Trace} {r : Int32}
     (run : UnitBehaves temps X c.typed t r) : Objects.Behaves X c.tr.cAst t r := by
   cases temps with
   | false => exact h.object_linked passes hX run
   | true =>
       obtain ⟨_, _, _, _, _, _, helab, _, _, transform, _⟩ := h
       simp only [unitPasses, resultPasses, helab] at passes
-      exact transformWithDebug_results_behaves transform passes hX run
+      exact transformWithDebug_results_local_behaves transform passes hX hl run
 
 end LCC.AArch64.Integration

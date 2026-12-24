@@ -293,12 +293,42 @@ theorem executable_resize (h : transf_c_executable syms size p check = .ok f) (a
   dsimp only
   rw [if_pos only, show Elf.write (r.resize N) = Elf.write r from rfl, written]
 
-private theorem overflow_sized (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
-    (room : N + G ≤ size) (started : Elf.Started f size s) :
-    ∃ symbols, ∀ b, ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b →
-      ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ (behavior_improves b' b ∨
-        ∃ t u, b = .GoesWrong t ∧ behavior_prefix t b' ∧
-          (running (Elf.zones f N s.sp) symbols s).Star s t u ∧ Overflows f N size s.sp u) := by
+/-- The behaviors of a process do not depend on the addresses of symbols,
+    which are only for the reader of its events. -/
+theorem running_symbols {zones : Zones} {symbols symbols' : Senv.T} {b : ProgramBehavior}
+    (h : ProgramBehaves (running zones symbols s) b) : ProgramBehaves (running zones symbols' s) b := by
+  cases h with
+  | program_goes_initially_wrong no => exact absurd rfl (no s)
+  | program_runs s₀ _ init h =>
+    refine .program_runs (L := running zones symbols' s) s₀ _ init ?_
+    cases h with
+    | state_terminates t u r run final => exact .state_terminates (L := running zones symbols' s) t u r run final
+    | state_diverges t u run silent => exact .state_diverges (L := running zones symbols' s) t u run silent
+    | state_reacts T react => exact .state_reacts (L := running zones symbols' s) T react
+    | state_goes_wrong t u run stuck last => exact .state_goes_wrong (L := running zones symbols' s) t u run stuck last
+
+/-- The behavior `b` of a process that has `N` bytes of stack, from the state
+    `s`, and `b'` of its program: `b` is `b'` up to undefined behavior, or the
+    beginning of `b'` up to a point at which the process needs one of the
+    bytes between `N` and `size` bytes below its first stack pointer. -/
+def Until (f : ByteArray) (N size : Nat) (symbols : Senv.T) (s : MState) (b b' : ProgramBehavior) : Prop :=
+  behavior_improves b' b ∨ ∃ t u, b = .GoesWrong t ∧ behavior_prefix t b' ∧
+    (running (Elf.zones f N s.sp) symbols s).Star s t u ∧ Overflows f N size s.sp u
+
+theorem Until.improves {symbols : Senv.T} {b b' b'' : ProgramBehavior} (h : Until f N size symbols s b b')
+    (improves : behavior_improves b'' b') : Until f N size symbols s b b'' := by
+  rcases h with h | ⟨t, u, rfl, begins, run, bad⟩
+  · exact .inl (behavior_improves_trans improves h)
+  · rcases beginning improves begins with begins | ⟨t', u', wrong, e⟩
+    · exact .inr ⟨t, u, rfl, begins, run, bad⟩
+    · exact .inl (.inr ⟨t', wrong, .GoesWrong u', by rw [e]; rfl⟩)
+
+/-- The process and the Mach program. -/
+theorem overflow_mach (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
+    (room : N + G ≤ size) (started : Elf.Started f size s) (symbols : Senv.T) :
+    ∃ q mp, Compiler.lower syms p = .ok q ∧ Stacking.transf_program (abi := ⟨abi.kind⟩) q = .ok mp ∧
+      ∀ b, ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b →
+        ∃ b', ProgramBehaves (ending (mach abi.kind syms mp)) b' ∧ Until f N size symbols s b b' := by
   -- the parts of the compiler
   obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
   dsimp only at h
@@ -315,10 +345,6 @@ private theorem overflow_sized (h : transf_c_executable syms size p check = .ok 
   have bytes := show Expanded.libraryStack = 65536 from rfl
   obtain ⟨s', first, sp, ne, ne', launch⟩ := Elf.started_launch written started
   -- the simulations
-  have source : BackwardSimulation (Csem.semantics p) (mach abi.kind syms mp) :=
-    Compiler.c_backward p mach_determinate
-      (compose_forward_simulations ((Compiler.lower_sound syms).forward lowered) (ExpandedBackend.stacking_correct syms stacked))
-  have source := ending_backward source mach_exits
   have library := stubs_faithful (load_stub loads) abi.kind (r.zones size s'.sp) size only
   have rights : (r.zones size s'.sp).Le (Elf.zones f size s.sp) := sp ▸ Elf.written_zones written s'.sp
   have forward := process_forward r (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s' rights launch.outside
@@ -333,22 +359,20 @@ private theorem overflow_sized (h : transf_c_executable syms size p check = .ok 
       limited_receptive (process_determinate _ _ _ _)
   rw [launch.link] at target
   have target := running_backward target fun _ _ => Elf.returned written started
-  refine ⟨LCC.Genv.to_senv (LCC.Genv.globalenv xp), fun b hb => ?_⟩
+  refine ⟨q, mp, lowered, stacked, fun b hb => ?_⟩
   -- the process with all of the room
   have le : (Elf.zones f N s.sp).Le (Elf.zones f size s.sp) := by
     refine ⟨fun x h => h.imp_right fun ⟨h, h'⟩ => ⟨by omega, h'⟩, fun x h => h.imp_right fun ⟨h, h'⟩ => ⟨by omega, h'⟩, fun x h => h⟩
   obtain ⟨b₁, large, same⟩ := less_rights le hb
-  obtain ⟨b₂, short, improves⟩ := backward_simulation_behavior_improves target large
-  have behaves : StateBehaves (running (Elf.zones f N s.sp) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) s b := by
+  obtain ⟨b₂, short, improves⟩ := backward_simulation_behavior_improves target (running_symbols large)
+  have behaves : StateBehaves (running (Elf.zones f N s.sp) symbols s) s b := by
     cases hb with
     | program_goes_initially_wrong no => exact absurd rfl (no s)
     | program_runs _ _ init hb => cases init; exact hb
   -- a fault on the way is the end of the process
-  have halted : ∀ t u bm, (running (Elf.zones f N s.sp) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s).Star s t u →
+  have halted : ∀ t u bm, (running (Elf.zones f N s.sp) symbols s).Star s t u →
       Overflows f N size s.sp u → behavior_prefix t b₁ → ProgramBehaves (ending (mach abi.kind syms mp)) bm → behavior_prefix t bm →
-      ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ (behavior_improves b' b ∨
-        ∃ t u, b = .GoesWrong t ∧ behavior_prefix t b' ∧
-          (running (Elf.zones f N s.sp) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s).Star s t u ∧ Overflows f N size s.sp u) := by
+      ∃ b', ProgramBehaves (ending (mach abi.kind syms mp)) b' ∧ Until f N size symbols s b b' := by
     intro t u bm run bad begins hm begins'
     have fault : Faults (Elf.zones f N s.sp) u := .access bad.2
     obtain rfl : b = .GoesWrong t := by
@@ -358,29 +382,25 @@ private theorem overflow_sized (h : transf_c_executable syms size p check = .ok 
         obtain ⟨b₆, e₆⟩ := begins₃
         rcases prefixes (e₅.symm.trans e₆) with ⟨u', e⟩ | ⟨u', e⟩
         · refine (stuck_only (running_determinate _ _ _) run₃ (fun _ _ step => fault₃.stuck step.1) (fun _ => fault₃.unfinished)
-            (.state_goes_wrong (L := running (Elf.zones f N s.sp) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) t u run
+            (.state_goes_wrong (L := running (Elf.zones f N s.sp) symbols s) t u run
               (fun _ _ step => fault.stuck step.1) (fun _ => fault.unfinished)) ⟨.GoesWrong u', by rw [e]; rfl⟩).symm
         · exact stuck_only (running_determinate _ _ _) run (fun _ _ step => fault.stuck step.1) (fun _ => fault.unfinished) behaves
             ⟨.GoesWrong u', by rw [e]; rfl⟩
-    obtain ⟨b₃, c, improves'⟩ := backward_simulation_behavior_improves source hm
-    refine ⟨b₃, c, ?_⟩
-    rcases beginning improves' begins' with begins | ⟨t', u', wrong, e⟩
-    · exact .inr ⟨t, u, rfl, begins, run, bad⟩
-    · exact .inl (.inr ⟨t', wrong, .GoesWrong u', by rw [e]; rfl⟩)
+    exact ⟨bm, hm, .inr ⟨t, u, rfl, begins', run, bad⟩⟩
   rcases limited_behaves short with enough | ⟨s₀, t, w, t', w', rfl, init, run, step, over⟩
   · -- the stack with the room is enough
-    have follow : (∃ b', StateBehaves (running (Elf.zones f N s.sp) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) s b' ∧ behavior_improves b₂ b') ∨
-        ∃ t u, (running (Elf.zones f N s.sp) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s).Star s t u ∧ Overflows f N size s.sp u ∧
+    have follow : (∃ b', StateBehaves (running (Elf.zones f N s.sp) symbols s) s b' ∧ behavior_improves b₂ b') ∨
+        ∃ t u, (running (Elf.zones f N s.sp) symbols s).Star s t u ∧ Overflows f N size s.sp u ∧
           behavior_prefix t b₂ := by
       cases short with
       | program_goes_initially_wrong no =>
-        obtain ⟨b', h⟩ := state_behaves_exists (L := running (Elf.zones f N s.sp) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) s
+        obtain ⟨b', h⟩ := state_behaves_exists (L := running (Elf.zones f N s.sp) symbols s) s
         exact .inl ⟨b', h, .inr ⟨E0, rfl, b', (behavior_app_E0 _).symm⟩⟩
       | program_runs s₀ _ init h =>
         obtain ⟨zones, less, wide, meet, set, K, stk, st, v, j, -, first⟩ := started_joint (N := N) link cover al small (by omega) loads only written started init
         have first' := star_one (fun _ : Unit => ProcessStep (Elf.zones f N s.sp)) (ge := ()) first
-        have first := running_star (symbols := LCC.Genv.to_senv (LCC.Genv.globalenv xp)) (start := s) first' (by simp [E0])
-        rcases follow_behaves (symbols := LCC.Genv.to_senv (LCC.Genv.globalenv xp)) set meet h j first' (fun _ _ => Elf.returned written (started_less started (by omega))) with
+        have first := running_star (symbols := symbols) (start := s) first' (by simp [E0])
+        rcases follow_behaves (symbols := symbols) set meet h j first' (fun _ _ => Elf.returned written (started_less started (by omega))) with
           ⟨b', h, i⟩ | ⟨t, u, run, bad, begins⟩
         · exact .inl ⟨b', by simpa using state_behaves_app _ first h, i⟩
         · exact .inr ⟨t, u, star_trans _ first run rfl, ⟨bad.1.mono wide, bad.2⟩, begins⟩
@@ -393,15 +413,14 @@ private theorem overflow_sized (h : transf_c_executable syms size p check = .ok 
               (beginning_kept improves₄ h)
             exact improves₄
           · exact .inr ⟨t', rfl, .GoesWrong u', by rw [e]; rfl⟩
-      obtain ⟨b₃, c, improves'⟩ := backward_simulation_behavior_improves source enough
-      exact ⟨b₃, c, .inl (behavior_improves_trans improves' improves)⟩
+      exact ⟨b₂, enough, .inl improves⟩
     · exact halted t u b₂ run bad (beginning_kept improves begins) enough begins
   · -- an execution that needs too much
     have touch := fun w (run : (mach abi.kind syms mp).Star s₀ t w) (over : N + F < usage abi.kind mp w) =>
-      overflow_faults (symbols := LCC.Genv.to_senv (LCC.Genv.globalenv xp)) link cover al small frames (by omega) loads only written
+      overflow_faults (symbols := symbols) link cover al small frames (by omega) loads only written
         started init run over (ending_quiet ‹_›)
     obtain ⟨t₁, t₂, v, rfl, run₁, bad⟩ : ∃ t₁ t₂ v, t = t₁ ** t₂ ∧
-        (running (Elf.zones f N s.sp) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s).Star s t₁ v ∧ Overflows f N size s.sp v := by
+        (running (Elf.zones f N s.sp) symbols s).Star s t₁ v ∧ Overflows f N size s.sp v := by
       by_cases already : N + F < usage abi.kind mp w
       · exact touch w (star_ending run) already
       · rcases usage_step frames step with h | ⟨-, rfl, -⟩
@@ -426,24 +445,27 @@ theorem margin_aligned (h : margin syms p = some G) : G % 16 = 0 := by
     beginning, up to a point at which the process faults. The file may have
     been compiled for a stack of another size. -/
 theorem executable_overflow (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
-    (al : N % 16 = 0) (started : Elf.Started f (N + G) s) :
-    ∃ symbols, ∀ b, ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b →
-      ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ (behavior_improves b' b ∨
-        ∃ t u, b = .GoesWrong t ∧ behavior_prefix t b' ∧
-          (running (Elf.zones f N s.sp) symbols s).Star s t u ∧ Overflows f N (N + G) s.sp u) :=
-  overflow_sized (executable_resize h (by have := margin_aligned free; omega) started) free (Nat.le_refl _) started
+    (al : N % 16 = 0) (started : Elf.Started f (N + G) s) (symbols : Senv.T) {b : ProgramBehavior}
+    (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ Until f N (N + G) symbols s b b' := by
+  obtain ⟨q, mp, lowered, stacked, all⟩ := overflow_mach (executable_resize h (by have := margin_aligned free; omega) started) free
+    (Nat.le_refl _) started symbols
+  have source : BackwardSimulation (Csem.semantics p) (mach abi.kind syms mp) :=
+    Compiler.c_backward p mach_determinate
+      (compose_forward_simulations ((Compiler.lower_sound syms).forward lowered) (ExpandedBackend.stacking_correct syms stacked))
+  obtain ⟨b₁, h₁, same⟩ := all b hb
+  obtain ⟨b₂, h₂, improves⟩ := backward_simulation_behavior_improves (ending_backward source mach_exits) h₁
+  exact ⟨b₂, h₂, same.improves improves⟩
 
 /-- If the program has no undefined behavior, the process does what the
     program does, or the beginning of it until it needs more stack. -/
 theorem overflow_safe (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
     (al : N % 16 = 0) (started : Elf.Started f (N + G) s)
-    (safe : Complements.Satisfies (ending (Csem.semantics p)) not_wrong) :
-    ∃ symbols, ∀ b, ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b →
-      ProgramBehaves (ending (Csem.semantics p)) b ∨ ∃ b' t u, ProgramBehaves (ending (Csem.semantics p)) b' ∧ behavior_prefix t b' ∧
-        b = .GoesWrong t ∧ (running (Elf.zones f N s.sp) symbols s).Star s t u ∧ Overflows f N (N + G) s.sp u := by
-  obtain ⟨symbols, all⟩ := executable_overflow h free al started
-  refine ⟨symbols, fun b hb => ?_⟩
-  obtain ⟨b', source, (rfl | ⟨t, rfl, -⟩) | ⟨t, u, e, begins, run, over⟩⟩ := all b hb
+    (safe : Complements.Satisfies (ending (Csem.semantics p)) not_wrong) (symbols : Senv.T) {b : ProgramBehavior}
+    (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) :
+    ProgramBehaves (ending (Csem.semantics p)) b ∨ ∃ b' t u, ProgramBehaves (ending (Csem.semantics p)) b' ∧ behavior_prefix t b' ∧
+      b = .GoesWrong t ∧ (running (Elf.zones f N s.sp) symbols s).Star s t u ∧ Overflows f N (N + G) s.sp u := by
+  obtain ⟨b', source, (rfl | ⟨t, rfl, -⟩) | ⟨t, u, e, begins, run, over⟩⟩ := executable_overflow h free al started symbols hb
   · exact .inl source
   · exact (safe _ source).elim
   · exact .inr ⟨b', t, u, source, begins, e, run, over⟩
@@ -451,14 +473,12 @@ theorem overflow_safe (h : transf_c_executable syms size p check = .ok f) (free 
 /-- What the process has done so far is the beginning of an execution of the
     C program, or that execution has gone wrong before. -/
 theorem overflow_run (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
-    (al : N % 16 = 0) (started : Elf.Started f (N + G) s) :
-    ∃ symbols, ∀ t s', (running (Elf.zones f N s.sp) symbols s).Star s t s' →
-      ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ (behavior_prefix t b ∨ ∃ t' u, b = .GoesWrong t' ∧ t = t' ++ u) := by
-  obtain ⟨symbols, all⟩ := executable_overflow h free al started
-  refine ⟨symbols, fun t s' run => ?_⟩
+    (al : N % 16 = 0) (started : Elf.Started f (N + G) s) {symbols : Senv.T} {t : Trace} {s' : MState}
+    (run : (running (Elf.zones f N s.sp) symbols s).Star s t s') :
+    ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ (behavior_prefix t b ∨ ∃ t' u, b = .GoesWrong t' ∧ t = t' ++ u) := by
   obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.zones f N s.sp) symbols s) s'
-  obtain ⟨b', source, improves | ⟨t', u, e, begins, -⟩⟩ := all _ (.program_runs (L := running (Elf.zones f N s.sp) symbols s) s _ rfl
-    (state_behaves_app (running (Elf.zones f N s.sp) symbols s) run hb))
+  obtain ⟨b', source, improves | ⟨t', u, e, begins, -⟩⟩ := executable_overflow h free al started symbols
+    (.program_runs (L := running (Elf.zones f N s.sp) symbols s) s _ rfl (state_behaves_app (running (Elf.zones f N s.sp) symbols s) run hb))
   · exact ⟨b', source, beginning improves ⟨b, rfl⟩⟩
   · obtain ⟨b₁, rfl⟩ := begins
     have : ∃ v, t' = t ** v := by

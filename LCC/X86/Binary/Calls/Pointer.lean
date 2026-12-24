@@ -146,7 +146,7 @@ theorem Facts.any_store {E : Env} {ge : genv} (good : E.Good ge)
         rw [ha, position_toNat good.fits hd]
       obtain ⟨w1,w2,w3,w4,_⟩ := written good h.mem h.bounded h.data h.outside hc (by omega) hd hv hst
       obtain ⟨fr,st⟩ := active.write good len (n := width ch) (xs := digits (width ch) y.toNat)
-        h.bounded hst hz (digits_length ..) hd (by omega) (by omega) hp.2 formed h.low h.frame h.stack
+        h.bounded (storev_put hst) (by rw [encode_val_length, hc.size]) (digits_length ..) hd (by omega) (by omega) hp.2 formed h.low h.frame h.stack
       have go := run_one (choices := choices) good h.table (show e + A.frame < 2^63 by omega) code h.outside h.rip
         h.rsp_eq hop
       rw [hx] at go

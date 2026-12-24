@@ -11,13 +11,19 @@ open Driver.FrontendHook
 
 #print axioms transformWithDebug_results_linked
 #print axioms transformWithDebug_results_behaves
+#print axioms transformWithDebug_results_local
+#print axioms transformWithDebug_results_local_behaves
 #print axioms Temp.validate_runLinked
+#print axioms Temp.validateLate_runLinked
+#print axioms eval_later
 #print axioms Temp.runLinked_atoms
 
 structure Run where
   source : C.program
   out : C.program
   checked : Bool
+  /-- Accepted without a premise about external functions. -/
+  strict : Bool
 
 def frontend (src : String) : Option Run := do
   let .ok ast := Parse.parse_string "temp.c" src | none
@@ -26,7 +32,8 @@ def frontend (src : String) : Option Run := do
     (StateT.run (Elab.elab_file ast) {initial, gensym}) | none
   let flags : LCC.Clflags := { option_fstruct_passing := true }
   let .ok (q, _) := transformWithDebug flags initial es p ds | none
-  return ⟨p, q.program, checkResultTransforms flags initial es p ds⟩
+  return ⟨p, q.program, checkResultTransforms flags initial es p ds {} true,
+    checkResultTransforms flags initial es p ds⟩
 
 def text (t : Trace) : String := String.ofList ((Console.printed t).map Char.ofNat)
 
@@ -71,11 +78,31 @@ struct P add(struct P a,struct P b){a.x+=b.x; a.y+=b.y; return a;} int sum(struc
 #guard stuck (P ++ "int printf(const char *, ...); struct P say(int n){printf(\"%d;\",n); return mk(n,n);} int main(void){return sum(add(say(1),say(2)));}")
 #guard stuck (P ++ "struct P none(void){} int main(void){return sum(none());}")
 #guard stuck (P ++ "int main(void){struct P p=mk(1,2); return sum(p)/0;}")
--- A field of a result has no meaning here. The normal form has no assignment
--- of a result to a place that has to be computed (the driver calls the
--- function first).
+-- A field of a result has no meaning here.
 #guard stuck (P ++ "int main(void){return mk(1,2).x;}")
-#guard refused (P ++ "int main(void){struct P a[2]; int i=1; a[i]=mk(1,2); return sum(a[1]);}")
+
+/-! ## Results that go to a computed place
+
+The driver calls the function first and finds the place after it. This is the
+same if the place only reads. It needs calls that depend only on what they
+read (`Linkage.Local`), and the check says so with `late`. -/
+
+/-- As `prints`, and the check without the premise refuses. -/
+def printsLate (src : String) (r : Int) (s : String := "") : Bool :=
+  prints src r s && (frontend src).any (!·.strict)
+
+#guard (frontend (P ++ "int main(void){struct P p; p=mk(1,2); return sum(p);}")).any (·.strict)
+#guard printsLate (P ++ "int main(void){struct P a[2]; int i=1; a[i]=mk(1,2); return sum(a[1]);}") 12
+#guard printsLate (P ++ "struct P g, *q=&g; struct P get(void){struct P r=g; r.x++; return r;} int main(void){*q=get(); *q=add(*q,get()); return sum(g);}") 30
+#guard printsLate (P ++ "struct L{struct L *next; struct P p;}; int main(void){struct L a={0},b={&a},*l=&b; int k[2]={1,0}; l->next->p=mk(3,4); struct P v[3]; v[k[0]+1]=l->next->p=mk(k[1],6); return sum(a.p)*10+sum(v[2]);}") 66
+#guard printsLate (P ++ "int main(void){struct P v[3]; int i=0; do v[i]=mk(i,1); while(++i<3); for(i=2;i>0;i--) v[i-1]=add(v[i-1],v[i]); return sum(v[0]);}") 33
+#guard printsLate (P ++ "int main(void){struct P v[4]; int i; for(i=0;i<4;i++) v[i]=add((struct P){i,1},mk(1,i)); return sum(v[3])+sum(v[0]);}") 55
+-- The call changes the pointer: no value in the source, as the order is open.
+#guard stuck (P ++ "struct P g,h,*q=&g; struct P f(void){q=&h; return mk(1,2);} int main(void){*q=f(); return sum(h);}")
+#guard stuck (P ++ "struct P v[2]; int i; struct P f(void){i=1; return mk(1,2);} int main(void){v[i]=f(); return sum(v[1]);}")
+-- The place itself calls a function or writes.
+#guard refused (P ++ "struct P g; struct P *at(void){return &g;} int main(void){*at()=mk(1,2); return sum(g);}")
+#guard refused (P ++ "int main(void){struct P v[2]; int i=0; v[i++]=mk(1,2); return sum(v[0]);}")
 
 /-! ## Compound literals -/
 
@@ -91,12 +118,23 @@ struct P add(struct P a,struct P b){a.x+=b.x; a.y+=b.y; return a;} int sum(struc
 #guard prints (P ++ "int main(void){struct P p; int n=0; l: p=add((struct P){n,1},mk(n,1)); if(++n<3) goto l; return sum(p);}") 42
 #guard prints (P ++ "int printf(const char *, ...); int say(int n){printf(\"%d;\",n); return n;} int main(void){struct P *p=&(struct P){say(1),say(2)}; return say((int[]){3,4}[1])+p->y;}") 6 "1;2;4;"
 
+-- In a declaration: the literals of the arguments are set before the call.
+#guard prints (P ++ "int main(void){struct P p=add((struct P){1,2},(struct P){3,4}); struct P q=p, r=add(q,(struct P){1,1}); return sum(r);}") 57
+
 -- The initializers have an order in this semantics as in the output. An
 -- assignment does not move over a call.
 #guard refused (P ++ "int main(void){return sum(mk(1,2))+sum((struct P){3,4});}")
 #guard stuck (P ++ "int main(void){int x=1; return (x=2)+((int[]){x,x})[0];}")
--- Unblock writes the parts of the literal into `p` directly.
-#guard refused (P ++ "int main(void){struct P p=(struct P){1,2}; return sum(p);}")
+-- Unblock writes the parts of the literal into `p` directly, when `p` is
+-- initialized with it: nested structures, arrays, copies, zeros and unions.
+#guard prints (P ++ "int main(void){struct P p=(struct P){1,2}; return sum(p);}") 12
+#guard prints (P ++ "struct Q{struct P a; int v[3]; struct P b;}; int all(struct Q *q){return q->a.x+10*q->a.y+100*q->v[0]+1000*q->v[2]+q->b.y*10000;} int main(void){int n=3; struct P z={7,8}; struct Q q=(struct Q){{1,n},{4},z}; struct Q r={(struct P){n,2},{5,6,(char)7},(struct P){1,n+1}}; return all(&q)+all(&r)-127900;}") 54
+#guard prints (P ++ "union U{struct P p; long l;}; int main(void){int s=0; for(int i=0;i<3;i++){struct P p=(struct P){i,i?i:5}; union U u=(union U){{p.x,p.y}}; struct P a[2]={(struct P){1,i},p}; s+=p.x+p.y+u.p.y+a[1].y+a[0].x;} return s;}") 30
+#guard prints (P ++ "int main(void){int r=0; for(int i=0;i<3;i++){struct P p=(struct P){i}; r=r*10+p.x+p.y; p.y=7;} return r;}") 12
+-- The semantics builds the literal before `p` changes, the output writes `p`
+-- part by part. A literal that can read `p` is not accepted.
+#guard refused (P ++ "int main(void){int n=0; l:; struct P p=(struct P){n,n?p.x:5}; if(!n++) goto l; return sum(p);}")
+#guard refused (P ++ "int main(void){struct P *q; struct P p=(struct P){(q=&p,1),q->x}; return sum(p);}")
 
 /-! ## Other units are not the normal form -/
 
@@ -114,6 +152,8 @@ def differ (s t : String) : Bool :=
 #guard differ "int main(void){return sum((struct P){1,2});}" "int main(void){return sum((struct P){1,3});}"
 #guard differ "int main(void){int x=1; return (&(struct P){1,x})->x;}" "int main(void){int x=1; return (&(struct P){x,1})->x;}"
 #guard differ "int main(void){int x=1; return x&&(&(struct P){1,2})->x;}" "int main(void){int x=1; return (&(struct P){1,2})->x&&x;}"
+#guard differ "int main(void){struct P p=(struct P){1,2}; return p.x;}" "int main(void){struct P p=(struct P){2,1}; return p.x;}"
+#guard differ "int main(void){struct P p=(struct P){1}; return p.x;}" "int main(void){struct P p=(struct P){1,1}; return p.x;}"
 #guard differ "struct P f(void){return mk(1,2);} int main(void){return 0;}" "struct P f(void){mk(1,2);} int main(void){return 0;}"
 
 /-- Change the variables of the functions in the output of the driver. -/

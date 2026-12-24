@@ -1,12 +1,12 @@
 /-
   C2C on units with objects as a pure translation of trees. The types are
-  the ones that the typed semantics computes. The atoms of objects,
+  the ones that the typed semantics computes, with `volatile`. The atoms of objects,
   functions and literals come from a table, since the converter makes them
   while it runs.
 -/
 import LCC.Cparser.ObjectRun
 import LCC.Cfrontend.C2CScalarTree
-import LCC.Cfrontend.Csyntax
+import LCC.Cfrontend.C2CObjectCalm
 
 namespace LCC.Cfrontend.C2CProof.Objects
 open Cparser Csem Ctypes Csyntax Cop
@@ -24,6 +24,12 @@ structure Scope where
   /-- The import of a function with variable arguments, for these types of all
       arguments, and its type. -/
   variant : C.ident → List Ctypes.type → Option (Ident × Ctypes.type) := fun _ _ => none
+  /-- The expression is the function `__builtin_fabs`, whose calls C2C
+      replaces by an operator. -/
+  absolute : C.exp → Bool := fun _ => false
+
+/-- The type in the tree. It has the qualifier `volatile`. -/
+abbrev Scope.type (K : Scope) : C.typ → Option Ctypes.type := Names.ctype K.names
 
 /-- The converter distinguishes places from values. -/
 inductive Side where
@@ -43,14 +49,32 @@ def Side.place : Side → Option expr
 def Side.at (x : Side) (t : Ctypes.type) : Option Side :=
   if typeof x.value = t then some x else none
 
+/-- If the member is a bit-field, `t` is the type of its values. C2C gives it
+    this type whatever the tree has. -/
+def memberTyped (e : composite_env) (s : Ctypes.type) (f : Ident) (t : Ctypes.type) : Bool :=
+  let ok (r : Res (Int × bitfield)) : Bool := match r with
+    | .ok (_, .Bits sz sg _ width) => calm t = memberType sz sg width
+    | _ => true
+  match s with
+  | .Tstruct i _ => match PTree.get i e with
+    | some co => ok (field_offset e f co.co_members)
+    | none => true
+  | .Tunion i _ => match PTree.get i e with
+    | some co => ok (union_field_offset e f co.co_members)
+    | none => true
+  | _ => true
+
 /-- An operator applied to an operand of type `s`, with a result of type `t`. -/
 def trUnary (N : Names) (op : C.unary_operator) (s t : Ctypes.type) (x : Side) : Option Side :=
   match op with
   | .Oderef => some (.left (.Ederef x.value t))
   | .Oaddrof => do return .right (.Eaddrof (← x.place) t)
-  | .Odot f => do return .left (.Efield (.Evalof (← x.place) s) (N.atom f) t)
+  | .Odot f => do
+      guard (memberTyped N.env s (N.atom f) t)
+      return .left (.Efield (.Evalof (← x.place) s) (N.atom f) t)
   | .Oarrow f => do
       let .Tpointer u _ := typeconv s | none
+      guard (memberTyped N.env u (N.atom f) t)
       return .left (.Efield (.Evalof (.Ederef x.value u) u) (N.atom f) t)
   | op =>
       match Cparser.CSemantics.Scalars.unary op with
@@ -101,35 +125,48 @@ def trCallee (K : Scope) (f : C.exp) (x : Side) (args : List C.exp) : Option exp
       return .Evalof (.Evar a u) u
   | _ => none
 
+/-- For a value of this type the operator is the conversion to `double` and
+    the function. -/
+def absolutes : Ctypes.type → Bool
+  | .Tfloat .. | .Tlong .. | .Tint .I32 _ _ | .Tint _ .Signed _ => true
+  | _ => false
+
+/-- `__builtin_fabs` with these arguments. -/
+def trAbsolute : exprlist → Option expr
+  | .Econs a .Enil => if absolutes (typeof a) then some (.Eunop .Oabsfloat a (.Tfloat .F64 noattr)) else none
+  | _ => none
+
 mutual
 /-- The conversion of an expression. -/
 def tr (K : Scope) : C.exp → Option Side
   | .mk (.EConst c) ty => do
-      let t ← K.names.type ty
+      let t ← K.type ty
       match c with
       | .CInt n k _ => return .right (.Eval (literal k n) t)
       | .CEnum _ n => return .right (.Eval (literal .IInt n) t)
       | .CFloat f k => return .right (.Eval (← real f k) t)
       | c => return .left (.Evar (← K.literal c) t)
-  | .mk (.ESizeof u) ty => do return .right (.Esizeof (← K.names.type u) (← K.names.type ty))
-  | .mk (.EAlignof u) ty => do return .right (.Ealignof (← K.names.type u) (← K.names.type ty))
+  | .mk (.ESizeof u) ty => do return .right (.Esizeof (← K.type u) (← K.type ty))
+  | .mk (.EAlignof u) ty => do return .right (.Ealignof (← K.type u) (← K.type ty))
   | .mk (.EVar id) ty => do
-      let t ← K.names.type ty
+      let t ← K.type ty
       return .left (.Evar (← K.name id t) t)
   | .mk (.EUnop op a) ty => do
-      let t ← K.names.type ty
-      (← trUnary K.names op (← K.names.type a.etyp) t (← tr K a)).at t
+      let t ← K.type ty
+      (← trUnary K.names op (← K.type a.etyp) t (← tr K a)).at t
   | .mk (.EBinop op a b u) ty => do
-      let t ← K.names.type ty
-      (← trBinary op (← K.names.type a.etyp) (K.names.type u) t (← tr K a) (← tr K b)).at t
+      let t ← K.type ty
+      (← trBinary op (← K.type a.etyp) (K.type u) t (← tr K a) (← tr K b)).at t
   | .mk (.EConditional c a b) ty => do
       return .right (.Econdition (← tr K c).value (← tr K a).value (← tr K b).value
-        (← K.names.type ty))
+        (← K.type ty))
   | .mk (.ECast u a) ty => do
-      (Side.right (.Ecast (← tr K a).value (← K.names.type u))).at (← K.names.type ty)
+      (Side.right (.Ecast (← tr K a).value (← K.type u))).at (← K.type ty)
   | .mk (.ECall f args) ty => do
-      let x ← tr K f
-      return .right (.Ecall (← trCallee K f x args) (← trArgs K args) (← K.names.type ty))
+      let as ← trArgs K args
+      let t ← K.type ty
+      if K.absolute f then (Side.right (← trAbsolute as)).at t
+      else return .right (.Ecall (← trCallee K f (← tr K f) args) as t)
   | .mk (.ECompound ..) _ => none
 
 def trArgs (K : Scope) : List C.exp → Option exprlist
@@ -195,9 +232,9 @@ theorem Side.at_inv {x y : Side} {t : Ctypes.type} (h : x.at t = some y) :
 
 /-- The type of the converted tree. -/
 theorem tr_type {e : C.exp} {x : Side} (h : tr K e = some x) :
-    K.names.type e.etyp = some (typeof x.value) := by
+    K.type e.etyp = some (typeof x.value) := by
   obtain ⟨d, ty⟩ := e
-  change K.names.type ty = _
+  change K.type ty = _
   cases d with
   | EConst c =>
     rw [tr] at h
@@ -247,10 +284,17 @@ theorem tr_type {e : C.exp} {x : Side} (h : tr K e = some x) :
   | ECall =>
     rw [tr] at h
     obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
-    cases h; exact ht
+    split at h
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      rw [ht, (Side.at_inv h).2]
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h; exact ht
   | ECompound => rw [tr] at h; contradiction
+
+/-- The type of the typed semantics. -/
+theorem tr_calm {e : C.exp} {x : Side} (h : tr K e = some x) :
+    K.names.type e.etyp = some (calm (typeof x.value)) := Names.ctype_iff (tr_type h)
 
 end LCC.Cfrontend.C2CProof.Objects

@@ -52,6 +52,9 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Certified.aware
 #print axioms compare_floats_rel
 #print axioms to_bits_neg
+#print axioms Scene.moves
+#print axioms Facts.string_step
+#print axioms copied_sound
 #print axioms Entered.arguments
 #print axioms Entered.answered
 /-! ## Decoder -/
@@ -102,6 +105,15 @@ private def dec (bs : Bytes) := decode.run bs
 #guard (dec [0x03,0x05,0,1,0,0]).isNone          -- 32 bits
 #guard (dec [0x48,0x03,0x06]).isNone             -- through a register
 
+-- String moves.
+#guard dec [0xf3,0xa5] == some ⟨2,.movs true .b4⟩
+#guard dec [0x66,0xa5] == some ⟨2,.movs false .b2⟩
+#guard dec [0xa4] == some ⟨1,.movs false .b1⟩
+#guard (dec [0xf2,0xa5]).isNone                 -- REPNE
+#guard (dec [0xf3,0x48,0xa5]).isNone            -- 64-bit elements
+#guard (dec [0x67,0xa4]).isNone                 -- 32-bit addresses
+#guard (dec [0xf3,0xaa]).isNone                 -- STOS
+
 /-! ## Machine steps -/
 
 private def state (code : Bytes) (regs : List (Reg × Word) := []) : Calls.State :=
@@ -123,6 +135,19 @@ private def one (code : Bytes) (regs : List (Reg × Word) := []) := step (fun _ 
 #guard (one [0x0f,0xbe,0x00] [(0,0x1001)]).map (·.regs 0) == some 0xffffffbe
 #guard (one [0x0f,0xb7,0x00] [(0,0x1000)]).map (·.regs 0) == some 0xb70f
 #guard (one [0x66,0x89,0x08] [(0,0x1000),(1,-1)]).map (fun s => read s.mem 0x1000 4) == some 0x8ffff
+-- REP MOVSL counts with all of RCX. Each element is read after the ones
+-- before it were written, so overlapping copies repeat them.
+#guard (one [0xf3,0xa5,1,2,3,4,5,6] [(1,2),(6,0x1000),(7,0x9000)]).map (fun s =>
+  (s.rip,s.regs 1,s.regs 6,s.regs 7)) == some (0x1002,0,0x1008,0x9008)
+#guard (one [0xf3,0xa5,1,2,3,4,5,6] [(1,2),(6,0x1000),(7,0x9000)]).map (fun s => read s.mem 0x9000 12) ==
+  some 0x060504030201a5f3
+#guard (one [0xf3,0xa5,1,2,3,4,5,6] [(1,2),(6,0x1000),(7,0x1004)]).map (fun s => read s.mem 0x1004 8) ==
+  some 0x0201a5f30201a5f3
+#guard (one [0xf3,0xa5] [(6,0x1000),(7,0x9000)]).map (fun s => read s.mem 0x9000 8) == some 0
+#guard (one [0x66,0xa5,7] [(1,2),(6,0x1000),(7,0x9000)]).map (fun s =>
+  (s.regs 1,s.regs 6,s.regs 7,read s.mem 0x9000 8)) == some (2,0x1002,0x9002,0xa566)
+#guard (one [0xa4,7] [(6,0x1000),(7,0x9000)]).map (fun s => (s.regs 6,s.regs 7,read s.mem 0x9000 8)) ==
+  some (0x1001,0x9001,0xa4)
 -- Division traps on zero and on a quotient that does not fit.
 #guard (one [0x48,0xf7,0xf1] [(0,7)]).isNone
 #guard (one [0x48,0xf7,0xf1] [(0,7),(1,2)]).map (fun s => (s.regs 0,s.regs 2)) == some (3,1)
@@ -355,6 +380,18 @@ private def wide (n : Nat) (i : Asm.Instruction) : Asm.Instruction × Bytes := (
 -- A changed instruction is refused in spite of the condition.
 #guard !conditional [enter,local_,(put.1,[0x89,0x51,5]),leave,ret]
 #guard !conditional [enter,local_,(put.1,[0x89,0x59,4]),leave,ret]
+
+-- A string move counts with 64 bits, and only 32 are known in Asm. It loses
+-- all three registers.
+private def count : Asm.Instruction × Bytes := (.Pmovl_ri .RCX 17,[0xb9,17,0,0,0])
+private def repeated : Asm.Instruction × Bytes := (.Prep_movsl,[0xf3,0xa5])
+#guard conditional [count,repeated,ret]
+#guard !conditional [repeated,ret]
+#guard !conditional [count,(.Prep_movsl,[0xa4]),ret]
+#guard !conditional [count,(.Pmovsw,[0xf3,0xa5]),ret]
+#guard conditional [(.Pmovsw,[0x66,0xa5]),(.Pmovsb,[0xa4]),ret]
+#guard !accepted [(.Pmovsb,[0xa4]),ret]
+#guard (make [address,put,(.Pmovsb,[0xa4]),put,ret]).lines.map (·.guard) == [false,false,true,true,false]
 
 /-! The condition itself, for the state before the store in the function
 above: RSP at offset 96 with data in [104,112), called from a frame of 16

@@ -70,8 +70,55 @@ inductive Verdict [ABI] (opts : FrontendHook.Options) (temps : Bool)
   | callsAssembly (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
       (_ : Source.compileCallsAsm console.model opts [] budget env name source candidate temps = some (c, q, r, t))
 
+section
+open AArch64.Cparser (CSemantics.Objects.names CSemantics.Objects.objects CSemantics.Objects.externals
+  CSemantics.Objects.Temp.hide)
+open AArch64.Cparser.ElabProof.Objects
+
+def nameOf : Object → String
+  | .function d => d.name
+  | .variable (.file x) .. => x
+  | .variable (.block f _) .. => s!"a static object of {f}"
+  | .external x _ => x
+
+def declared : definition → String
+  | .DECDEF (ss, []) _ => " ".intercalate <| "a type" :: ss.filterMap fun
+      | .SpecType (.Tstruct_union _ x ..) | .SpecType (.Tenum x ..) => x
+      | _ => none
+  | .DECDEF (_, ns) _ => ", ".intercalate (ns.map fun (n : init_name) => match n with
+      | .Init_name (.Name x ..) _ => x)
+  | .FUNDEF _ (.Name x ..) .. => x
+  | _ => "a definition without a name"
+
+/-- The first declaration, and otherwise the functions and objects, that are
+    outside of the fragment of the source semantics. -/
+def outside [ABI] (src : List definition) (p : C.program) (temps : Bool) : String :=
+  let rec item (T : AArch64.Cparser.ElabProof.Objects.Table) : List definition → String ⊕ AArch64.Cparser.ElabProof.Objects.Table
+    | [] => .inr T
+    | d :: ds => match T.item d with
+      | some T => item T ds
+      | none => .inl (declared d)
+  match item { scope := builtinScope temps } src with
+  | .inl x => x
+  | .inr T =>
+    let T := T.prune
+    let N := numbered src p
+    match CSemantics.Objects.names p N with
+    | none => "types"
+    | some N₀ =>
+      let q := if temps then CSemantics.Objects.Temp.hide N₀ p else p
+      match CSemantics.Objects.names q N, CSemantics.Objects.objects q with
+      | some N, some os =>
+        let es := CSemantics.Objects.externals q os
+        let W : AArch64.Cparser.ElabProof.Objects.World := ⟨N, N.env, unitLinks (T.objects ++ T.externals) (os ++ es), temps⟩
+        let bad := ((T.objects ++ T.externals).zip (os ++ es)).filterMap fun (a, b) =>
+          if (checkObject W a b).isSome then none else some (nameOf a)
+        if bad.isEmpty then "unit" else ", ".intercalate bad
+      | _, _ => "types"
+end
+
 /-- Why `Source.read` refuses a text. -/
-def reason [ABI] (L : LCC.Integration.Source.Language (Int32 × Trace)) (opts : FrontendHook.Options) (env : Preprocess.Env)
+def reason [ABI] (L : LCC.Integration.Source.Language (Int32 × Trace)) (temps : Bool) (opts : FrontendHook.Options) (env : Preprocess.Env)
     (name source candidate : String) : String :=
   match Preprocess.validate env source candidate with
   | none => "preprocessor"
@@ -81,10 +128,85 @@ def reason [ABI] (L : LCC.Integration.Source.Language (Int32 × Trace)) (opts : 
       | none => "front end"
       | some c =>
         if L.validate ast c.typed then "undefined, or a function without a model"
-        else "Elab: outside of the fragment"
+        else "Elab: " ++ outside ast c.typed temps
 
 def stackSize [ABI] (opts : FrontendHook.Options) (s : Pipeline.Source) : Int :=
   (Pipeline.stackSize (pipeline opts []) s).toOption.getD 0
+
+section
+open AArch64.Cfrontend.C2CProof.Objects (tr expressions)
+
+partial def parts : C.exp → List C.exp
+  | .mk d _ => match d with
+    | .EUnop _ a | .ECast _ a => [a]
+    | .EBinop _ a b _ => [a, b]
+    | .EConditional a b c => [a, b, c]
+    | .ECall f as => f :: as
+    | _ => []
+
+/-- The innermost expressions that C2C's check does not accept. -/
+partial def culprits [ABI] (K : AArch64.Cfrontend.C2CProof.Objects.Scope) (e : C.exp) : List C.exp :=
+  if (tr K e).isSome then [] else
+    match (parts e).flatMap (culprits K) with
+    | [] => [e]
+    | es => es
+
+/-- The last part of a constructor's name. -/
+def constructorName {α : Type} [Repr α] (x : α) : String :=
+  let s := ((toString (repr x)).split fun c => c == ' ' || c == '\n' || c == '(' || c == ')').toList.headD "".toSlice
+  (s.toString.splitOn ".").getLastD ""
+
+def describe : C.exp → String
+  | .mk d t =>
+    (match d with
+    | .EVar x => x.name
+    | .EUnop op a => s!"{constructorName op} of {type a.etyp}"
+    | .EBinop op a b _ => s!"{constructorName op} of {type a.etyp} and {type b.etyp}"
+    | .ECall (.mk (.EVar f) _) _ => s!"a call of {f.name}"
+    | d => constructorName d) ++ " : " ++ type t
+where
+  type : C.typ → String
+    | .TNamed x _ => x.name
+    | .TInt k _ => constructorName k
+    | .TPtr t _ => type t ++ " *"
+    | t => constructorName t
+
+/-- A call that needs an import of its own. -/
+def variadic : C.exp → Bool
+  | .mk (.ECall (.mk (.EVar _) (.TFun _ _ true _)) _) _ => true
+  | _ => false
+
+/-- Why C2C's check refuses a function. Empty if only the imports for calls
+    with variable arguments are missing, which this table does not have. -/
+def because [ABI] (T : AArch64.Cfrontend.C2CProof.Objects.Table) (f : C.fundef) : String :=
+  match T.vars f.fd_params, T.vars (f.fd_locals.map fun d => (d.id, d.ty)) with
+  | some xs, some ys =>
+    if !((xs ++ ys).map (·.2.1)).Nodup then "two variables with one name"
+    else
+      match ((expressions f.fd_body).flatMap (culprits (T.scope (xs ++ ys)))).filter (!variadic ·) with
+      | [] => if (expressions f.fd_body).any fun e => !(culprits (T.scope (xs ++ ys)) e).isEmpty
+              then "" else "a statement"
+      | e :: _ => describe e
+  | _, _ => "the type of a variable"
+end
+
+/-- What `linkedPasses` does not accept. -/
+def rejected [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (c : Capture) : String :=
+  if !unitPasses temps opts name c then "C-to-C passes" else
+  let T := Cfrontend.C2CProof.Objects.tableOf c.tr.c2cState c.tr.cAst
+    (Cfrontend.C2CProof.Objects.interned c.tr.c2cState.atoms c.tr.cAst)
+  let functions := match Cparser.CSemantics.Objects.names c.tr.cAst T.names with
+    | none => []
+    | some N =>
+      let T := { T with names := N }
+      c.tr.cAst.filterMap fun g => match g.gdesc with
+      | .Gfundef f =>
+        if (Cfrontend.C2CProof.Objects.trFun T f).isSome then none
+        else match because T f with
+          | "" => none
+          | why => some s!"{f.fd_name.name}, {why}"
+      | _ => none
+  "C2C" ++ (if functions.isEmpty then ": the declarations" else ": " ++ "; ".intercalate functions)
 
 /-- The text is evaluated once for all functions. -/
 def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
@@ -108,8 +230,8 @@ def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess
     | none =>
     match h' : compileWide (Pipeline.compile (pipeline opts [])) opts name c temps with
     | some q => .callsAssembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
-    | none => .refused (if unitPasses temps opts name c then "C2C" else "C-to-C passes")
-  | none => .refused (reason (Source.linked console.model temps) opts env name source candidate)
+    | none => .refused (rejected opts temps name c)
+  | none => .refused (reason (Source.linked console.model temps) temps opts env name source candidate)
 
 def megabyte : Nat := 1048576
 
@@ -145,7 +267,7 @@ def missing [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (
         | some i => match Machine.Elf.write i with
           | none => "ELF writer"
           | some f => if Machine.Elf.startable f (8 * megabyte) then "builtin functions" else "address space"
-  else "C2C"
+  else rejected opts temps name c
 
 def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
     (name source candidate : String) : Except String (File opts temps env name source candidate) :=
@@ -163,7 +285,7 @@ def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preproc
       | some x => .ok x
       | none => .error (missing opts temps name c)
     | none => .error "events"
-  | none => .error (reason (Source.linked device.model temps) opts env name source candidate)
+  | none => .error (reason (Source.linked device.model temps) temps opts env name source candidate)
 
 /-- A file to which `Source.translateExecutable_correct` applies. -/
 structure Static [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
@@ -184,7 +306,7 @@ def translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preproc
     match attempt opts c file with
     | some x => .ok x
     | none => .error (missing opts temps name c)
-  | none => .error (reason (Source.linked .none temps) opts env name source candidate)
+  | none => .error (reason (Source.linked .none temps) temps opts env name source candidate)
 
 /-- `Source.translate_correct` applies. -/
 structure Translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
@@ -203,8 +325,8 @@ def translatedText [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Pre
     | none => .error <|
       if (compileWide (Pipeline.unbounded (pipeline opts [])) opts name c temps).isSome then "no static bound for the stack"
       else if (compileWide (Pipeline.compile (pipeline opts [])) opts name c temps).isSome then "expansion"
-      else if unitPasses temps opts name c then "C2C" else "C-to-C passes"
-  | none => .error (reason (Source.linked .none temps) opts env name source candidate)
+      else rejected opts temps name c
+  | none => .error (reason (Source.linked .none temps) temps opts env name source candidate)
 
 def printed (t : Trace) : ByteArray :=
   (Cparser.CSemantics.Objects.Console.printed t).foldl (fun a n => a.push (.ofNat n)) .empty
