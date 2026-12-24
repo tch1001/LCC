@@ -73,4 +73,38 @@ theorem Library.builtins_known {L : Library} {name : String} {sg : Signature}
     exact ⟨hw, rfl, rfl⟩
   · cases hr
 
+/-! ## Functions of math.h -/
+
+/-- The functions whose results the C library defines exactly. A square root of
+    a negative number would also set `errno`. -/
+def exact : Library := fun name _ args =>
+  match name, args with
+  | "fabs", [.float x] => .done { value := .Vfloat x.abs }
+  | "fabsf", [.single x] => .done { value := .Vsingle x.abs }
+  | "sqrt", [.float x] =>
+      if Float.cmp .Cge x Float.zero then .done { value := .Vfloat x.sqrt } else .fail
+  | "sqrtf", [.single x] =>
+      if Float32'.cmp .Cge x Float32'.zero then .done { value := .Vsingle x.sqrt } else .fail
+  | _, _ => .fail
+
+/-- `L` with these functions. -/
+def Library.math (L : Library) : Library := fun name sg args =>
+  if ["fabs", "fabsf", "sqrt", "sqrtf"].contains name then exact name sg args else L name sg args
+
+/-- They have the meaning of the builtin functions. -/
+theorem exact_builtin {sg : Signature} {x : Float} {y : Float32'} {a : Answer} :
+    (exact "fabs" sg [.float x] = .done a →
+      builtin_function_sem (.BI_standard .BI_fabs) [.Vfloat x] = some a.value) ∧
+    (exact "fabsf" sg [.single y] = .done a →
+      builtin_function_sem (.BI_standard .BI_fabsf) [.Vsingle y] = some a.value) ∧
+    (exact "sqrt" sg [.float x] = .done a →
+      builtin_function_sem (.BI_standard .BI_fsqrt) [.Vfloat x] = some a.value) := by
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+  · cases h; rfl
+  · cases h; rfl
+  · simp only [exact] at h
+    split at h
+    · cases h; rfl
+    · cases h
+
 end LCC.Cparser.CSemantics.Objects

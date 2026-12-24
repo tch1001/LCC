@@ -350,7 +350,7 @@ theorem effect_value (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (t
       (Objects.value Γ' w.right (effect Γ.names e (pass Γ.names base k e))) := by
   simp only [value, Objects.value]
   refine Fits.step' fun t ht => ?_
-  obtain ⟨t', ht', hs⟩ := effect_simT h (pass_sim e k w Γ Γ' h hR ⟨t, ht⟩) ht
+  obtain ⟨t', ht', hs⟩ := effect_simT (pass_sim e k w Γ Γ' h hR ⟨t, ht⟩) ht
   rw [ht', ← h.names]
   exact hs
 
@@ -371,7 +371,7 @@ theorem passStep_value (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k 
         fun tb htb w' hw hR' => (pass_sim b _ w' Γ Γ' (h.mono hw) hR' ⟨tb, htb⟩).1)).mono ?_
       rintro _ _ ⟨u, hu, h₁, h₂, hX, _⟩
       exact ⟨u, hu, h₁, h₂, hX, trivial⟩
-    · simpa only [effect, isResult, pass, Bool.false_eq_true, if_false] using key
+    · rw [effect_same rfl] at key; exact key
   · exact key
 
 theorem action_simT (h : CtxT w Γ Γ') : ∀ {j : C.stmt}, Ready w Γ' base k (stmtTemps Γ.names j) →
