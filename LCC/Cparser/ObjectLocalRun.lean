@@ -11,10 +11,10 @@ namespace LCC.Cparser.CSemantics.Objects
 open Mem (Agree Frame valid_pointer valid_block)
 open Scalars (Target select holds holdsList)
 
-variable {Γ : Ctx} {R : Ctypes.type} {n : Nat} {α β : Type} {X Y : Log}
+variable {Γ : Ctx} {R : Ctypes.type} {n : Nat} {α β : Type} {X Y : Log} {calm : Calm}
 
-theorem switched_local {c : Mem → Option (Out Flow)} (h : Local c) :
-    Local (fun m => switched <$> c m) := by
+theorem switched_local {c : Mem → Option (Out Flow)} (h : Local c calm) :
+    Local (fun m => switched <$> c m) calm := by
   have : (fun m => switched <$> c m) = fun m => (c m).bind fun r => some (switched r) := by
     funext m; cases c m <;> rfl
   rw [this]
@@ -22,22 +22,22 @@ theorem switched_local {c : Mem → Option (Out Flow)} (h : Local c) :
   cases o <;> (simp only [switched]; logs)
 
 /-- Go on with a local computation after one with the log `X`. -/
-theorem after_bind_local {c : Mem → Option (Out α)} (h : Local c) (X : Log) :
-    After ([] ++ X) (fun m => after X (c m)) := after_local h X
+theorem after_bind_local {c : Mem → Option (Out α)} (h : Local c calm) (X : Log) :
+    After ([] ++ X) (fun m => after X (c m)) calm := after_local h X
 
 mutual
-theorem run_local (hφ : LocalOracle Γ.call) : ∀ s, nested s = [] → ∀ n, Local (run Γ R n · s)
+theorem run_local (hφ : LocalOracle Γ.call calm) : ∀ s, nested s = [] → ∀ n, Local (run Γ R n · s) calm
   | .mk d l, h, n => by
       cases d with
-      | Sskip => simp only [run]; exact .done (fun _ _ => .rfl) fun _ _ => .rfl
-      | Sbreak => simp only [run]; exact .done (fun _ _ => .rfl) fun _ _ => .rfl
-      | Scontinue => simp only [run]; exact .done (fun _ _ => .rfl) fun _ _ => .rfl
-      | Sgoto l => simp only [run]; exact .done (fun _ _ => .rfl) fun _ _ => .rfl
+      | Sskip => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
+      | Sbreak => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
+      | Scontinue => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
+      | Sgoto l => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
       | Sdo e => simp only [run]; exact After.bind (value_local hφ e) fun _ _ => by logs
       | Sdecl d => simp [nested] at h
       | Sreturn e =>
         cases e with
-        | none => simp only [run]; exact After.fixed fun _ _ => .done (fun _ _ => .rfl) fun _ _ => .rfl
+        | none => simp only [run]; exact After.fixed fun _ _ => .done (fun _ _ => id) fun _ _ => .rfl
         | some e => simp only [run]; exact After.bind (valueAt_local hφ R e) fun _ _ => by dsimp only; logs
       | Slabeled l s => simp only [run]; exact run_local hφ s (by simpa [nested] using h) n
       | Sseq a b =>
@@ -54,12 +54,12 @@ theorem run_local (hφ : LocalOracle Γ.call) : ∀ s, nested s = [] → ∀ n, 
       | Swhile e b =>
         simp only [nested] at h
         simp only [run]
-        exact loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => .rfl) fun _ _ => .rfl) n
+        exact loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => id) fun _ _ => .rfl) n
       | Sdowhile b e =>
         simp only [nested] at h
         simp only [run]
         exact again_local (run_local hφ b h n)
-          (loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => .rfl) fun _ _ => .rfl) n)
+          (loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => id) fun _ _ => .rfl) n)
       | Sfor i e j b =>
         simp only [nested] at h
         simp only [run]
@@ -85,16 +85,16 @@ theorem run_local (hφ : LocalOracle Γ.call) : ∀ s, nested s = [] → ∀ n, 
         exact runList_local hφ ss h n
       | Sasm => simp only [run]; exact .none
 
-theorem runList_local (hφ : LocalOracle Γ.call) : ∀ ss, nestedList ss = [] → ∀ n,
-    Local (runList Γ R n · ss)
-  | [], _, n => by simp only [runList]; exact .done (fun _ _ => .rfl) fun _ _ => .rfl
+theorem runList_local (hφ : LocalOracle Γ.call calm) : ∀ ss, nestedList ss = [] → ∀ n,
+    Local (runList Γ R n · ss) calm
+  | [], _, n => by simp only [runList]; exact .done (fun _ _ => id) fun _ _ => .rfl
   | s :: ss, h, n => by
       simp only [nestedList, List.append_eq_nil_iff] at h
       simp only [runList]
       exact andThen_local (run_local hφ s h.1 n) (runList_local hφ ss h.2 n)
 
-theorem resume_local (hφ : LocalOracle Γ.call) : ∀ s, nested s = [] → ∀ n t,
-    Local (resume Γ R n t · s)
+theorem resume_local (hφ : LocalOracle Γ.call calm) : ∀ s, nested s = [] → ∀ n t,
+    Local (resume Γ R n t · s) calm
   | .mk d l, h, n, t => by
       cases d with
       | Slabeled l s =>
@@ -119,12 +119,12 @@ theorem resume_local (hφ : LocalOracle Γ.call) : ∀ s, nested s = [] → ∀ 
         simp only [nested] at h
         simp only [resume]
         exact again_local (resume_local hφ b h n t)
-          (loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => .rfl) fun _ _ => .rfl) n)
+          (loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => id) fun _ _ => .rfl) n)
       | Sdowhile b e =>
         simp only [nested] at h
         simp only [resume]
         exact again_local (resume_local hφ b h n t)
-          (loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => .rfl) fun _ _ => .rfl) n)
+          (loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => id) fun _ _ => .rfl) n)
       | Sfor i e j b =>
         simp only [nested] at h
         simp only [resume]
@@ -145,8 +145,8 @@ theorem resume_local (hφ : LocalOracle Γ.call) : ∀ s, nested s = [] → ∀ 
         exact resumeList_local hφ ss h n t
       | _ => simp only [resume]; exact .none
 
-theorem resumeList_local (hφ : LocalOracle Γ.call) : ∀ ss, nestedList ss = [] → ∀ n t,
-    Local (resumeList Γ R n t · ss)
+theorem resumeList_local (hφ : LocalOracle Γ.call calm) : ∀ ss, nestedList ss = [] → ∀ n t,
+    Local (resumeList Γ R n t · ss) calm
   | [], _, n, t => by simp only [resumeList]; exact .none
   | s :: ss, h, n, t => by
       simp only [nestedList, List.append_eq_nil_iff] at h
@@ -156,8 +156,8 @@ theorem resumeList_local (hφ : LocalOracle Γ.call) : ∀ ss, nestedList ss = [
       · exact andThen_local (resume_local hφ s h.1 n t) (runList_local hφ ss h.2 n)
 end
 
-theorem finish_local {e : String → Mem → Option (Out Flow)} (he : ∀ l, Local (e l)) :
-    ∀ n o X, After X (fun m => finish R e n (o, m, X))
+theorem finish_local {e : String → Mem → Option (Out Flow)} (he : ∀ l, Local (e l) calm) :
+    ∀ n o X, After X (fun m => finish R e n (o, m, X)) calm
   | n, .returned v, X => by cases n <;> (simp only [finish]; exact .pure)
   | n, .normal, X => by
       cases n <;> (simp only [finish]; cases R == .Tvoid; exact .none; exact .pure)
@@ -191,7 +191,9 @@ theorem alloc_same {m m' : Mem} (h : Agree F m m') (lo hi : Int) :
     split
     · rfl
     · rename_i hb
-      exact h.contents b o ((Pos.lt_succ_inv hv).resolve_right hb) hF
+      refine h.contents b o ?_ hF
+      unfold Mem.perm at hv ⊢
+      simpa only [Mem.alloc, PMap.gsspec, if_neg hb] using hv
 
 theorem alloc_frame (m : Mem) (lo hi : Int) {n : Block} (hn : Pos.le n m.nextblock) :
     Frame n W m (Mem.alloc m lo hi).1 := by
@@ -241,12 +243,14 @@ theorem allocate_perm : ∀ (ds : List (Nat × Int × Bool)) {m : Mem} {b : Bloc
 
 theorem free_same {m m' m₁ : Mem} (h : Agree F m m') {b : Block} {lo hi : Int}
     (hf : Mem.free m b lo hi = some m₁) : ∃ m₁', Mem.free m' b lo hi = some m₁' ∧ Agree F m₁ m₁' := by
+  have hf₀ := hf
   unfold Mem.free at hf
   split at hf
   · rename_i hr
     cases hf
-    refine ⟨_, if_pos (h.range_iff.mpr hr), h.next, fun c => ?_, h.contents⟩
-    simp only [Mem.unchecked_free, PMap.gsspec, h.access]
+    refine ⟨_, if_pos (h.range_iff.mpr hr), h.next, fun c => ?_, fun c o hp => h.contents c o ?_⟩
+    · simp only [Mem.unchecked_free, PMap.gsspec, h.access]
+    · exact Mem.perm_free_3 _ _ _ _ _ hf₀ _ _ _ _ hp
   · contradiction
 
 theorem free_frame {m m₁ : Mem} {b n : Block} {lo hi : Int} (hb : ¬ Pos.lt b n)
@@ -345,7 +349,8 @@ theorem bindParams_local : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × 
         obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨⟨_, m₂, Z⟩, ha, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨hw, hr⟩ := assign_log ha
-        obtain ⟨-, -, f₁, -, s₁⟩ := assign_local _ _ _ _ ha
+        have f₁ := fun n hn => (assign_local (calm := {})).frame ha (n := n) hn
+        obtain ⟨-, -, -, -, -, s₁⟩ := assign_local (calm := {}) _ _ _ _ ha
         obtain ⟨f₂, s₂⟩ := bindParams_local ps h
         constructor
         · intro n hn hE
@@ -426,7 +431,8 @@ theorem bindParams_keeps : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × 
       | _ :: _, [], h => simp [bindParams] at h
 
 /-- A call of a function without inner lifetimes is local: it only depends on the old bytes in its log. -/
-theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_body = []) (n : Nat) (vs : List Val) : Local (runFun N Λ φ n f vs) := by
+theorem runFun_local (hφ : LocalOracle φ calm) {f : C.fundef} (hn : nested f.fd_body = []) (n : Nat) (vs : List Val) : 
+    Local (runFun N Λ φ n f vs) calm := by
   intro m v m₄ L h
   unfold runFun at h
   obtain ⟨_, hh, h⟩ := Option.bind_eq_some_iff.mp h
@@ -451,42 +457,51 @@ theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_bod
   obtain ⟨⟨v, m₃, X⟩, hx, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨m₄, hf, h⟩ := Option.bind_eq_some_iff.mp h
   cases h
-  have body : Local fun m => (run ⟨N, Λ, φ, E⟩ R n m f.fd_body).bind fun o =>
-      finish R (fun l m => resume ⟨N, Λ, φ, E⟩ R n (.label l) m f.fd_body) n o :=
+  have body : Local (fun m => (run ⟨N, Λ, φ, E⟩ R n m f.fd_body).bind fun o =>
+      finish R (fun l m => resume ⟨N, Λ, φ, E⟩ R n (.label l) m f.fd_body) n o) calm :=
     After.bind (run_local (Γ := ⟨N, Λ, φ, E⟩) hφ _ hn n) fun o Y =>
       finish_local (fun l => resume_local (Γ := ⟨N, Λ, φ, E⟩) hφ _ hn n _) n o Y
-  obtain ⟨-, -, fr₃, de₃, ag₃⟩ := body m₂ v m₃ X (Option.bind_eq_some_iff.mpr ⟨o, ho, hx⟩)
+  obtain ⟨-, -, fr₃, sa₃, de₃, ag₃⟩ := body m₂ v m₃ X (Option.bind_eq_some_iff.mpr ⟨o, ho, hx⟩)
   have hd : E.drop ds.length = [] := List.drop_of_length_le (by omega)
   rw [hd] at hf
   have hnew : ∀ k, Pos.le k m.nextblock → ∀ s ∈ E, ¬ Pos.lt s.2.1 k := fun k hk s hs h =>
     hfresh.1 s hs (Pos.lt_le_trans h hk)
+  obtain ⟨hn₂, ha₂⟩ := bindParams_keeps _ hb
+  have hle : Pos.le m.nextblock m₂.nextblock := by rw [hn₂]; exact (fr₁ _ (Pos.le_refl _)).next
   refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun k hk => ?_,
-    fun b hv => ?_, fun F m' hs hr _ => ?_⟩
+    fun hc b hv => ?_, fun hc b hv => ?_, fun F m' hs hr _ => ?_⟩
   · have h₁ := fr₁ k hk
     have h₂ := (bindParams_local (F := fun _ _ => False) (W := fun _ _ => False) f.fd_params hb).1 k
       (Pos.le_trans hk h₁.next) (hnew k hk)
     have h₃ := fr₃ k (Pos.le_trans hk (Pos.le_trans h₁.next h₂.next))
-    have h₄ := free_list_frame (W := fun _ _ => False) (n := k) (by
+    have h₂ := Mem.Frame.rest (h := -margin) (h₁.trans h₂)
+    have h₄ := Mem.Frame.rest (h := -margin) <| free_list_frame (W := fun _ _ => False) (n := k) (by
       intro x hx
       obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hx
       exact hnew k hk s (List.mem_of_mem_take hs)) hf
-    refine (((h₁.trans h₂).trans h₃).trans h₄).mono fun b o hb h => ?_
+    refine ((h₂.trans h₃).trans h₄).mono fun b o hb h => ?_
     exact Writes.settle.mpr (Writes.before.mpr
       ⟨Writes.append.mpr (.inr (by simpa using h)), Pos.lt_le_trans hb hk⟩)
+  · have h₁ := (fr₁ _ (Pos.le_refl _)).access b hv
+    have h₄ := (free_list_frame (W := fun _ _ => False) (n := m.nextblock) (by
+      intro x hx
+      obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hx
+      exact hnew _ (Pos.le_refl _) s (List.mem_of_mem_take hs)) hf).access b hv
+    rw [h₄]
+    exact (sa₃ hc b (Pos.lt_le_trans hv hle)).trans (by rw [ha₂, h₁])
   · have none : ∀ o k p, ¬ Mem.perm m₄ b o k p := by
       intro o k p hp
       obtain ⟨hp, hout⟩ := Mem.perm_free_list hf hp
-      obtain ⟨hn₂, ha₂⟩ := bindParams_keeps _ hb
       by_cases hv₂ : valid_block m₂ b
       · have hp₁ : Mem.perm (allocate ds m).2 b o k p := by
           rw [ha]
+          have hp := (fr₃ _ (Pos.le_refl _)).less _ _ _ _ hv₂ hp
           unfold Mem.perm at hp ⊢
-          rw [← ha₂, ← (fr₃ _ (Pos.le_refl _)).access b hv₂]
-          exact hp
+          rwa [← ha₂]
         obtain ⟨s, hs, rfl, h₁, h₂⟩ := allocate_perm ds hv hp₁
         rw [ha] at hs
         exact hout 0 s.2.2 (List.mem_map.mpr ⟨s, by rwa [List.take_of_length_le (by omega)], rfl⟩) h₁ h₂
-      · exact de₃.perm hv₂ hp
+      · exact (de₃ hc).perm hv₂ hp
     funext o k
     cases h : PMap.get b m₄.mem_access o k with
     | none => rfl
@@ -523,7 +538,7 @@ def Plain (code : Block → Option C.fundef) : Prop :=
 
 /-- Every call by a budgeted oracle is local. -/
 theorem call_local {code : Block → Option C.fundef} (hc : Plain code) :
-    ∀ n, LocalOracle (call N Λ code n)
+    ∀ n, LocalOracle (call N Λ code n) calm
   | 0 => fun _ _ _ => .none
   | n+1 => fun b _ vs => by
       simp only [call]

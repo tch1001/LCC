@@ -314,7 +314,7 @@ theorem value_simT (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (tem
       (Objects.value Γ' w.right (passFull Γ.names base k e)) := by
   refine SimT.ref ?_ (full_value h.names _ _)
   simp only [value, Objects.value, Ctx.type, pass_etyp, ← h.names]
-  exact Fits.step fun t ht => rvalue_simT (pass_sim e k w Γ Γ' h hR ⟨t, ht⟩).1
+  exact Fits.step fun t ht => load_simT (pass_sim e k w Γ Γ' h hR ⟨t, ht⟩).1
 
 theorem valueAt_simT (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (temps Γ.names e))
     (t : Ctypes.type) :
@@ -362,7 +362,7 @@ theorem passStep_value (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k 
     split
     · simp only [temps] at hR ⊢
       simp only [value, Objects.value, Ctx.type, mk_etyp, ← h.names]
-      refine Fits.step fun t' _ => (rvalue_simT (plain_sim h hR
+      refine Fits.step fun t' _ => (load_simT (plain_sim h hR
         (fun ta hta => (pass_sim a _ w Γ Γ' h hR.snd ⟨ta, hta⟩).1)
         fun tb htb w' hw hR' => (pass_sim b _ w' Γ Γ' (h.mono hw) hR' ⟨tb, htb⟩).1)).mono ?_
       rintro _ _ ⟨u, hu, h₁, h₂, hX, _⟩

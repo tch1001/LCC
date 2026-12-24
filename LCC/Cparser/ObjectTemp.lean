@@ -54,7 +54,7 @@ def result (t : Ctypes.type) : Option Ctypes.type :=
 /-- A call that stores its result, of the structure type `s`, in a new object. -/
 def fill (K : Composites) (φ : Oracle) (t s : Ctypes.type) (f : Option (Out Item))
     (args : Mem → List Ctypes.type → Option (Out (List Val))) : Option (Out Block) := do
-  let (.Vptr b o, m, X) ← rvalue K t f | none
+  let (.Vptr b o, m, X) ← load K t f | none
   guard (o == POfs.zero)
   let .fun_case_f (p :: ts) r cc := Cop.classify_fun t | none
   let (vs, m, Y) ← args m ts
@@ -150,7 +150,7 @@ end
 
 /-- The value of an expression. -/
 def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
-  rvalue Γ.names.toComposites (← Γ.type e) (eval Γ m e)
+  load Γ.names.toComposites (← Γ.type e) (eval Γ m e)
 
 /-- The value of an expression converted to a type. -/
 def valueAt (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do
