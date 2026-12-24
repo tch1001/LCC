@@ -497,6 +497,11 @@ import LCC.ARM.Machine.Copies
 import LCC.ARM.Machine.Floating
 import LCC.ARM.Machine.Quotient
 import LCC.ARM.Machine.Division
+import LCC.ARM.Machine.Stubs
+import LCC.ARM.Machine.Walk
+import LCC.ARM.Machine.Shifts
+import LCC.ARM.Machine.Products
+import LCC.ARM.Machine.LongDivision
 import LCC.ARM.Machine.LoadStore
 import LCC.ARM.Machine.Copy
 import LCC.ARM.Machine.Position
