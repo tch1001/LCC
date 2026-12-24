@@ -434,10 +434,12 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
         exact .of_steps ht (not_gate hl lists)
       · obtain ⟨b',ef,hpc,hfn⟩ : ∃ b' ef, rs .PC = .Vptr b' POfs.zero ∧
             Genv.find_funct_ptr (Genv.globalenv p) b' = some (.External ef) := by
-          rcases hcall with ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩
+          rcases hcall with ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩
           · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.entered_iff.mp hen
             exact ⟨b',ef,hpc,hfn⟩
           · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.assisted_iff.mp hen
+            exact ⟨b',ef,hpc,hfn⟩
+          · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.managed_iff.mp hen
             exact ⟨b',ef,hpc,hfn⟩
         rcases h with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,hw⟩
         · exfalso
@@ -474,13 +476,20 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
               unfold Import.ef
               rw [hk]
               rfl
-            rcases hcall with ⟨name,sg,hen,_⟩ | ⟨bf,sg,hen,ans⟩
+            rcases hcall with ⟨name,sg,hen,_⟩ | ⟨bf,sg,hen,ans⟩ | ⟨_,_,hen,_⟩
             · exfalso
               obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.entered_iff.mp hen
               cases hpc.symm.trans hpc₁
               cases hfn.symm.trans hfn₁
               rw [ef] at h₁
               simp only [Open.foreign, lookup] at h₁
+              cases h₁
+            rotate_left
+            · exfalso
+              obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.managed_iff.mp hen
+              cases hpc.symm.trans hpc₁
+              cases hfn.symm.trans hfn₁
+              rw [ef] at h₁
               cases h₁
             obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.assisted_iff.mp hen
             cases hpc.symm.trans hpc₁
@@ -507,8 +516,14 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
             unfold Import.ef
             rw [hk]
             rfl
-          rcases hcall with ⟨name,sg,hen,ans⟩ | ⟨_,_,hen,_⟩
-          case inr =>
+          rcases hcall with ⟨name,sg,hen,ans⟩ | ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩
+          case inr.inr =>
+            obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.managed_iff.mp hen
+            cases hpc.symm.trans hpc₁
+            cases hfn.symm.trans hfn₁
+            rw [ef] at h₁
+            cases h₁
+          case inr.inl =>
             obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.assisted_iff.mp hen
             cases hpc.symm.trans hpc₁
             cases hfn.symm.trans hfn₁
