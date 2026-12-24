@@ -5,7 +5,7 @@ namespace LCC.ARM.A32
 open Asm Preg
 open Expanded (Regs)
 
-variable {A : Place} {fixed : Address → Prop} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
+variable {A : Place} {Z : Zones} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
   {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 32} {i : Instruction} {t : Target} {l : List Item} {d a b c : Ireg} {so so' : ShiftOp} {op : Alu}
   {e : Env} {ge : Symbols} {f : Function} {st' : Expanded.State}
 
@@ -54,8 +54,8 @@ theorem reverse4_value (n : Int32) : reverse4 n = Expanded.byteswap n := by
   generalize x / 16777216 % 256 = d at *
   omega
 
-theorem arithmetic_step (st : Start A fixed r m s) (hi : arithmetic i = true) (hl : lower e s.pc i = some l)
-    (h : Expanded.exec cfg ge f i ⟨r,m⟩ = some st') : Fits A fixed cfg.target i l s st' := by
+theorem arithmetic_step (st : Start A Z r m s) (hi : arithmetic i = true) (hl : lower e s.pc i = some l)
+    (h : Expanded.exec cfg ge f i ⟨r,m⟩ = some st') : Fits A Z cfg.target i l s st' := by
   have core := st.regs.core
   cases i <;> first | contradiction | skip
   case Padd d a so =>
@@ -233,7 +233,7 @@ theorem arithmetic_step (st : Start A fixed r m s) (hi : arithmetic i = true) (h
     cases hx; cases hy; cases hl
     obtain ⟨w, hw, hr⟩ := operand_rep core ho
     obtain ⟨w', hw', hr'⟩ := operand_rep (core.congr (s' := s.next) (fun _ _ => rfl) rfl rfl rfl) ho'
-    obtain ⟨run, pc, mem⟩ := either (fixed := fixed) (i := .Pmovite c d t f) rfl rfl (exec_alu hw) (exec_alu hw') rfl rfl rfl rfl rfl
+    obtain ⟨run, pc, mem⟩ := either (Z := Z) (i := .Pmovite c d t f) rfl rfl (exec_alu hw) (exec_alu hw') rfl rfl rfl rfl rfl
     refine ⟨_, run, ⟨?_, ?_, st.layout⟩, pc⟩
     · have := (core.setR d (hr.ite core.flags hr' c)).congr (rs' := nextinstr (set r.rs (.IR d)
         (ite_val (eval_testcond c r.rs) (eval_shift_op t r.rs) (eval_shift_op f r.rs)))) (s' := if holds (condition c) s.flags then

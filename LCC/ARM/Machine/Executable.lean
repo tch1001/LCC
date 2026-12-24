@@ -41,8 +41,10 @@ def process (o : Options) (f : ByteArray) (size : Nat) (s : Source o.cfg) (start
 
 /-- Every behaviour of a process that runs the executable is one that C allows
     for the program, with the low byte of the result as its exit status, or
-    continues one in which the C program goes wrong. The process ends, gets
-    stuck or runs on; it does not touch its code. -/
+    continues one in which the C program goes wrong. In particular the
+    process of a safe program never meets an instruction that the machine does
+    not know, reads or writes only where its segments or the stack permit it,
+    and executes only addresses of the text segment. -/
 theorem executable_correct (h : executable o size true s = .ok f) (started : A32.Elf.Started f size start) :
     letI := @Upper.syscalls ⟨o.cfg⟩
     BackwardSimulation (A32.status (semantics s.whole)) (process o f size s start) := by

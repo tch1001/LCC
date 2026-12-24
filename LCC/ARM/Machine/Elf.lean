@@ -75,6 +75,7 @@ def Segment.permits (s : Segment) (bit : Nat) (x : Address) : Prop :=
 def zones (f : ByteArray) (size : Nat) (sp : Address) : Zones where
   fixed x := ¬ ((∃ e, parse f = some e ∧ ∃ g ∈ e.segments, g.permits 1 x) ∨ sp.toNat ≤ x.toNat + size ∧ x.toNat < sp.toNat)
   code x := ∃ e, parse f = some e ∧ ∃ g ∈ e.segments, g.permits 0 x
+  readable x := (∃ e, parse f = some e ∧ ∃ g ∈ e.segments, g.permits 2 x) ∨ sp.toNat ≤ x.toNat + size ∧ x.toNat < sp.toNat
 
 /-- The first state of a process that executes the file `f`, with at least
     `size` bytes of stack: segments in memory, control at the entry point, and
@@ -130,9 +131,9 @@ def assemble (r : Loading) (start : List Item) : ByteArray :=
 def covers (f : ByteArray) (segments : List Segment) (mem : Memory) (a b : Nat) : Bool :=
   (List.range (b - a)).all fun k => segments.any fun s => s.byte f (a + k) == some (mem (BitVec.ofNat 32 (a + k)))
 
-/-- One segment has the addresses from `a` to `b`, with the right `bit`. -/
-def grants (segments : List Segment) (bit a b : Nat) : Bool :=
-  segments.any fun s => s.flags.testBit bit && decide (s.address ≤ a) && decide (b ≤ s.address + s.size)
+/-- One segment has the addresses from `a` to `b`, with the rights `bits`. -/
+def grants (segments : List Segment) (bits : List Nat) (a b : Nat) : Bool :=
+  segments.any fun s => bits.all s.flags.testBit && decide (s.address ≤ a) && decide (b ≤ s.address + s.size)
 
 def checkFile (r : Loading) (start : List Item) (f : ByteArray) : Bool :=
   (parse f).any fun e =>
@@ -140,7 +141,7 @@ def checkFile (r : Loading) (start : List Item) (f : ByteArray) : Bool :=
     let mem := look (storeCode ∅ a start)
     e.entry == entryPoint && holdsCode mem a start && covers f e.segments mem entryPoint (entryPoint + 12) &&
     covers f e.segments r.start.mem r.lo r.mid && covers f e.segments r.start.mem r.data r.limit &&
-    decide (entryPoint + 12 ≤ r.lo) && decide (r.lo ≤ r.mid) && grants e.segments 0 entryPoint r.mid && grants e.segments 1 r.data r.limit &&
+    decide (entryPoint + 12 ≤ r.lo) && decide (r.lo ≤ r.mid) && grants e.segments [0, 2] entryPoint r.mid && grants e.segments [1, 2] r.data r.limit &&
     -- Nothing can be written where the code lies.
     e.segments.all fun g => !g.flags.testBit 1 || decide (r.mid ≤ g.address) || decide (g.address + g.size ≤ entryPoint)
 
@@ -174,12 +175,12 @@ theorem covers_ok {l : List Segment} {mem : Memory} {a b : Nat} (h : covers f l 
   rw [show a + (x.toNat - a) = x.toNat by omega, beq_iff_eq, BitVec.ofNat_toNat, BitVec.setWidth_eq] at e
   exact hs g hg x _ e
 
-theorem grants_ok {l : List Segment} {bit a b : Nat} (h : grants l bit a b = true) :
-    ∃ g ∈ l, b ≤ g.address + g.size ∧ ∀ x : Address, a ≤ x.toNat → x.toNat < b → g.permits bit x := by
+theorem grants_ok {l : List Segment} {bits : List Nat} {a b : Nat} (h : grants l bits a b = true) :
+    ∃ g ∈ l, b ≤ g.address + g.size ∧ ∀ bit ∈ bits, ∀ x : Address, a ≤ x.toNat → x.toNat < b → g.permits bit x := by
   obtain ⟨g, hg, h⟩ := List.any_eq_true.mp h
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨flag, lower⟩, upper⟩ := h
-  exact ⟨g, hg, upper, fun x h₁ h₂ => ⟨flag, by omega, by omega⟩⟩
+  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨flags, lower⟩, upper⟩ := h
+  exact ⟨g, hg, upper, fun bit hb x h₁ h₂ => ⟨flags bit hb, by omega, by omega⟩⟩
 
 /-- The kernel starts the file in a state from which one instruction leads to
     a state in which the program may start, and which has what is needed for
@@ -219,7 +220,7 @@ theorem started_launch (h : write r = some f) (started : Started f size s) :
     have := here (4 * k + j) (by omega)
     exact covers_ok covered stored _ (by omega) (by omega)
   have text : ∀ x : Address, entryPoint ≤ x.toNat → x.toNat < r.mid → (zones f size (s.x 13)).text x := by
-    refine fun x h₁ h₂ => ⟨⟨e, he, g, hg, exec x h₁ h₂⟩, ?_⟩
+    refine fun x h₁ h₂ => ⟨⟨e, he, g, hg, exec 0 (by simp) x h₁ h₂⟩, ?_, .inl ⟨e, he, g, hg, exec 2 (by simp) x h₁ h₂⟩⟩
     rintro (⟨e', he', g₂, hg₂, flag, h₃, h₄⟩ | ⟨h₃, -⟩)
     · cases he.symm.trans he'
       have := apart g₂ hg₂
@@ -233,28 +234,33 @@ theorem started_launch (h : write r = some f) (started : Started f size s) :
     rw [second]; exact word 1 _ rfl
   have call : BitVec.ofNat 32 (readBytes s.mem (caller.address + 4) 4) = svc := by
     rw [third]; exact word 2 _ rfl
+  have fetched : fetch s = (Inst.branch true d).encode 14 := by
+    rw [fetch, pc, ← BitVec.add_zero (BitVec.ofNat 32 entryPoint)]
+    exact word 0 _ rfl
   refine ⟨{ s.setR 14 (s.pc + 4) with pc := r.start.pc }, ?_, ?_⟩
-  · refine @Wrapped.mk caller t _ s _ ?_ rfl (fun k hk => ?_) returns move call fun k hk => ?_
-    · have fetched : fetch s = (Inst.branch true d).encode 14 := by
-        rw [fetch, pc, ← BitVec.add_zero (BitVec.ofNat 32 entryPoint)]
-        exact word 0 _ rfl
-      rw [advance_always (by rw [pc]; decide) fetched, exec_branch, ← reach, ← pc]
+  · refine @Wrapped.mk caller t _ s _ ?_ rfl (fun k hk => ?_) (fun c i e => ?_) returns move call fun k hk => ?_
+    · rw [advance_always (by rw [pc]; decide) fetched, exec_branch, ← reach, ← pc]
       rfl
     · rw [pc]
       have := here k (by omega)
       exact (text _ (by omega) (by omega)).1
+    · rw [fetched, decode_encode _ (by decide)] at e
+      cases e
+      exact ⟨fun _ _ => rfl, .none rfl⟩
     · have e : caller.address + BitVec.ofNat 32 k = BitVec.ofNat 32 entryPoint + BitVec.ofNat 32 (4 + k) := by
         rw [BitVec.ofNat_add, ← BitVec.add_assoc]; rfl
       rw [e]
       have := here (4 + k) (by omega)
       exact text _ (by omega) (by omega)
-  · refine @Launch.mk caller _ r size _ rfl ?_ aligned ?_ (covers_ok code stored) (covers_ok data stored) ⟨fun x h₁ h₂ => ?_, fun x h₁ h₂ fixed => ?_, fun x h₁ h₂ fixed => ?_⟩
+  · refine @Launch.mk caller _ r size _ rfl ?_ aligned ?_ (covers_ok code stored) (covers_ok data stored) ⟨fun x h₁ h₂ => ?_, fun x h₁ h₂ => ⟨fun fixed => ?_, ?_⟩, fun x h₁ h₂ => ⟨fun fixed => ?_, ?_⟩⟩
     · change s.pc + 4 = _
       rw [pc]; decide
     · change _ ≤ (s.x 13).toNat
       omega
     · exact text x (by omega) h₂
-    · exact fixed (.inl ⟨e, he, g', hg', write x h₁ h₂⟩)
+    · exact fixed (.inl ⟨e, he, g', hg', write 1 (by simp) x h₁ h₂⟩)
+    · exact .inl ⟨e, he, g', hg', write 2 (by simp) x h₁ h₂⟩
     · exact fixed (.inr ⟨h₁, h₂⟩)
+    · exact .inr ⟨h₁, h₂⟩
 
 end LCC.ARM.A32.Elf

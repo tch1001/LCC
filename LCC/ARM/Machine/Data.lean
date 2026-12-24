@@ -118,25 +118,25 @@ def storeData (A : Place) (syms : Symbols) (t : Table) (c : Cursor) : List Def �
 
 /-! ## Stores through addresses -/
 
-variable {A : Place} {fixed : Address → Prop} {cfg : Config} {m m' m₁ : Mem} {mem : Memory} {v : Val} {w : BitVec 64}
+variable {A : Place} {Z : Zones} {cfg : Config} {m m' m₁ : Mem} {mem : Memory} {v : Val} {w : BitVec 64}
   {chunk : MemoryChunk} {b : Block} {o p : Int} {a : Address} {t t' : Table} {syms : Symbols} {lo mid code data : Nat}
 
 /-- `m'` comes from `m` by stores. -/
-structure Stored (A : Place) (fixed : Address → Prop) (m m' : Mem) (mem : Memory) : Prop where
+structure Stored (A : Place) (Z : Zones) (m m' : Mem) (mem : Memory) : Prop where
   rel : MemRel A m' mem
-  layout : Layout A fixed m'
+  layout : Layout A Z m'
   perm : ∀ b o p, Mem.perm m' b o .Cur p → Mem.perm m b o .Cur p
   next : m'.nextblock = m.nextblock
 
-theorem Stored.trans {mem' : Memory} (h : Stored A fixed m m₁ mem) (h' : Stored A fixed m₁ m' mem') : Stored A fixed m m' mem' :=
+theorem Stored.trans {mem' : Memory} (h : Stored A Z m m₁ mem) (h' : Stored A Z m₁ m' mem') : Stored A Z m m' mem' :=
   ⟨h'.rel, h'.layout, fun b o p hp => h.perm b o p (h'.perm b o p hp), h'.next.trans h.next⟩
 
 /-- The bytes of `v`, stored with `chunk`, are the low bytes of `w`. -/
 def Encoded (cfg : Config) (A : Place) (chunk : MemoryChunk) (v : Val) (w : BitVec 64) : Prop :=
   ∀ k (hk : k < (cfg.target.encode_val chunk (v.toTarget cfg)).length), RepByte A (cfg.target.encode_val chunk (v.toTarget cfg))[k] (byte k w)
 
-theorem MemRel.write (rel : MemRel A m mem) (lay : Layout A fixed m) (h : Memory.store cfg chunk m b o v = some m') (ha : A b = some a)
-    (hv : Encoded cfg A chunk v w) : Stored A fixed m m' (writeBytes mem (a + BitVec.ofInt 32 o) (size_chunk_nat chunk) w) := by
+theorem MemRel.write (rel : MemRel A m mem) (lay : Layout A Z m) (h : Memory.store cfg chunk m b o v = some m') (ha : A b = some a)
+    (hv : Encoded cfg A chunk v w) : Stored A Z m m' (writeBytes mem (a + BitVec.ofInt 32 o) (size_chunk_nat chunk) w) := by
   unfold Memory.store at h
   split at h <;> try contradiction
   have := rel.storebytes lay h ha (by rw [Target.encode_val_length]; cases chunk <;> decide) hv
@@ -157,9 +157,9 @@ theorem Encoded.long (little : cfg.big_endian = false) (n : Int64) : Encoded cfg
   rw [encode_int_get little]
   exact encoded_byte _ _ this
 
-theorem storeItem_ok (little : cfg.big_endian = false) (rel : MemRel A m (look t)) (lay : Layout A fixed m) (ha : A b = some a) {i : InitData}
+theorem storeItem_ok (little : cfg.big_endian = false) (rel : MemRel A m (look t)) (lay : Layout A Z m) (ha : A b = some a) {i : InitData}
     (h : Genv.store_init_data cfg syms b m p i = some m') (h' : storeItem A syms t (a + BitVec.ofInt 32 p) i = some t') :
-    Stored A fixed m m' (look t') := by
+    Stored A Z m m' (look t') := by
   cases i with
   | Init_space n => cases h; cases h'; exact ⟨rel, lay, fun _ _ _ h => h, rfl⟩
   | Init_addrof id ofs =>
@@ -183,9 +183,9 @@ theorem storeItem_ok (little : cfg.big_endian = false) (rel : MemRel A m (look t
     rw [← Option.some.inj h', look_put]
     exact rel.write (chunk := .Mfloat64) (v := .Vfloat n) lay h ha (.double little (show RepD A (.Vfloat n) _ from rfl))
 
-theorem storeItems_ok {l : List InitData} (little : cfg.big_endian = false) (rel : MemRel A m (look t)) (lay : Layout A fixed m) (ha : A b = some a)
+theorem storeItems_ok {l : List InitData} (little : cfg.big_endian = false) (rel : MemRel A m (look t)) (lay : Layout A Z m) (ha : A b = some a)
     (h : Genv.store_init_data_list cfg syms b m p l = some m') (h' : storeItems A syms t (a + BitVec.ofInt 32 p) l = some t') :
-    Stored A fixed m m' (look t') := by
+    Stored A Z m m' (look t') := by
   induction l generalizing m p t with
   | nil => cases h; cases h'; exact ⟨rel, lay, fun _ _ _ h => h, rfl⟩
   | cons i l ih =>
@@ -196,9 +196,9 @@ theorem storeItems_ok {l : List InitData} (little : cfg.big_endian = false) (rel
     rw [BitVec.ofInt_add, ← BitVec.add_assoc]
     exact h'
 
-theorem storeZeros_ok {n : Nat} (little : cfg.big_endian = false) (rel : MemRel A m (look t)) (lay : Layout A fixed m) (ha : A b = some a)
+theorem storeZeros_ok {n : Nat} (little : cfg.big_endian = false) (rel : MemRel A m (look t)) (lay : Layout A Z m) (ha : A b = some a)
     (h : Genv.store_zeros cfg b m p n = some m') :
-    Stored A fixed m m' (look (storeZeros t (a + BitVec.ofInt 32 p) n)) := by
+    Stored A Z m m' (look (storeZeros t (a + BitVec.ofInt 32 p) n)) := by
   induction n generalizing m p t with
   | zero => cases h; exact ⟨rel, lay, fun _ _ _ h => h, rfl⟩
   | succ n ih =>
@@ -227,9 +227,11 @@ theorem readable_nonempty (h : Mem.perm m b o .Cur .Readable) : Mem.perm m b o .
 
 theorem Below.layout (h : Below A lo mid m code data) (pos : 0 < lo) (pos' : 0 < mid) (le : code ≤ mid) (small : mid < 2 ^ 32)
     (small' : data < 2 ^ 32) (aligned : ∀ b a, A b = some a → a.toNat % 4 = 0)
-    (rights : ∀ b o a, Mem.perm m b o .Cur .Readable → A b = some a → ¬ fixed (a + BitVec.ofInt 32 o)) : Layout A fixed m := by
+    (rights : ∀ b o a, Mem.perm m b o .Cur .Readable → A b = some a →
+      ¬ Z.fixed (a + BitVec.ofInt 32 o) ∧ Z.readable (a + BitVec.ofInt 32 o)) : Layout A Z m := by
   refine ⟨fun b o hp => ?_, aligned, h.apart,
-    fun b o a hp ha => rights b o a (Mem.perm_implies _ _ _ _ _ _ hp (by constructor)) ha⟩
+    fun b o a hp ha => (rights b o a (Mem.perm_implies _ _ _ _ _ _ hp (by constructor)) ha).1,
+    fun b o a hp ha => (rights b o a hp ha).2⟩
   obtain ⟨a, ha, ⟨rfl, h₁, h₂, -⟩ | ⟨h₁, h₂, h₃⟩⟩ := h.inside b o hp
   · exact ⟨a, ha, by omega, by omega, by omega⟩
   · exact ⟨a, ha, by omega, by omega, by omega⟩
@@ -390,7 +392,7 @@ theorem storeData_ok (little : cfg.big_endian = false) (aligned : ∀ b a, A b =
       have le₀ : c.code ≤ mid := Nat.le_trans mono₁ le
       have eq : (BitVec.ofNat 32 c.data).toNat = c.data := by rw [BitVec.toNat_ofNat]; omega
       have below' := below.alloc le₀ ge₂ ha place' (Nat.le_of_eq eq.symm) (by rw [eq]; exact data)
-      have layout := below'.layout (fixed := fun _ => False) pos pos' le₀ small (by omega) aligned fun _ _ _ _ _ h => h
+      have layout := below'.layout (Z := ⟨fun _ => False, fun _ => True, fun _ => True⟩) pos pos' le₀ small (by omega) aligned fun _ _ _ _ _ => ⟨fun h => h, trivial⟩
       have size : ((dataSize v : Nat) : Int) = init_data_list_size v.gvar_init :=
         Int.toNat_of_nonneg (sizes v.gvar_init)
       rw [← size] at h₂

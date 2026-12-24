@@ -105,6 +105,13 @@ theorem Here.widen {fixed' : Address → Prop} (h : Here A fixed address library
     Here A fixed' address library ge f b o base i rs s :=
   ⟨h.world.widen sub, h.pc, h.func, h.instr, h.place, h.placed.widen sub, h.next⟩
 
+/-- The words of the instruction are code. -/
+theorem Here.text (h : Here A fixed address library ge f b o base i rs s) {k : Nat} (lt : k < 4 * words i) : fixed (s.pc + BitVec.ofNat 32 k) := by
+  have := byteOffset_succ h.instr
+  have := byteOffset_le f.fn_code (o.toNat + 1)
+  rw [h.next, BitVec.add_assoc, ← BitVec.ofNat_add]
+  exact h.placed.fixed _ (by omega)
+
 theorem Here.lower (h : Here A fixed address library ge f b o base i rs s) :
     ∃ l, lower (env address f base) s.pc i = some l ∧ l.length = words i ∧ Holds s.mem s.pc l := by
   obtain ⟨out, hl, hh⟩ := h.placed.code

@@ -6,7 +6,7 @@ namespace LCC.ARM.A32
 open Asm Preg
 open Expanded (Regs)
 
-variable {A : Place} {fixed : Address → Prop} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
+variable {A : Place} {Z : Zones} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
   {v : Val} {w : BitVec 32} {i : Instruction} {t : Target}
 
 /-! ## Registers -/
@@ -143,13 +143,52 @@ theorem Stands.mono {A' : Place} (sub : ∀ b a, A b = some a → A' b = some a)
 def perform (t : Target) (c : BitVec 4) (i : Inst) (s : MState) : Option MState :=
   if holds c s.flags then exec t i s else some s.next
 
+/-- The bytes that an instruction loads: their address and number. -/
+def loads (i : Inst) (s : MState) : Option (Address × Nat) :=
+  match i with
+  | .mem true byte up idx n _ o =>
+    (match o with
+      | .imm v => some (v.setWidth 32)
+      | .shift m ty k => if m = 15 then none else shiftConst ty k.toNat (s.x m)).map fun offset =>
+      ((indexed idx up (s.r n) offset).1, if byte then 1 else 4)
+  | .half op up idx n _ o =>
+    if op.load then
+      (match o with
+        | .imm v => some (v.setWidth 32)
+        | .reg m => if m = 15 then none else some (s.x m)).map fun offset => ((indexed idx up (s.r n) offset).1, op.bytes)
+    else none
+  | .fmem true double up imm n _ =>
+    let offset := imm.setWidth 32 <<< 2
+    some (if up then s.r n + offset else s.r n - offset, if double then 8 else 4)
+  | _ => none
+
+/-- The instruction loads only what may be read. -/
+def Reads (Z : Zones) (i : Inst) (s : MState) : Prop :=
+  ∀ a n, loads i s = some (a, n) → ∀ k < n, Z.readable (a + BitVec.ofNat 32 k)
+
+theorem Reads.none {i : Inst} (h : loads i s = none) : Reads Z i s := by
+  intro a n e
+  rw [h] at e
+  contradiction
+
+theorem Reads.of {i : Inst} {a : Address} {n : Nat} (h : loads i s = some (a, n)) (hr : ∀ k < n, Z.readable (a + BitVec.ofNat 32 k)) :
+    Reads Z i s := by
+  intro a' n' e
+  cases h.symm.trans e
+  exact hr
+
+/-- The instruction `i`, which leads from `s` to `s'`, respects the rights. -/
+structure Quiet (Z : Zones) (i : Inst) (s s' : MState) : Prop where
+  keep : ∀ x, Z.fixed x → s'.mem x = s.mem x
+  reads : Reads Z i s := by exact .none rfl
+
 /-- Execution of the words `l` from address `base` on. The addresses `fixed`
     keep their contents. -/
-inductive Run (t : Target) (fixed : Address → Prop) (l : List Item) (base : Address) : MState → MState → Prop where
-  | done (s : MState) : Run t fixed l base s s
+inductive Run (t : Target) (Z : Zones) (l : List Item) (base : Address) : MState → MState → Prop where
+  | done (s : MState) : Run t Z l base s s
   | step {s s₁ s₂ : MState} {c : BitVec 4} {i : Inst} (k : Nat) (hpc : s.pc = base + BitVec.ofNat 32 (4 * k))
       (hi : l[k]? = some (.inst c i)) (hc : c ≠ 15) (he : perform t c i s = some s₁)
-      (keep : ∀ x, fixed x → s₁.mem x = s.mem x) (tail : Run t fixed l base s₁ s₂) : Run t fixed l base s s₂
+      (quiet : Quiet Z i s s₁) (tail : Run t Z l base s₁ s₂) : Run t Z l base s s₂
 
 theorem always_holds (f : Flags) : holds 14 f = true := by
   have h : parts 3 1 (14 : BitVec 4) = (7, 0) := by decide
@@ -162,29 +201,29 @@ theorem perform_always {i : Inst} (h : exec t i s = some s') : perform t 14 i s 
 theorem next_pc (s : MState) : s.next.pc = s.pc + 4 := rfl
 
 theorem Run.one {x : Inst} {l : List Item} (h : exec t x s = some s') (hl : l[0]? = some (always x))
-    (keep : ∀ x, fixed x → s'.mem x = s.mem x) : Run t fixed l s.pc s s' :=
-  .step 0 (by simp) hl (by decide) (perform_always h) keep (.done _)
+    (quiet : Quiet Z x s s') : Run t Z l s.pc s s' :=
+  .step 0 (by simp) hl (by decide) (perform_always h) quiet (.done _)
 
 theorem Run.two {x y : Inst} {c d : BitVec 4} {l : List Item} (h₁ : perform t c x s = some s₁) (h₂ : perform t d y s₁ = some s₂)
     (hx : l[0]? = some (.inst c x)) (hy : l[1]? = some (.inst d y)) (hc : c ≠ 15) (hd : d ≠ 15) (hpc : s₁.pc = s.pc + 4)
-    (k₁ : ∀ x, fixed x → s₁.mem x = s.mem x) (k₂ : ∀ x, fixed x → s₂.mem x = s₁.mem x) : Run t fixed l s.pc s s₂ :=
+    (k₁ : Quiet Z x s s₁) (k₂ : Quiet Z y s₁ s₂) : Run t Z l s.pc s s₂ :=
   .step 0 (by simp) hx hc h₁ k₁ (.step 1 hpc hy hd h₂ k₂ (.done _))
 
-structure Start (A : Place) (fixed : Address → Prop) (r : Regs) (m : Mem) (s : MState) : Prop where
+structure Start (A : Place) (Z : Zones) (r : Regs) (m : Mem) (s : MState) : Prop where
   regs : Stands A r s
   mem : MemRel A m s.mem
-  layout : Layout A fixed m
+  layout : Layout A Z m
 
 /-- The words `l` do what the instruction `i` does, if it is not a jump. -/
-def Fits (A : Place) (fixed : Address → Prop) (t : Target) (i : Instruction) (l : List Item) (s : MState) (st : Expanded.State) : Prop :=
-  ∃ s', Run t fixed l s.pc s s' ∧ Start A fixed st.regs st.m s' ∧ s'.pc = s.pc + BitVec.ofNat 32 (4 * words i)
+def Fits (A : Place) (Z : Zones) (t : Target) (i : Instruction) (l : List Item) (s : MState) (st : Expanded.State) : Prop :=
+  ∃ s', Run t Z l s.pc s s' ∧ Start A Z st.regs st.m s' ∧ s'.pc = s.pc + BitVec.ofNat 32 (4 * words i)
 
 /-- One word that works on registers. -/
-theorem Fits.reg {x : Inst} {l : List Item} (st : Start A fixed r m s) (hl : l = [always x]) (hw : words i = 1)
-    (he : exec t x s = some s'.next) (hm : s'.mem = s.mem) (hpc : s'.pc = s.pc) (hc : Core A rs s') :
-    Fits A fixed t i l s ⟨.of (nextinstr rs), m⟩ := by
+theorem Fits.reg {x : Inst} {l : List Item} (st : Start A Z r m s) (hl : l = [always x]) (hw : words i = 1)
+    (he : exec t x s = some s'.next) (hm : s'.mem = s.mem) (hpc : s'.pc = s.pc) (hc : Core A rs s')
+    (hr : Reads Z x s := by exact .none rfl) : Fits A Z t i l s ⟨.of (nextinstr rs), m⟩ := by
   subst hl
-  refine ⟨_, .one he rfl fun x _ => congrFun hm x, ⟨hc.next.of, ?_, st.layout⟩, ?_⟩
+  refine ⟨_, .one he rfl ⟨fun x _ => congrFun hm x, hr⟩, ⟨hc.next.of, ?_, st.layout⟩, ?_⟩
   · exact (show s'.mem = s.mem from hm) ▸ st.mem
   · rw [hw, next_pc, hpc]; rfl
 

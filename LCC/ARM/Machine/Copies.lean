@@ -6,7 +6,7 @@ namespace LCC.ARM.A32
 open Asm Preg
 open Expanded (Regs)
 
-variable {A : Place} {fixed : Address → Prop} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
+variable {A : Place} {Z : Zones} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
   {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 32} {i : Instruction} {t : Target} {l : List Item} {f : Freg} {q : Freg × Bool}
 
 /-! ## S registers -/
@@ -98,11 +98,12 @@ theorem RepD.pair (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) : RepD A (Ex
   simp only [Expanded.pair, RepD, Float.from_words, Float.to_of_bits, ofwords_join]
 
 /-- One word that copies registers. -/
-theorem Fits.copy {x : Inst} (st : Start A fixed r m s) (hl : l = [always x]) (hw : words i = 1)
-    (he : exec t x s = some s'.next) (hm : s'.mem = s.mem) (hpc : s'.pc = s.pc) (hc : Stands A r' s') :
-    Fits A fixed t i l s ⟨⟨nextinstr r'.rs, r'.odd⟩, m⟩ := by
+theorem Fits.copy {x : Inst} (st : Start A Z r m s) (hl : l = [always x]) (hw : words i = 1)
+    (he : exec t x s = some s'.next) (hm : s'.mem = s.mem) (hpc : s'.pc = s.pc) (hc : Stands A r' s')
+    (hr : Reads Z x s := by exact .none rfl) :
+    Fits A Z t i l s ⟨⟨nextinstr r'.rs, r'.odd⟩, m⟩ := by
   subst hl
-  refine ⟨_, .one he rfl fun x _ => congrFun hm x, ⟨hc.next, ?_, st.layout⟩, ?_⟩
+  refine ⟨_, .one he rfl ⟨fun x _ => congrFun hm x, hr⟩, ⟨hc.next, ?_, st.layout⟩, ?_⟩
   · exact (show s'.mem = s.mem from hm) ▸ st.mem
   · rw [hw, next_pc, hpc]; rfl
 
@@ -110,9 +111,9 @@ theorem putS_mem (s : MState) (q : Freg × Bool) (w : BitVec 32) :
     (s.putS (snum q) w).mem = s.mem ∧ (s.putS (snum q) w).pc = s.pc := by
   rw [putS_eq]; split <;> exact ⟨rfl, rfl⟩
 
-theorem copy_step {e : Env} {ge : Symbols} {fn : Function} {st' : Expanded.State} (st : Start A fixed r m s)
+theorem copy_step {e : Env} {ge : Symbols} {fn : Function} {st' : Expanded.State} (st : Start A Z r m s)
     (hi : r.move i = some r') (hl : lower e s.pc i = some l) (h : Expanded.exec cfg ge fn i ⟨r,m⟩ = some st') :
-    Fits A fixed cfg.target i l s st' := by
+    Fits A Z cfg.target i l s st' := by
   have regs := st.regs
   have e' : st' = ⟨⟨nextinstr r'.rs, r'.odd⟩, m⟩ := by
     unfold Expanded.exec at h

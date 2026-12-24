@@ -218,16 +218,18 @@ theorem storeData_congr {A' : Place} {syms : Symbols} (same : ∀ id b, syms id 
     · simp only [storeData, storeItems_congr same, ih]
 
 /-- With these rights the program can run: its code may be executed and cannot
-    change, its variables and `size` bytes below `sp` can be changed. -/
+    change, its variables and `size` bytes below `sp` can be read and changed. -/
 structure Suffices (Z : Zones) (r : Loading) (size : Nat) (sp : Address) : Prop where
   text : ∀ x : Address, r.lo ≤ x.toNat → x.toNat < r.mid → Z.text x
-  data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → ¬ Z.fixed x
-  stack : ∀ x : Address, sp.toNat ≤ x.toNat + size → x.toNat < sp.toNat → ¬ Z.fixed x
+  data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → ¬ Z.fixed x ∧ Z.readable x
+  stack : ∀ x : Address, sp.toNat ≤ x.toNat + size → x.toNat < sp.toNat → ¬ Z.fixed x ∧ Z.readable x
 
 /-- The least rights that suffice. -/
 def Loading.zones (r : Loading) (size : Nat) (sp : Address) : Zones where
   fixed x := ¬ (r.data ≤ x.toNat ∧ x.toNat < r.limit) ∧ ¬ (sp.toNat ≤ x.toNat + size ∧ x.toNat < sp.toNat)
   code x := r.lo ≤ x.toNat ∧ x.toNat < r.mid
+  readable x := (r.lo ≤ x.toNat ∧ x.toNat < r.mid) ∨ (r.data ≤ x.toNat ∧ x.toNat < r.limit) ∨
+    (sp.toNat ≤ x.toNat + size ∧ x.toNat < sp.toNat)
 
 /-- States in which the loaded program may start: control at `main`, the
     address to return to, an aligned stack with room for `size` bytes above
@@ -385,7 +387,8 @@ theorem load_start (h : load p lo size = some r) : Launch (r.zones size (r.start
     · dsimp only
       rw [sp]
       omega
-    · refine ⟨fun x h₁ h₂ => ⟨⟨h₁, h₂⟩, fun h => ?_, fun h => ?_⟩, fun x h₁ h₂ h => h.1 ⟨h₁, h₂⟩, fun x h₁ h₂ h => h.2 ⟨h₁, h₂⟩⟩
+    · refine ⟨fun x h₁ h₂ => ⟨⟨h₁, h₂⟩, ⟨fun h => ?_, fun h => ?_⟩, .inl ⟨h₁, h₂⟩⟩, fun x h₁ h₂ => ⟨fun h => h.1 ⟨h₁, h₂⟩, .inr (.inl ⟨h₁, h₂⟩)⟩,
+        fun x h₁ h₂ => ⟨fun h => h.2 ⟨h₁, h₂⟩, .inr (.inr ⟨h₁, h₂⟩)⟩⟩
       · have := h.1
         dsimp only at h₂ this
         omega

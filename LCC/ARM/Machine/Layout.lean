@@ -36,20 +36,31 @@ def Bytes (A : Place) (l : List Memval) (m : Memory) (a : Address) : Prop :=
 /-- The cell at an offset of a block. -/
 def cell (m : Mem) (b : Block) (o : Int) : Memval := ZMap.get o (PMap.get b m.mem_contents)
 
-/-- `fixed` are the addresses that the program does not write: its code. -/
-structure Layout (A : Place) (fixed : Address → Prop) (m : Mem) : Prop where
+/-- The rights of a program: no step changes memory at an address in `fixed`,
+    the instructions of the program are executed only from addresses in `code`,
+    and its loads read only addresses in `readable`. -/
+structure Zones where
+  fixed : Address → Prop
+  code : Address → Prop
+  readable : Address → Prop
+
+/-- Where the code of the program lies. -/
+def Zones.text (Z : Zones) (x : Address) : Prop := Z.code x ∧ Z.fixed x ∧ Z.readable x
+
+structure Layout (A : Place) (Z : Zones) (m : Mem) : Prop where
   /-- Accessible locations have addresses; so has the end of an object. -/
   placed : ∀ b o, Mem.perm m b o .Cur .Nonempty →
     ∃ a, A b = some a ∧ 0 < a.toNat ∧ 0 ≤ o ∧ a.toNat + o + 1 < 2 ^ 32
   aligned : ∀ b a, A b = some a → a.toNat % 4 = 0
   apart : ∀ b b' o o' a a', b ≠ b' → Mem.perm m b o .Cur .Nonempty → Mem.perm m b' o' .Cur .Nonempty →
     A b = some a → A b' = some a' → (a.toNat : Int) + o ≠ a'.toNat + o'
-  free : ∀ b o a, Mem.perm m b o .Cur .Writable → A b = some a → ¬ fixed (a + BitVec.ofInt 32 o)
+  free : ∀ b o a, Mem.perm m b o .Cur .Writable → A b = some a → ¬ Z.fixed (a + BitVec.ofInt 32 o)
+  seen : ∀ b o a, Mem.perm m b o .Cur .Readable → A b = some a → Z.readable (a + BitVec.ofInt 32 o)
 
 def MemRel (A : Place) (m : Mem) (mem : Memory) : Prop :=
   ∀ b o a, A b = some a → Mem.perm m b o .Cur .Readable → RepByte A (cell m b o) (mem (a + BitVec.ofInt 32 o))
 
-variable {A : Place} {fixed : Address → Prop} {cfg : Config} {m m' : Mem} {mem : Memory} {v addr : Val} {w wa : BitVec 32}
+variable {A : Place} {Z : Zones} {cfg : Config} {m m' : Mem} {mem : Memory} {v addr : Val} {w wa : BitVec 32}
   {chunk : MemoryChunk}
 
 theorem RepByte.mono {A' : Place} (sub : ∀ b a, A b = some a → A' b = some a) {c : Memval} {b : BitVec 8}
@@ -532,7 +543,7 @@ theorem RepD.encode (little : cfg.big_endian = false) {d : BitVec 64} (h : RepD 
     exact ⟨d, by rw [shared_to]; exact h, by congr 1; simp only [size_quantity_nat]; omega⟩
 
 /-- Locations with the same address are the same. -/
-theorem Layout.same (lay : Layout A fixed m) {b b' : Block} {o o' : Int} {a a' : Address}
+theorem Layout.same (lay : Layout A Z m) {b b' : Block} {o o' : Int} {a a' : Address}
     (ha : A b = some a) (ha' : A b' = some a')
     (h : Mem.perm m b o .Cur .Nonempty) (h' : Mem.perm m b' o' .Cur .Nonempty)
     (e : a + BitVec.ofInt 32 o = a' + BitVec.ofInt 32 o') : b = b' ∧ o = o' := by
@@ -581,11 +592,11 @@ theorem cell_store {b : Block} {o : Int} {l : List Memval} (h : Mem.storebytes m
     rw [PMap.gso _ _ _ _ hb]
     exact ⟨.inl hb, rfl⟩
 
-theorem MemRel.storebytes (rel : MemRel A m mem) (lay : Layout A fixed m) {b : Block} {o : Int} {a : Address}
+theorem MemRel.storebytes (rel : MemRel A m mem) (lay : Layout A Z m) {b : Block} {o : Int} {a : Address}
     {l : List Memval} {w : BitVec 64} (h : Mem.storebytes m b o l = some m') (ha : A b = some a) (small : l.length ≤ 8)
     (hl : ∀ k (hk : k < l.length), RepByte A l[k] (byte k w)) :
-    MemRel A m' (writeBytes mem (a + BitVec.ofInt 32 o) l.length w) ∧ Layout A fixed m' ∧
-      ∀ x, fixed x → writeBytes mem (a + BitVec.ofInt 32 o) l.length w x = mem x := by
+    MemRel A m' (writeBytes mem (a + BitVec.ofInt 32 o) l.length w) ∧ Layout A Z m' ∧
+      ∀ x, Z.fixed x → writeBytes mem (a + BitVec.ofInt 32 o) l.length w x = mem x := by
   have acc := Mem.storebytes_access _ _ _ _ _ h
   have perm : ∀ b o k p, Mem.perm m' b o k p ↔ Mem.perm m b o k p := by
     intro b o k p; unfold Mem.perm; rw [acc]
@@ -613,6 +624,7 @@ theorem MemRel.storebytes (rel : MemRel A m mem) (lay : Layout A fixed m) {b : B
     · exact lay.aligned
     · intro b b' o o' a a' ne hp hp'; exact lay.apart b b' o o' a a' ne (by rwa [perm] at hp) (by rwa [perm] at hp')
     · intro b o a hp; exact lay.free b o a (by rwa [perm] at hp)
+    · intro b o a hp; exact lay.seen b o a (by rwa [perm] at hp)
   · intro x hx
     apply writeBytes_other
     rintro k hk rfl
@@ -628,27 +640,46 @@ theorem storev_bytes (h : Memory.storev cfg chunk m addr v = some m') (ha : Rep 
   split at h <;> try contradiction
   exact ⟨b, I32.unsigned o, a, ha, by rw [ofInt_unsigned], h⟩
 
-theorem MemRel.store (rel : MemRel A m mem) (little : cfg.big_endian = false) (lay : Layout A fixed m)
+theorem MemRel.store (rel : MemRel A m mem) (little : cfg.big_endian = false) (lay : Layout A Z m)
     (h : Memory.storev cfg chunk m addr v = some m') (ha : Rep A addr wa) (hv : Rep A v w) (hc : size_chunk_nat chunk ≤ 4) :
-    MemRel A m' (writeBytes mem wa (size_chunk_nat chunk) (w.setWidth 64)) ∧ Layout A fixed m' ∧
-      ∀ x, fixed x → writeBytes mem wa (size_chunk_nat chunk) (w.setWidth 64) x = mem x := by
+    MemRel A m' (writeBytes mem wa (size_chunk_nat chunk) (w.setWidth 64)) ∧ Layout A Z m' ∧
+      ∀ x, Z.fixed x → writeBytes mem wa (size_chunk_nat chunk) (w.setWidth 64) x = mem x := by
   obtain ⟨b, o, a, ha', rfl, h⟩ := storev_bytes h ha
   have := rel.storebytes lay h ha' (by rw [Target.encode_val_length]; omega) fun k hk => hv.encode little hc k hk
   rwa [Target.encode_val_length] at this
 
-theorem MemRel.storeD (rel : MemRel A m mem) (little : cfg.big_endian = false) (lay : Layout A fixed m) {d : BitVec 64}
+theorem MemRel.storeD (rel : MemRel A m mem) (little : cfg.big_endian = false) (lay : Layout A Z m) {d : BitVec 64}
     (h : Memory.storev cfg chunk m addr v = some m') (ha : Rep A addr wa) (hv : RepD A v d)
     (hc : chunk = .Mfloat32 ∨ chunk = .Mfloat64 ∨ chunk = .Many64) :
-    MemRel A m' (writeBytes mem wa (size_chunk_nat chunk) d) ∧ Layout A fixed m' ∧
-      ∀ x, fixed x → writeBytes mem wa (size_chunk_nat chunk) d x = mem x := by
+    MemRel A m' (writeBytes mem wa (size_chunk_nat chunk) d) ∧ Layout A Z m' ∧
+      ∀ x, Z.fixed x → writeBytes mem wa (size_chunk_nat chunk) d x = mem x := by
   obtain ⟨b, o, a, ha', rfl, h⟩ := storev_bytes h ha
   have := rel.storebytes lay h ha' (by rw [Target.encode_val_length]; rcases hc with rfl | rfl | rfl <;> decide)
     fun k hk => hv.encode little hc k hk
   rwa [Target.encode_val_length] at this
 
+theorem Layout.bytes (lay : Layout A Z m) {b : Block} {o : Int32} {n : Nat} {a : Address} (ha : A b = some a)
+    (hp : Mem.range_perm m b (I32.unsigned o) (I32.unsigned o + n) .Cur .Readable) :
+    ∀ k < n, Z.readable (a + o + BitVec.ofNat 32 k) := by
+  intro k hk
+  have := lay.seen b (I32.unsigned o + k) a (hp _ (by omega)) ha
+  rwa [ofInt_add_ofNat, ofInt_unsigned, ← BitVec.add_assoc] at this
+
+/-- What the program loads is readable. -/
+theorem Layout.load (lay : Layout A Z m) (h : Memory.loadv cfg chunk m addr = some v) (ha : Rep A addr wa) :
+    ∀ k < size_chunk_nat chunk, Z.readable (wa + BitVec.ofNat 32 k) := by
+  cases addr <;> try contradiction
+  rename_i b o
+  obtain ⟨a, ha, rfl⟩ := ha
+  simp only [Memory.loadv, Memory.load] at h
+  split at h <;> try contradiction
+  obtain ⟨l, hl, -⟩ := Option.map_eq_some_iff.mp h
+  have := Mem.loadbytes_range_perm _ _ _ _ _ hl
+  exact lay.bytes ha (by rwa [size_chunk_conv] at this)
+
 /-! ## Alignment -/
 
-theorem Layout.address (lay : Layout A fixed m) {b : Block} {a : Address} (ha : A b = some a) {o : Int32} {n : Nat}
+theorem Layout.address (lay : Layout A Z m) {b : Block} {a : Address} (ha : A b = some a) {o : Int32} {n : Nat}
     (hn : n ∣ 4) (h : (n : Int) ∣ I32.unsigned o) : A32.aligned (a + o) n = true := by
   have al := lay.aligned b a ha
   simp only [A32.aligned, beq_iff_eq, BitVec.toNat_add]
@@ -663,7 +694,7 @@ def alignment (chunk : MemoryChunk) : Nat := min (size_chunk_nat chunk) 4
 theorem alignment_dvd (chunk : MemoryChunk) : alignment chunk ∣ 4 ∧ (alignment chunk : Int) ∣ cfg.target.align_chunk chunk := by
   cases chunk <;> exact ⟨by decide, by first | exact ⟨1, rfl⟩ | exact ⟨2, rfl⟩⟩
 
-theorem Layout.load_aligned (lay : Layout A fixed m) (h : Memory.loadv cfg chunk m addr = some v) (ha : Rep A addr wa) :
+theorem Layout.load_aligned (lay : Layout A Z m) (h : Memory.loadv cfg chunk m addr = some v) (ha : Rep A addr wa) :
     A32.aligned wa (alignment chunk) = true := by
   cases addr <;> try contradiction
   rename_i b o
@@ -674,7 +705,7 @@ theorem Layout.load_aligned (lay : Layout A fixed m) (h : Memory.loadv cfg chunk
   obtain ⟨h₁, h₂⟩ := alignment_dvd (cfg := cfg) chunk
   exact lay.address ha h₁ (Int.dvd_trans h₂ al)
 
-theorem Layout.store_aligned (lay : Layout A fixed m) (h : Memory.storev cfg chunk m addr v = some m') (ha : Rep A addr wa) :
+theorem Layout.store_aligned (lay : Layout A Z m) (h : Memory.storev cfg chunk m addr v = some m') (ha : Rep A addr wa) :
     A32.aligned wa (alignment chunk) = true := by
   cases addr <;> try contradiction
   rename_i b o

@@ -6,7 +6,7 @@ namespace LCC.ARM.A32
 open Asm Preg
 open Expanded (Regs)
 
-variable {A : Place} {fixed : Address → Prop} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
+variable {A : Place} {Z : Zones} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
   {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 32} {d d₁ d₂ : BitVec 64} {i : Instruction} {t : Target} {l : List Item} {e : Env} {ge : Symbols} {fn : Function} {st' : Expanded.State}
 
 /-! ## Values -/
@@ -33,25 +33,27 @@ theorem Rep.op2 {op : Fp2} {g : Val → Val → Val} {h : Float32' → Float32' 
 
 /-! ## One word with a result in a D or S register -/
 
-theorem setD_fits {x : Inst} {f : Freg} (st : Start A fixed r m s) (hw : words i = 1) (hl : l = [always x])
-    (he : exec t x s = some (s.setD (fnum f) d).next) (hv : RepD A v d) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ :=
-  .reg st hl hw he rfl rfl (st.regs.core.setD f hv)
+theorem setD_fits {x : Inst} {f : Freg} (st : Start A Z r m s) (hw : words i = 1) (hl : l = [always x])
+    (he : exec t x s = some (s.setD (fnum f) d).next) (hv : RepD A v d) (hr : Reads Z x s := by exact .none rfl) :
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ :=
+  .reg st hl hw he rfl rfl (st.regs.core.setD f hv) hr
 
-theorem setS_fits {x : Inst} {f : Freg} (st : Start A fixed r m s) (hw : words i = 1) (hl : l = [always x])
-    (he : exec t x s = some (s.setS (fnum f) w).next) (hv : Rep A v w) (hn : Narrow v) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ :=
-  .reg st hl hw he rfl rfl (st.regs.core.setS f hv hn)
+theorem setS_fits {x : Inst} {f : Freg} (st : Start A Z r m s) (hw : words i = 1) (hl : l = [always x])
+    (he : exec t x s = some (s.setS (fnum f) w).next) (hv : Rep A v w) (hn : Narrow v)
+    (hr : Reads Z x s := by exact .none rfl) :
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ :=
+  .reg st hl hw he rfl rfl (st.regs.core.setS f hv hn) hr
 
 /-! ## Two words -/
 
 /-- The first word prepares a register, the second works on it. -/
-theorem Fits.regs2 {x y : Inst} (st : Start A fixed r m s) (hl : l = [always x, always y]) (hw : words i = 2)
+theorem Fits.regs2 {x y : Inst} (st : Start A Z r m s) (hl : l = [always x, always y]) (hw : words i = 2)
     (hx : exec t x s = some s₁.next) (hy : exec t y s₁.next = some s₂.next) (m₁ : s₁.mem = s.mem) (m₂ : s₂.mem = s.mem)
-    (p₁ : s₁.pc = s.pc) (p₂ : s₂.pc = s.pc + 4) (hc : Core A rs s₂) : Fits A fixed t i l s ⟨.of (nextinstr rs), m⟩ := by
+    (p₁ : s₁.pc = s.pc) (p₂ : s₂.pc = s.pc + 4) (hc : Core A rs s₂)
+    (hr : Reads Z x s := by exact .none rfl) (hr' : Reads Z y s₁.next := by exact .none rfl) : Fits A Z t i l s ⟨.of (nextinstr rs), m⟩ := by
   subst hl
   refine ⟨_, .two (perform_always hx) (perform_always hy) rfl rfl (by decide) (by decide) (by rw [next_pc, p₁])
-    (fun x _ => congrFun m₁ x) (fun x _ => congrFun (m₂.trans m₁.symm) x), ⟨hc.next.of, ?_, st.layout⟩, ?_⟩
+    ⟨fun x _ => congrFun m₁ x, hr⟩ ⟨fun x _ => congrFun (m₂.trans m₁.symm) x, hr'⟩, ⟨hc.next.of, ?_, st.layout⟩, ?_⟩
   · exact (show s₂.mem = s.mem from m₂) ▸ st.mem
   · rw [hw, next_pc, p₂, BitVec.add_assoc]; rfl
 
@@ -66,11 +68,11 @@ theorem setD_at (s : MState) (n : Reg) (a : BitVec 64) : (s.setD n a).d n = a :=
 
 /-- Integer to floating point: a word is moved into the register and
     converted there. -/
-theorem convert_in {op : Fp1} {double : Bool} {f : Freg} {a : Ireg} (st : Start A fixed r m s) (hw : words i = 2)
+theorem convert_in {op : Fp1} {double : Bool} {f : Freg} {a : Ireg} (st : Start A Z r m s) (hw : words i = 2)
     (hl : l = [always (.core false (snum (f,false)) (num a)), always (.fp1 op double (fnum f) (fnum f))])
     (hop : ∀ s : MState, fp1 t op double (fnum f) (fnum f) s = s.setD (fnum f) d ∧ s.d (fnum f) = d₁ ∨ s.d (fnum f) ≠ d₁)
     (hd : d₁ = join (high (s.d (fnum f))) (s.x (num a))) (hv : RepD A v d) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ := by
   have h₁ : s.putS (snum (f,false)) (s.x (num a)) = s.setD (fnum f) d₁ := by rw [putS_eq, hd]; rfl
   refine .regs2 (s₁ := s.setD (fnum f) d₁) (s₂ := s.next.setD (fnum f) d) st hl hw (by simp [exec, h₁]) ?_ rfl rfl rfl rfl (st.regs.core.next.setD f hv |>.congr ?_ rfl rfl rfl)
   · rcases hop (s.setD (fnum f) d₁).next with ⟨h, -⟩ | h
@@ -81,10 +83,10 @@ theorem convert_in {op : Fp1} {double : Bool} {f : Freg} {a : Ireg} (st : Start 
   · intro q hq; simp [nextinstr, Asm.set, hq]
 
 /-- Floating point to integer, by way of S12. -/
-theorem convert_out {op : Fp1} {double : Bool} {f : Freg} {a : Ireg} (st : Start A fixed r m s) (hw : words i = 2)
+theorem convert_out {op : Fp1} {double : Bool} {f : Freg} {a : Ireg} (st : Start A Z r m s) (hw : words i = 2)
     (hl : l = [always (.fp1 op double 6 (fnum f)), always (.core true (snum (.FR6,false)) (num a))])
     (hop : fp1 t op double 6 (fnum f) s = s.setS 6 w) (hv : Rep A v w) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set (set r.rs (.FR .FR6) .Vundef) (.IR a) v)), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set (set r.rs (.FR .FR6) .Vundef) (.IR a) v)), m⟩ := by
   have core : Core A (set r.rs (.FR .FR6) .Vundef) (s.setS (fnum .FR6) w) := st.regs.core.setD .FR6 trivial
   refine .regs2 (s₁ := s.setS (fnum .FR6) w) (s₂ := (s.setS (fnum .FR6) w).next.setR (num a) w) st hl hw (by simp only [exec, hop]; rfl) ?_ rfl rfl rfl rfl
     (core.next.setR a hv |>.congr ?_ rfl rfl rfl)
@@ -101,11 +103,12 @@ theorem Rep.converted (o : Option Int32) (x : Int32) : Rep A (Val.maketotal (o.m
 
 /-! ## Comparisons -/
 
-theorem compare_fits {x : Inst} {fl : Flags} (st : Start A fixed r m s) (hw : words i = 2) (hl : l = [always x, always .fflags])
+theorem compare_fits {x : Inst} {fl : Flags} (st : Start A Z r m s) (hw : words i = 2) (hl : l = [always x, always .fflags])
     (hx : exec t x s = some ({ s with fflags := fl } : MState).next)
-    (keep : ∀ q, (∀ c, q ≠ .CR c) → rs' q = r.rs q) (hf : Match rs' fl) : Fits A fixed t i l s ⟨.of (nextinstr rs'), m⟩ :=
+    (keep : ∀ q, (∀ c, q ≠ .CR c) → rs' q = r.rs q) (hf : Match rs' fl)
+    (hr : Reads Z x s := by exact .none rfl) : Fits A Z t i l s ⟨.of (nextinstr rs'), m⟩ :=
   .regs2 (s₁ := { s with fflags := fl }) (s₂ := ({ s with fflags := fl, flags := fl } : MState).next) st hl hw hx rfl rfl rfl rfl rfl
-    ((st.regs.core.reflag keep hf).congr (fun _ _ => rfl) rfl rfl rfl)
+    ((st.regs.core.reflag keep hf).congr (fun _ _ => rfl) rfl rfl rfl) hr
 
 theorem compare_double_flags (h₁ : RepD A v₁ d₁) (h₂ : RepD A v₂ d₂) :
     Match (compare_float rs v₁ v₂) (compareFlags (Float.compare (dbl d₁) (dbl d₂))) := by
@@ -147,14 +150,14 @@ theorem aligned_add {a : Address} (h : a.toNat % 4 = 0) (k : Nat) : aligned (a +
   omega
 
 /-- A load relative to the program counter and a jump over the constant. -/
-theorem constant_fits {x : Inst} {k : BitVec 24} {rest : List Item} {n : Nat} (st : Start A fixed r m s)
+theorem constant_fits {x : Inst} {k : BitVec 24} {rest : List Item} {n : Nat} (st : Start A Z r m s)
     (hl : l = always x :: always (.branch false k) :: rest) (hw : words i = n)
     (hx : exec t x s = some s₁.next) (m₁ : s₁.mem = s.mem) (p₁ : s₁.pc = s.pc)
-    (hk : (12 : BitVec 32) + k.signExtend 32 <<< 2 = BitVec.ofNat 32 (4 * n)) (hc : Core A rs s₁) :
-    Fits A fixed t i l s ⟨.of (nextinstr rs), m⟩ := by
+    (hk : (12 : BitVec 32) + k.signExtend 32 <<< 2 = BitVec.ofNat 32 (4 * n)) (hc : Core A rs s₁) (hr : Reads Z x s) :
+    Fits A Z t i l s ⟨.of (nextinstr rs), m⟩ := by
   subst hl
   refine ⟨{ s₁.next with pc := s₁.next.pc + 8 + k.signExtend 32 <<< 2 }, .two (perform_always hx) (perform_always rfl) rfl rfl (by decide) (by decide)
-    (by rw [next_pc, p₁]) (fun x _ => congrFun m₁ x) (fun _ _ => rfl), ⟨?_, ?_, st.layout⟩, ?_⟩
+    (by rw [next_pc, p₁]) ⟨fun x _ => congrFun m₁ x, hr⟩ ⟨fun _ _ => rfl, .none rfl⟩, ⟨?_, ?_, st.layout⟩, ?_⟩
   · exact (Core.congr (rs' := nextinstr rs) (s' := { s₁.next with pc := s₁.next.pc + 8 + k.signExtend 32 <<< 2 }) hc
       (fun q hq => by simp [nextinstr, Asm.set, hq]) rfl rfl rfl).of
   · exact (show s₁.mem = s.mem from m₁) ▸ st.mem
@@ -163,6 +166,13 @@ theorem constant_fits {x : Inst} {k : BitVec 24} {rest : List Item} {n : Nat} (s
     simp only [BitVec.add_assoc]
     congr 1
     rw [← BitVec.add_assoc]; rfl
+
+/-- A constant at the next word but one, as an instruction refers to it. -/
+theorem constant_read {x : Inst} {n : Nat} (hl : loads x s = some (s.r 15 + 0, n))
+    (text : ∀ k < 4 * l.length, Z.readable (s.pc + BitVec.ofNat 32 k)) (fits : 8 + n ≤ 4 * l.length) : Reads Z x s := by
+  refine .of (a := s.pc + 8) (n := n) (hl.trans (by simp [MState.r])) fun k hk => ?_
+  have := text (8 + k) (by omega)
+  rwa [BitVec.ofNat_add, ← BitVec.add_assoc] at this
 
 /-- Symbols have the addresses that the code uses. -/
 def Linked (A : Place) (ge : Symbols) (e : Env) : Prop := ∀ id b a, ge id = some b → e.symbol id = some a → A b = some a
@@ -176,9 +186,9 @@ def floating : Instruction → Bool
   | .Pfmovite .. | .Ploadsymbol .. => true
   | _ => false
 
-theorem floating_step (st : Start A fixed r m s) (hi : floating i = true) (hl : lower e s.pc i = some l)
-    (pc : s.pc.toNat % 4 = 0) (code : Holds s.mem s.pc l) (ok : Linked A ge e)
-    (h : Expanded.exec cfg ge fn i ⟨r,m⟩ = some st') : Fits A fixed cfg.target i l s st' := by
+theorem floating_step (st : Start A Z r m s) (hi : floating i = true) (hl : lower e s.pc i = some l)
+    (pc : s.pc.toNat % 4 = 0) (code : Holds s.mem s.pc l) (text : ∀ k < 4 * l.length, Z.readable (s.pc + BitVec.ofNat 32 k)) (ok : Linked A ge e)
+    (h : Expanded.exec cfg ge fn i ⟨r,m⟩ = some st') : Fits A Z cfg.target i l s st' := by
   have core := st.regs.core
   cases i <;> first | contradiction | skip
   case Pfabsd f a =>
@@ -362,7 +372,7 @@ theorem floating_step (st : Start A fixed r m s) (hi : floating i = true) (hl : 
   case Pflid f x =>
     obtain rfl := Option.some.inj h
     cases hl
-    refine constant_fits (n := 4) (s₁ := s.setD (fnum f) (Float.to_bits x)) st rfl rfl ?_ rfl rfl (by decide) ((core.forgetR _).setD f rfl)
+    refine constant_fits (n := 4) (s₁ := s.setD (fnum f) (Float.to_bits x)) st rfl rfl ?_ rfl rfl (by decide) ((core.forgetR _).setD f rfl) (constant_read rfl text (Nat.le_refl _))
     have h₂ := code 2 _ rfl
     have h₃ := code 3 _ rfl
     have at' : s.r 15 + (0 : BitVec 8).setWidth 32 <<< 2 = s.pc + 8 := by simp [MState.r]
@@ -374,7 +384,7 @@ theorem floating_step (st : Start A fixed r m s) (hi : floating i = true) (hl : 
   case Pflis f x =>
     obtain rfl := Option.some.inj h
     cases hl
-    refine constant_fits (n := 3) (s₁ := s.setS (fnum f) (Float32'.to_bits x)) st rfl rfl ?_ rfl rfl (by decide) (core.setS f rfl trivial)
+    refine constant_fits (n := 3) (s₁ := s.setS (fnum f) (Float32'.to_bits x)) st rfl rfl ?_ rfl rfl (by decide) (core.setS f rfl trivial) (constant_read rfl text (Nat.le_refl _))
     have h₂ := code 2 _ rfl
     have at' : s.r 15 + (0 : BitVec 8).setWidth 32 <<< 2 = s.pc + 8 := by simp [MState.r]
     have al : aligned (s.pc + 8) 4 = true := aligned_add pc 2
@@ -385,7 +395,7 @@ theorem floating_step (st : Start A fixed r m s) (hi : floating i = true) (hl : 
     obtain rfl := Option.some.inj h
     obtain ⟨a, ha, hl⟩ := Option.bind_eq_some_iff.mp hl
     cases hl
-    refine constant_fits (n := 3) (s₁ := s.setR (num d) (a + ofs)) st rfl rfl ?_ rfl rfl (by decide) (core.setR d ?_)
+    refine constant_fits (n := 3) (s₁ := s.setR (num d) (a + ofs)) st rfl rfl ?_ rfl rfl (by decide) (core.setR d ?_) (constant_read rfl text (Nat.le_refl _))
     · have h₂ := code 2 _ rfl
       have at' : s.r 15 + (0 : BitVec 12).setWidth 32 = s.pc + 8 := by simp [MState.r]
       have al : aligned (s.pc + 8) 4 = true := aligned_add pc 2
@@ -400,7 +410,7 @@ theorem floating_step (st : Start A fixed r m s) (hi : floating i = true) (hl : 
   case Pfmovite c f a b =>
     obtain rfl := Option.some.inj h
     cases hl
-    obtain ⟨run, pc', mem⟩ := either (t := cfg.target) (fixed := fixed) (i := .Pfmovite c f a b) (c := c) (s := s)
+    obtain ⟨run, pc', mem⟩ := either (t := cfg.target) (Z := Z) (i := .Pfmovite c f a b) (c := c) (s := s)
       (x := .fmovd (fnum f) (fnum a)) (y := .fmovd (fnum f) (fnum b))
       (s₁ := (s.setD (fnum f) (s.d (fnum a))).next) (s₂ := (s.next.setD (fnum f) (s.d (fnum b))).next) rfl rfl rfl rfl rfl rfl rfl rfl rfl
     refine ⟨_, run, ⟨?_, ?_, st.layout⟩, pc'⟩

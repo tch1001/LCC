@@ -28,11 +28,12 @@ def Zones.runs (Z : Zones) (s : MState) : Prop := ∀ k < 4, Z.code (s.pc + BitV
 def Ends (Z : Zones) (s : MState) (n : Int32) : Prop :=
   (aligned s.pc 4 = true ∧ Z.runs s) ∧ fetch s = svc ∧ s.x 7 = 248 ∧ n = lowByte (s.x 0)
 
-/-- A process with the rights `Z`. -/
+/-- A process with the rights `Z`. An instruction that does not respect them
+    has no step, as if the kernel had stopped the process. -/
 def process (t : Target) (Z : Zones) (symbols : Senv.T) (start : MState) : Semantics where
   State := MState
   Genv := Unit
-  step := fun _ s tr s' => tr = E0 ∧ advance t s = some s' ∧ (∀ x, Z.fixed x → s'.mem x = s.mem x) ∧ Z.runs s
+  step := fun _ s tr s' => tr = E0 ∧ advance t s = some s' ∧ Z.allows s s' ∧ Z.runs s
   initial_state := (· = start)
   final_state := Ends Z
   globalenv := ()
@@ -107,17 +108,21 @@ structure Wrapped [Caller] (t : Target) (Z : Zones) (s₀ s₁ : MState) : Prop 
   enter : advance t s₀ = some s₁
   same : s₁.mem = s₀.mem
   runs : Z.runs s₀
+  quiet : Z.allows s₀ s₁
   aligned : aligned Caller.address 4 = true ∧ aligned (Caller.address + 4) 4 = true
   move : BitVec.ofNat 32 (readBytes s₀.mem Caller.address 4) = moveNumber.encode 14
   svc : BitVec.ofNat 32 (readBytes s₀.mem (Caller.address + 4) 4) = svc
   text : ∀ k < 8, Z.text (Caller.address + BitVec.ofNat 32 k)
 
 theorem Wrapped.moves [Caller] {s₀ s₁ : MState} (h : Wrapped t Z s₀ s₁) (pc : s.pc = Caller.address)
-    (same : ∀ x, Z.fixed x → s.mem x = s₀.mem x) : advance t s = some (numbered s) := by
+    (same : ∀ x, Z.fixed x → s.mem x = s₀.mem x) : advance t s = some (numbered s) ∧ Z.allows s (numbered s) := by
   have word : fetch s = moveNumber.encode 14 := by
     rw [fetch, pc, readBytes_congr (mem := s₀.mem), h.move]
-    exact fun k hk => same _ (h.text k (by omega)).2
-  rw [advance_always (by rw [pc]; exact h.aligned.1) word, exec_moveNumber]
+    exact fun k hk => same _ (h.text k (by omega)).2.1
+  refine ⟨by rw [advance_always (by rw [pc]; exact h.aligned.1) word, exec_moveNumber], fun c i e => ?_⟩
+  rw [word, decode_encode moveNumber (by decide)] at e
+  cases e
+  exact ⟨fun _ _ => rfl, .none rfl⟩
 
 theorem Wrapped.may [Caller] {s₀ s₁ : MState} (h : Wrapped t Z s₀ s₁) (pc : s.pc = Caller.address) : Z.runs s := by
   intro k hk
@@ -132,7 +137,7 @@ theorem Wrapped.ends [Caller] {s₀ s₁ : MState} (h : Wrapped t Z s₀ s₁) (
     rwa [BitVec.ofNat_add, ← BitVec.add_assoc] at this
   refine ⟨⟨by rw [pc']; exact h.aligned.2, fun k hk => by rw [pc']; exact (at_ k hk).1⟩, ?_, rfl, rfl⟩
   rw [fetch, pc', readBytes_congr (mem := s₀.mem), h.svc]
-  exact fun k hk => same _ (at_ k hk).2
+  exact fun k hk => same _ (at_ k hk).2.1
 
 theorem safe_status {L : Semantics} {s : L.State} (h : safe (status L) s) : safe L s := by
   intro s' run
@@ -170,10 +175,10 @@ theorem process_backward [Caller] {L : Semantics} {lib : Library} {s₀ s₁ : M
       exact .inl ⟨_, h⟩
     · obtain ⟨h, same⟩ := h
       rcases P.bsim_progress i s q h (safe_status hs) with ⟨r, pc, -⟩ | ⟨tr, q', h⟩
-      · exact .inr ⟨E0, _, rfl, w.moves pc same, fun _ _ => rfl, w.may pc⟩
+      · exact .inr ⟨E0, _, rfl, (w.moves pc same).1, (w.moves pc same).2, w.may pc⟩
       · exact .inr ⟨tr, q', inner h⟩
     · obtain ⟨rfl, -⟩ := h
-      exact .inr ⟨E0, _, rfl, w.enter, fun _ _ => by rw [w.same], w.runs⟩
+      exact .inr ⟨E0, _, rfl, w.enter, w.quiet, w.runs⟩
   refine ⟨Phase I, Phase.lt order, Around L m Z s₀ s₁, Phase.wf P.bsim_order_wf, fun _ _ => ⟨s₀, rfl⟩, ?_, ?_, progress, ?_, fun _ => rfl⟩
   · intro s q init (e : q = s₀)
     obtain ⟨i, s', init', h⟩ := P.bsim_match_initial_states s s₁ init rfl
@@ -184,7 +189,7 @@ theorem process_backward [Caller] {L : Semantics} {lib : Library} {s₀ s₁ : M
       exact ⟨s, .refl _, ⟨n, h, final.2.2.2.trans e.2.2.2.symm⟩⟩
     · obtain ⟨h, same⟩ := h
       rcases P.bsim_progress i s q h (safe_status hs) with ⟨n, pc, -⟩ | ⟨tr, q', h⟩
-      · have := w.moves pc same
+      · have := (w.moves pc same).1
         rw [final.stuck] at this
         contradiction
       · have := (inner h).2.1
@@ -203,11 +208,11 @@ theorem process_backward [Caller] {L : Semantics} {lib : Library} {s₀ s₁ : M
       by_cases pc : q.pc = Caller.address
       · obtain ⟨rfl, h', -⟩ := step
         obtain ⟨s', run, final⟩ := P.bsim_match_final_states i s q (q.x 0) h (safe_status hs) ⟨pc, rfl⟩
-        cases (w.moves pc same).symm.trans h'
+        cases (w.moves pc same).1.symm.trans h'
         exact ⟨.after, s', .inr ⟨run, .leave i⟩, q.x 0, (show L.final_state s' _ from final), w.ends pc same⟩
       · obtain ⟨i', s', run, h'⟩ := P.bsim_simulation q tr q' (outer step pc) i s h (safe_status hs)
         refine ⟨.inside i', s', run.imp id (fun h => ⟨h.1, .inside h.2⟩), h', fun x hx => ?_⟩
-        exact (step.2.2.1 x hx).trans (same x hx)
+        exact (step.2.2.1.keep step.2.1 x hx).trans (same x hx)
     · obtain ⟨e, i, h⟩ := h
       obtain ⟨rfl, h', -⟩ := step
       rw [e] at h'

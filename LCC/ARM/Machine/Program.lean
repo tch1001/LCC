@@ -21,19 +21,21 @@ structure Library where
   entry : Address → Option ExternalFunction
   run : ExternalFunction → MState → ARM.Trace → MState → Prop
 
-/-- The rights of a program: no step changes memory at an address in `fixed`,
-    and instructions of the program are executed only from addresses in
-    `code`. -/
-structure Zones where
-  fixed : Address → Prop
-  code : Address → Prop
+/-- The instruction at the program counter, which leads from `s` to `s'`,
+    respects the rights. -/
+def Zones.allows (Z : Zones) (s s' : MState) : Prop := ∀ c i, decode (fetch s) = some (c, i) → Quiet Z i s s'
 
-/-- Where the code of the program lies. -/
-def Zones.text (Z : Zones) (x : Address) : Prop := Z.code x ∧ Z.fixed x
+theorem Zones.allows.keep {Z : Zones} {t : Target} {s s' : MState} (h : Z.allows s s') (step : advance t s = some s') :
+    ∀ x, Z.fixed x → s'.mem x = s.mem x := by
+  unfold advance at step
+  split at step
+  · obtain ⟨⟨c, i⟩, hd, -⟩ := Option.bind_eq_some_iff.mp step
+    exact (h c i hd).keep
+  · contradiction
 
 inductive Step (t : Target) (lib : Library) (Z : Zones) : MState → ARM.Trace → MState → Prop where
   | instruction {s s' : MState} (own : lib.entry s.pc = none) (code : ∀ k < 4, Z.code (s.pc + BitVec.ofNat 32 k)) (h : advance t s = some s')
-      (keep : ∀ x, Z.fixed x → s'.mem x = s.mem x) : Step t lib Z s [] s'
+      (quiet : Z.allows s s') : Step t lib Z s [] s'
   | library {s s' : MState} {tr : ARM.Trace} {ef : ExternalFunction} (entry : lib.entry s.pc = some ef) (h : lib.run ef s tr s')
       (keep : ∀ x, Z.fixed x → s'.mem x = s.mem x) : Step t lib Z s tr s'
 
@@ -73,12 +75,12 @@ def returned (cfg : Config) (sg : Signature) (v : Val) (r : Regs) : Regs :=
 structure Faithful [Caller] (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Program) (Z : Zones)
     (address : Ident → Option Address) (lib : Library) : Prop where
   simulates : ∀ {A : Place} {r r' : Regs} {m m' : Mem} {s : MState} {b : Block} {ef : ExternalFunction} {args : List Val} {v : Val} {tr : ARM.Trace},
-    Reachable cfg ext size p ⟨r,m⟩ → Start A Z.fixed r m s → World A Z.text address lib.entry (Genv.globalenv p) s.mem →
+    Reachable cfg ext size p ⟨r,m⟩ → Start A Z r m s → World A Z.text address lib.entry (Genv.globalenv p) s.mem →
     r.rs PC = .Vptr b 0 → (Genv.globalenv p).find_funct_ptr b = some (.External ef) → A b = some s.pc →
     r' = Expanded.moves (fixup_arguments cfg .incoming (ef_sig ef)) r → extcall_arguments cfg r'.rs m (ef_sig ef) = some args →
     ext ef (Genv.globalenv p).toSenv args m tr v m' →
     ∃ A' s', (∀ b a, A b = some a → A' b = some a) ∧ lib.run ef s tr s' ∧ s'.pc = s.x 14 ∧ (∀ x, Z.fixed x → s'.mem x = s.mem x) ∧
-      Start A' Z.fixed (returned cfg (ef_sig ef) v r') m' s'
+      Start A' Z (returned cfg (ef_sig ef) v r') m' s'
   determ : ∀ {ef : ExternalFunction} {s s₁ s₂ : MState} {t₁ t₂ : ARM.Trace}, lib.run ef s t₁ s₁ → lib.run ef s t₂ s₂ →
     ARM.MatchTraces (Genv.globalenv p).toSenv t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂)
   events : ∀ {ef : ExternalFunction} {s s' : MState} {tr : ARM.Trace}, lib.run ef s tr s' → tr.length ≤ 1
@@ -91,7 +93,7 @@ structure Loaded [Caller] (cfg : Config) (size : Int) (p : Asm.Program) (Z : Zon
   link : s.x 14 = Caller.address
   memory : ∀ m₀ m stk, Genv.init_mem cfg p = some m₀ → Mem.alloc m₀ 0 size = (m, stk) → ∃ A : Place,
     A stk = some (s.x 13 - I32.repr size) ∧ World A Z.text address lib.entry (Genv.globalenv p) s.mem ∧
-    MemRel A m s.mem ∧ Layout A Z.fixed m
+    MemRel A m s.mem ∧ Layout A Z m
 
 variable [Caller]
 
@@ -145,7 +147,7 @@ theorem Here.own (h : Here A Z.text address lib.entry ge f b o base i rs s) {k :
 theorem Here.advance (h : Here A Z.text address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
     (size : l.length = words i) {k : Nat} {c : BitVec 4} {x : Inst} (hm : ∀ a, Z.fixed a → s₁.mem a = s.mem a)
     (hpc : s₁.pc = s.pc + BitVec.ofNat 32 (4 * k)) (hi : l[k]? = some (.inst c x)) (hc : c ≠ 15) (he : perform t c x s₁ = some s₂)
-    (keep : ∀ a, Z.fixed a → s₂.mem a = s₁.mem a) :
+    (quiet : Quiet Z x s₁ s₂) :
     common_step t lib Z s₁ E0 s₂ ∧ s₁.pc ≠ Caller.address := by
   have lt := (List.getElem?_eq_some_iff.mp hi).1
   have own := h.own (k := 4 * k) (by omega)
@@ -154,35 +156,39 @@ theorem Here.advance (h : Here A Z.text address lib.entry ge f b o base i rs s) 
     · exact hl k _ hi
     · intro n hn
       rw [BitVec.add_assoc, ← BitVec.ofNat_add]
-      exact hm _ (h.own (by omega)).2.2
+      exact hm _ (h.own (by omega)).2.2.1
   have al : aligned s₁.pc 4 = true := by
     rw [hpc]; simpa only [aligned, beq_iff_eq] using h.pc_mod k
-  refine ⟨⟨[], .instruction (by rw [hpc]; exact own.1.1) (fun n hn => ?_) ?_ keep, rfl⟩, by rw [hpc]; exact own.1.2⟩
+  refine ⟨⟨[], .instruction (by rw [hpc]; exact own.1.1) (fun n hn => ?_) ?_ (fun c' x' e => ?_), rfl⟩, by rw [hpc]; exact own.1.2⟩
   · rw [hpc, BitVec.add_assoc, ← BitVec.ofNat_add]
     exact (h.own (by omega)).2.1
+  rotate_left
+  · rw [word, decode_encode x hc] at e
+    cases e
+    exact quiet
   simp only [A32.advance, al, if_true, word, decode_encode x hc, Option.bind_some]
   exact he
 
 theorem Here.star (h : Here A Z.text address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
     (size : l.length = words i) (hm : ∀ a, Z.fixed a → s₁.mem a = s.mem a) {symbols : Senv.T} {start : MState}
-    (run : Run t Z.fixed l s.pc s₁ s₂) : (semantics t lib Z symbols start).Star s₁ E0 s₂ := by
+    (run : Run t Z l s.pc s₁ s₂) : (semantics t lib Z symbols start).Star s₁ E0 s₂ := by
   generalize hb : s.pc = base' at run
   induction run with
   | done => exact .refl _
-  | step k hpc hi hc he keep tail ih =>
+  | step k hpc hi hc he quiet tail ih =>
     subst hb
-    exact .step (h.advance hl size hm hpc hi hc he keep) (ih fun a ha => (keep a ha).trans (hm a ha)) rfl
+    exact .step (h.advance hl size hm hpc hi hc he quiet) (ih fun a ha => (quiet.keep a ha).trans (hm a ha)) rfl
 
 theorem Here.plus (h : Here A Z.text address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
-    (size : l.length = words i) {symbols : Senv.T} {start : MState} (ran : Ran t Z.fixed l s.pc s s') :
+    (size : l.length = words i) {symbols : Senv.T} {start : MState} (ran : Ran t Z l s.pc s s') :
     (semantics t lib Z symbols start).Plus s E0 s' := by
-  obtain ⟨k, c, x, s₁, hpc, hi, hc, he, keep, run⟩ := ran
-  exact .left (h.advance hl size (fun _ _ => rfl) hpc hi hc he keep) (h.star hl size keep run) rfl
+  obtain ⟨k, c, x, s₁, hpc, hi, hc, he, quiet, run⟩ := ran
+  exact .left (h.advance hl size (fun _ _ => rfl) hpc hi hc he quiet) (h.star hl size quiet.keep run) rfl
 
 /-! ## Corresponding states -/
 
 inductive Matches (Z : Zones) (address : Ident → Option Address) (lib : Library) (ge : Genv Asm.Fundef) : Expanded.State → MState → Prop where
-  | intro {A : Place} {r : Regs} {m : Mem} {s : MState} (start : Start A Z.fixed r m s)
+  | intro {A : Place} {r : Regs} {m : Mem} {s : MState} (start : Start A Z r m s)
       (world : World A Z.text address lib.entry ge s.mem) (pc : PcRel A ge r.rs s) : Matches Z address lib ge ⟨r,m⟩ s
 
 /-- Marks have no machine code and make no step, but control moves on. -/
@@ -202,10 +208,10 @@ theorem fetch_some (h : Asm.fetch ge rs = some (f, i)) :
   cases h
   exact ⟨b, o, hpc, hf, hi⟩
 
-theorem Run.kept {c : Address} (run : Run t Z.fixed l c s₁ s₂) : ∀ a, Z.fixed a → s₂.mem a = s₁.mem a := by
+theorem Run.kept {c : Address} (run : Run t Z l c s₁ s₂) : ∀ a, Z.fixed a → s₂.mem a = s₁.mem a := by
   induction run with
   | done => exact fun _ _ => rfl
-  | step _ _ _ _ _ keep _ ih => exact fun a ha => (ih a ha).trans (keep a ha)
+  | step _ _ _ _ _ quiet _ ih => exact fun a ha => (ih a ha).trans (quiet.keep a ha)
 
 theorem internal_simulation (little : cfg.big_endian = false) {st st' : Expanded.State} {symbols : Senv.T} {start : MState}
     (h : Matches Z address lib ge st s) (step : Expanded.advance cfg ge st = some st') :
@@ -221,11 +227,11 @@ theorem internal_simulation (little : cfg.big_endian = false) {st st' : Expanded
     cases hb.symm.trans hb'
     have here : Here A Z.text address lib.entry ge f b o base i r.rs s := ⟨world, hpc, func, instr, hb, placed, next⟩
     obtain ⟨l, hl, size, holds⟩ := here.lower
-    obtain ⟨s', ran, start', pc'⟩ := instruction_step st₀ little (here.widen fun _ h => h.2) hl holds exec
+    obtain ⟨s', ran, start', pc'⟩ := instruction_step st₀ little here (fun _ h => h.2.2) hl size holds exec
     rcases ran with ran | ⟨rfl, -, mark⟩
     · refine .inl ⟨s', here.plus holds size ran, ?_⟩
-      obtain ⟨_, _, _, _, -, -, -, -, keep, run⟩ := ran
-      exact .intro start' (world.congr fun a ha => (run.kept a ha.2).trans (keep a ha.2)) pc'
+      obtain ⟨_, _, _, _, -, -, -, -, quiet, run⟩ := ran
+      exact .intro start' (world.congr fun a ha => (run.kept a ha.2.1).trans (quiet.keep a ha.2.1)) pc'
     · refine .inr ⟨?_, .intro start' world pc'⟩
       have := here.succ
       have : o.toNat < 2 ^ 32 := o.isLt
@@ -272,7 +278,7 @@ theorem simulation (little : cfg.big_endian = false) (lib_ok : Faithful cfg ext 
       obtain ⟨a, ha', entry, nonzero⟩ := world.external b ef func
       cases here.symm.trans ha'
       obtain ⟨A', s', sub, run, next, same, st'⟩ := lib_ok.simulates reach st₀ world hpc func ha' hr ha he
-      have world' := (world.mono sub).congr fun x hx => same x hx.2
+      have world' := (world.mono sub).congr fun x hx => same x hx.2.1
       refine .inl ⟨s', plus_one _ ⟨⟨_, .library entry run same, rfl⟩, nonzero⟩, ?_⟩
       rw [returned_at]
       refine .intro (st'.goto (r := returned cfg (ef_sig ef) v r') _ s'.pc) world' ?_

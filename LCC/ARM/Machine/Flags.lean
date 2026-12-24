@@ -4,7 +4,7 @@ import LCC.ARM.Machine.Layout
 namespace LCC.ARM.A32
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {m : Mem} {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 32}
+variable {A : Place} {Z : Zones} {m : Mem} {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 32}
 
 def bitVal (b : Bool) : Int32 := if b then 1 else 0
 
@@ -101,7 +101,7 @@ theorem overflow_int (x y : Int32) : Bit (.Vint (I32.sub_overflow x y I32.zero))
   cases x.ssubOverflow y <;> rfl
 
 /-- Weakly valid pointers point into the address space, not to zero. -/
-theorem Layout.weak (lay : Layout A fixed m) {b : Block} {o : Ptrofs} {a : Address} (ha : A b = some a)
+theorem Layout.weak (lay : Layout A Z m) {b : Block} {o : Ptrofs} {a : Address} (ha : A b = some a)
     (h : Val.weak_valid_ptr (Mem.valid_pointer m) b (I32.unsigned o) = true) :
     0 < a.toNat ∧ a.toNat + o.toNat < 2 ^ 32 := by
   simp only [Val.weak_valid_ptr, Bool.or_eq_true, Mem.valid_pointer_nonempty_perm] at h
@@ -112,7 +112,7 @@ theorem Layout.weak (lay : Layout A fixed m) {b : Block} {o : Ptrofs} {a : Addre
     simp only [I32.unsigned] at lo hi
     omega
 
-theorem Layout.nonzero (lay : Layout A fixed m) {b : Block} {o : Ptrofs} {a : Address} (ha : A b = some a)
+theorem Layout.nonzero (lay : Layout A Z m) {b : Block} {o : Ptrofs} {a : Address} (ha : A b = some a)
     (h : Val.weak_valid_ptr (Mem.valid_pointer m) b (I32.unsigned o) = true) : a + o ≠ 0 := by
   obtain ⟨pos, hi⟩ := lay.weak ha h
   intro e
@@ -132,7 +132,7 @@ theorem weak_mono {vp vp' : ValidPtr} (h : ∀ b o, vp b o = true → vp' b o = 
   exact hv.imp (h _ _) (h _ _)
 
 /-- A pointer comparison that is defined is a comparison of addresses. -/
-theorem Layout.unsigned (lay : Layout A fixed m) {vp : ValidPtr} (hvp : ∀ b o, vp b o = true → Mem.valid_pointer m b o = true)
+theorem Layout.unsigned (lay : Layout A Z m) {vp : ValidPtr} (hvp : ∀ b o, vp b o = true → Mem.valid_pointer m b o = true)
     (c : Comparison) (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) {b : Bool} (h : Val.cmpu_bool vp c v₁ v₂ = some b) :
     b = I32.cmpu c w₁ w₂ := by
   cases v₁ <;> cases v₂ <;> try contradiction
@@ -188,7 +188,7 @@ theorem Layout.unsigned (lay : Layout A fixed m) {vp : ValidPtr} (hvp : ∀ b o,
       refine (lay.same ha₁ ha₂ p₁ p₂ ?_).1
       rwa [ofInt_unsigned, ofInt_unsigned]
 
-theorem Rep.compare (rs : Regset) (lay : Layout A fixed m) {vp : ValidPtr}
+theorem Rep.compare (rs : Regset) (lay : Layout A Z m) {vp : ValidPtr}
     (hvp : ∀ b o, vp b o = true → Mem.valid_pointer m b o = true) (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) :
     Match (compare_int rs v₁ v₂ vp) (difference w₁ w₂) := by
   intro c

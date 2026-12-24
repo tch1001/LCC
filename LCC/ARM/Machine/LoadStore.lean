@@ -5,7 +5,7 @@ namespace LCC.ARM.A32
 open Asm Preg
 open Expanded (Regs)
 
-variable {A : Place} {fixed : Address → Prop} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
+variable {A : Place} {Z : Zones} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
   {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 32} {i : Instruction} {t : Target} {l : List Item} {e : Env} {ge : Symbols} {fn : Function}
   {st' : Expanded.State} {d b : Ireg} {so : ShiftOp} {chunk : MemoryChunk} {up : Bool}
 
@@ -134,6 +134,20 @@ theorem exec_half {op : Half} {idx : Index} {o : Offset8} {x : BitVec 32} (hx : 
       simp only [exec, hq, if_false]
       rfl
 
+theorem loads_mem {byte : Bool} {idx : Index} {o : Offset} {x : BitVec 32} (hx : (match o with
+      | .imm v => some (v.setWidth 32)
+      | .shift m ty k => if m = 15 then none else shiftConst ty k.toNat (s.x m)) = some x) :
+    loads (.mem true byte up idx (num b) (num d) o) s = some ((indexed idx up (s.x (num b)) x).1, if byte then 1 else 4) := by
+  simp only [loads, r_num]
+  exact congrArg (Option.map _) hx
+
+theorem loads_half {op : Half} {idx : Index} {o : Offset8} {x : BitVec 32} (load : op.load = true) (hx : (match o with
+      | .imm v => some (v.setWidth 32)
+      | .reg m => if m = 15 then none else some (s.x m)) = some x) :
+    loads (.half op up idx (num b) (num d) o) s = some ((indexed idx up (s.x (num b)) x).1, op.bytes) := by
+  simp only [loads, r_num, load, if_true]
+  exact congrArg (Option.map _) hx
+
 theorem transfer_off {n : Nat} {ext : Nat → BitVec 32} {load : Bool} {x : BitVec 32}
     (al : aligned (shifted up (s.x (num b)) x) n = true) :
     transfer s load n ext .off up (num b) (num d) x = some (if load then s.setR (num d) (ext (readBytes s.mem (shifted up (s.x (num b)) x) n))
@@ -151,12 +165,12 @@ theorem transfer_post {n : Nat} {ext : Nat → BitVec 32} {load : Bool} {x : Bit
 /-! ## Steps -/
 
 /-- One word that writes memory. -/
-theorem Fits.store {x : Inst} {mem : Memory} (st : Start A fixed r m s) (hl : l = [always x]) (hw : words i = 1)
+theorem Fits.store {x : Inst} {mem : Memory} (st : Start A Z r m s) (hl : l = [always x]) (hw : words i = 1)
     (he : exec t x s = some s'.next) (hmem : s'.mem = mem) (hpc : s'.pc = s.pc) (hc : Core A rs s')
-    (hm : MemRel A m' mem ∧ Layout A fixed m' ∧ ∀ x, fixed x → mem x = s.mem x) :
-    Fits A fixed t i l s ⟨.of (nextinstr rs), m'⟩ := by
+    (hm : MemRel A m' mem ∧ Layout A Z m' ∧ ∀ x, Z.fixed x → mem x = s.mem x) (hr : Reads Z x s := by exact .none rfl) :
+    Fits A Z t i l s ⟨.of (nextinstr rs), m'⟩ := by
   subst hl hmem
-  refine ⟨_, .one he rfl hm.2.2, ⟨hc.next.of, hm.1, hm.2.1⟩, ?_⟩
+  refine ⟨_, .one he rfl ⟨hm.2.2, hr⟩, ⟨hc.next.of, hm.1, hm.2.1⟩, ?_⟩
   rw [hw, next_pc, hpc]; rfl
 
 theorem bind_twice {X α β : Type} {x : Option X} {g : X → α} {k : α → β} {y : β}
@@ -167,28 +181,29 @@ theorem bind_twice {X α β : Type} {x : Option X} {g : X → α} {k : α → β
 
 theorem Core.memory (h : Core A rs s) (mem : Memory) : Core A rs { s with mem := mem } := ⟨h.x, h.d, h.flags⟩
 
-theorem Fits.stored {x : Inst} {mem : Memory} (st : Start A fixed r m s) (hl : l = [always x]) (hw : words i = 1)
-    (hm : MemRel A m' mem ∧ Layout A fixed m' ∧ ∀ x, fixed x → mem x = s.mem x)
-    (he : exec t x s = some ({ s with mem := mem } : MState).next) : Fits A fixed t i l s ⟨.of (nextinstr r.rs), m'⟩ :=
-  .store st hl hw he rfl rfl (st.regs.core.memory _) hm
+theorem Fits.stored {x : Inst} {mem : Memory} (st : Start A Z r m s) (hl : l = [always x]) (hw : words i = 1)
+    (hm : MemRel A m' mem ∧ Layout A Z m' ∧ ∀ x, Z.fixed x → mem x = s.mem x)
+    (he : exec t x s = some ({ s with mem := mem } : MState).next) (hr : Reads Z x s := by exact .none rfl) :
+    Fits A Z t i l s ⟨.of (nextinstr r.rs), m'⟩ :=
+  .store st hl hw he rfl rfl (st.regs.core.memory _) hm hr
 
-theorem Fits.stored_set {x : Inst} {mem : Memory} (st : Start A fixed r m s) (hl : l = [always x]) (hw : words i = 1)
-    (hm : MemRel A m' mem ∧ Layout A fixed m' ∧ ∀ x, fixed x → mem x = s.mem x) (hv : Rep A v w)
-    (he : exec t x s = some (({ s with mem := mem } : MState).setR (num b) w).next) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.IR b) v)), m'⟩ :=
-  .store st hl hw he rfl rfl ((st.regs.core.memory _).setR b hv) hm
+theorem Fits.stored_set {x : Inst} {mem : Memory} (st : Start A Z r m s) (hl : l = [always x]) (hw : words i = 1)
+    (hm : MemRel A m' mem ∧ Layout A Z m' ∧ ∀ x, Z.fixed x → mem x = s.mem x) (hv : Rep A v w)
+    (he : exec t x s = some (({ s with mem := mem } : MState).setR (num b) w).next) (hr : Reads Z x s := by exact .none rfl) :
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.IR b) v)), m'⟩ :=
+  .store st hl hw he rfl rfl ((st.regs.core.memory _).setR b hv) hm hr
 
-theorem Fits.set2 {x : Inst} (st : Start A fixed r m s) (hl : l = [always x]) (hw : words i = 1)
-    (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) (he : exec t x s = some ((s.setR (num d) w₁).setR (num b) w₂).next) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set (set r.rs (.IR d) v₁) (.IR b) v₂)), m⟩ :=
-  .reg st hl hw he rfl rfl ((st.regs.core.setR d h₁).setR b h₂)
+theorem Fits.set2 {x : Inst} (st : Start A Z r m s) (hl : l = [always x]) (hw : words i = 1)
+    (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) (he : exec t x s = some ((s.setR (num d) w₁).setR (num b) w₂).next) (hr : Reads Z x s := by exact .none rfl) :
+    Fits A Z t i l s ⟨.of (nextinstr (set (set r.rs (.IR d) v₁) (.IR b) v₂)), m⟩ :=
+  .reg st hl hw he rfl rfl ((st.regs.core.setR d h₁).setR b h₂) hr
 
 /-- Loads of a word or a byte. -/
-theorem ldr_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {byte : Bool} (hw : words i = 1)
+theorem ldr_fits (st : Start A Z r m s) (little : cfg.big_endian = false) {byte : Bool} (hw : words i = 1)
     (hl : access true byte .off d b so = some l) (hc : size_chunk_nat chunk = if byte then 1 else 4)
     (plain : ∀ r, loaded chunk r = BitVec.ofNat 32 r) (hb : chunk ≠ .Mbool)
     (h : Memory.loadv cfg chunk m (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)) = some v) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.IR d) v)), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.IR d) v)), m⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨x, hx, addr⟩ := offset_rep st.regs.core ho
   have addr := addr _ _ (st.regs.core.x b)
@@ -197,12 +212,12 @@ theorem ldr_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {b
   rw [alignment, Nat.min_eq_left small, hc] at al
   have hv := st.mem.load little h addr small hb
   rw [plain, hc] at hv
-  exact set_fits st hw (Option.some.inj hl).symm (by rw [exec_mem hx, transfer_off al]; rfl) hv
+  exact set_fits st hw (Option.some.inj hl).symm (by rw [exec_mem hx, transfer_off al]; rfl) hv (.of (loads_mem hx) (hc ▸ st.layout.load h addr))
 
-theorem str_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {byte : Bool} (hw : words i = 1)
+theorem str_fits (st : Start A Z r m s) (little : cfg.big_endian = false) {byte : Bool} (hw : words i = 1)
     (hl : access false byte .off d b so = some l) (hc : size_chunk_nat chunk = if byte then 1 else 4)
     (h : Memory.storev cfg chunk m (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)) (r.rs (.IR d)) = some m') :
-    Fits A fixed t i l s ⟨.of (nextinstr r.rs), m'⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr r.rs), m'⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨x, hx, addr⟩ := offset_rep st.regs.core ho
   have addr := addr _ _ (st.regs.core.x b)
@@ -213,11 +228,11 @@ theorem str_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {b
   rw [hc] at hm
   exact .stored st (Option.some.inj hl).symm hw hm (by rw [exec_mem hx, transfer_off al]; rfl)
 
-theorem ldrh_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {op : Half} (hw : words i = 1)
+theorem ldrh_fits (st : Start A Z r m s) (little : cfg.big_endian = false) {op : Half} (hw : words i = 1)
     (hl : accessHalf op .off d b so = some l) (load : op.load = true) (hc : size_chunk_nat chunk = op.bytes)
     (plain : ∀ r, loaded chunk r = op.extend r) (hb : chunk ≠ .Mbool)
     (h : Memory.loadv cfg chunk m (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)) = some v) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.IR d) v)), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.IR d) v)), m⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨x, hx, addr⟩ := offset8_rep st.regs.core ho
   have addr := addr _ _ (st.regs.core.x b)
@@ -227,11 +242,12 @@ theorem ldrh_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {
   have hv := st.mem.load little h addr small hb
   rw [plain, hc] at hv
   exact set_fits st hw (Option.some.inj hl).symm (by rw [exec_half hx, transfer_off al, load]; rfl) hv
+    (.of (loads_half load hx) (hc ▸ st.layout.load h addr))
 
-theorem strh_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) (hw : words i = 1)
+theorem strh_fits (st : Start A Z r m s) (little : cfg.big_endian = false) (hw : words i = 1)
     (hl : accessHalf .strh .off d b so = some l) (hc : size_chunk_nat chunk = 2)
     (h : Memory.storev cfg chunk m (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)) (r.rs (.IR d)) = some m') :
-    Fits A fixed t i l s ⟨.of (nextinstr r.rs), m'⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr r.rs), m'⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨x, hx, addr⟩ := offset8_rep st.regs.core ho
   have addr := addr _ _ (st.regs.core.x b)
@@ -244,11 +260,11 @@ theorem strh_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) (
 
 /-! ## Accesses that move the base -/
 
-theorem ldr_post_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {byte : Bool} (hw : words i = 1)
+theorem ldr_post_fits (st : Start A Z r m s) (little : cfg.big_endian = false) {byte : Bool} (hw : words i = 1)
     (hl : access true byte .post d b so = some l) (hc : size_chunk_nat chunk = if byte then 1 else 4)
     (plain : ∀ r, loaded chunk r = BitVec.ofNat 32 r) (hb : chunk ≠ .Mbool) (ne : d ≠ b)
     (h : Memory.loadv cfg chunk m (r.rs (.IR b)) = some v) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set (set r.rs (.IR d) v) (.IR b) (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)))), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set (set r.rs (.IR d) v) (.IR b) (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)))), m⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨x, hx, addr⟩ := offset_rep st.regs.core ho
   have base := st.regs.core.x b
@@ -258,11 +274,12 @@ theorem ldr_post_fits (st : Start A fixed r m s) (little : cfg.big_endian = fals
   have hv := st.mem.load little h base small hb
   rw [plain, hc] at hv
   exact .set2 st (Option.some.inj hl).symm hw hv (addr _ _ base) (by rw [exec_mem hx, transfer_post al ne]; rfl)
+    (.of (loads_mem hx) (hc ▸ st.layout.load h base))
 
-theorem str_post_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {byte : Bool} (hw : words i = 1)
+theorem str_post_fits (st : Start A Z r m s) (little : cfg.big_endian = false) {byte : Bool} (hw : words i = 1)
     (hl : access false byte .post d b so = some l) (hc : size_chunk_nat chunk = if byte then 1 else 4) (ne : d ≠ b)
     (h : Memory.storev cfg chunk m (r.rs (.IR b)) (r.rs (.IR d)) = some m') :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.IR b) (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)))), m'⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.IR b) (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)))), m'⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨x, hx, addr⟩ := offset_rep st.regs.core ho
   have base := st.regs.core.x b
@@ -273,21 +290,22 @@ theorem str_post_fits (st : Start A fixed r m s) (little : cfg.big_endian = fals
   rw [hc] at hm
   exact .stored_set st (Option.some.inj hl).symm hw hm (addr _ _ base) (by rw [exec_mem hx, transfer_post al ne]; rfl)
 
-theorem ldrh_post_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) (hw : words i = 1)
+theorem ldrh_post_fits (st : Start A Z r m s) (little : cfg.big_endian = false) (hw : words i = 1)
     (hl : accessHalf .ldrh .post d b so = some l) (ne : d ≠ b)
     (h : Memory.loadv cfg .Mint16unsigned m (r.rs (.IR b)) = some v) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set (set r.rs (.IR d) v) (.IR b) (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)))), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set (set r.rs (.IR d) v) (.IR b) (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)))), m⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨x, hx, addr⟩ := offset8_rep st.regs.core ho
   have base := st.regs.core.x b
   have al : aligned _ 2 = true := st.layout.load_aligned h base
   have hv := st.mem.load little h base (by decide) (by decide)
   exact .set2 st (Option.some.inj hl).symm hw hv (addr _ _ base) (by rw [exec_half hx, transfer_post (n := Half.bytes .ldrh) al ne]; rfl)
+    (.of (loads_half rfl hx) (st.layout.load h base))
 
-theorem strh_post_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) (hw : words i = 1)
+theorem strh_post_fits (st : Start A Z r m s) (little : cfg.big_endian = false) (hw : words i = 1)
     (hl : accessHalf .strh .post d b so = some l) (ne : d ≠ b)
     (h : Memory.storev cfg .Mint16unsigned m (r.rs (.IR b)) (r.rs (.IR d)) = some m') :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.IR b) (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)))), m'⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.IR b) (Val.add (r.rs (.IR b)) (eval_shift_op so r.rs)))), m'⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨x, hx, addr⟩ := offset8_rep st.regs.core ho
   have base := st.regs.core.x b
@@ -313,32 +331,37 @@ theorem exec_fmem {load double : Bool} {f : Freg} {o : BitVec 8} (al : aligned (
   unfold shifted at *
   simp only [exec, r_num, al, Bool.true_eq_false, if_false]
 
-theorem fldd_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {f : Freg} {n : Int32} (hw : words i = 1)
+theorem loads_fmem {double : Bool} {f : Freg} {o : BitVec 8} : loads (.fmem true double up o (num b) (fnum f)) s =
+    some (shifted up (s.x (num b)) (o.setWidth 32 <<< 2), if double then 8 else 4) := by
+  simp only [loads, r_num]; rfl
+
+theorem fldd_fits (st : Start A Z r m s) (little : cfg.big_endian = false) {f : Freg} {n : Int32} (hw : words i = 1)
     (hl : accessFloat true true f b n = some l) (hc : chunk = .Mfloat64 ∨ chunk = .Many64)
     (h : Memory.loadv cfg chunk m (Val.add (r.rs (.IR b)) (.Vint n)) = some v) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   have addr := offsetFloat_rep ho (st.regs.core.x b)
   have al : A32.aligned (shifted up (s.x (num b)) (o.setWidth 32 <<< 2)) 4 = true := by
     have := st.layout.load_aligned h addr
     rcases hc with rfl | rfl <;> exact this
   exact setD_fits st hw (Option.some.inj hl).symm (by rw [exec_fmem al]; rfl) (st.mem.loadD little h addr hc)
+    (.of loads_fmem (by have := st.layout.load h addr; rcases hc with rfl | rfl <;> exact this))
 
-theorem flds_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {f : Freg} {n : Int32} (hw : words i = 1)
+theorem flds_fits (st : Start A Z r m s) (little : cfg.big_endian = false) {f : Freg} {n : Int32} (hw : words i = 1)
     (hl : accessFloat true false f b n = some l)
     (h : Memory.loadv cfg .Mfloat32 m (Val.add (r.rs (.IR b)) (.Vint n)) = some v) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.FR f) v)), m⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   have addr := offsetFloat_rep ho (st.regs.core.x b)
   have al : aligned _ 4 = true := st.layout.load_aligned h addr
   exact setS_fits st hw (Option.some.inj hl).symm (by rw [exec_fmem al]; rfl) (st.mem.load little h addr (by decide) (by decide))
-    (loadv_single_narrow h)
+    (loadv_single_narrow h) (.of loads_fmem (st.layout.load h addr))
 
-theorem fst_fits (st : Start A fixed r m s) (little : cfg.big_endian = false) {f : Freg} {n : Int32} {double : Bool} (hw : words i = 1)
+theorem fst_fits (st : Start A Z r m s) (little : cfg.big_endian = false) {f : Freg} {n : Int32} {double : Bool} (hw : words i = 1)
     (hl : accessFloat false double f b n = some l) (hc : chunk = .Mfloat32 ∨ chunk = .Mfloat64 ∨ chunk = .Many64)
     (hd : size_chunk_nat chunk = if double then 8 else 4)
     (h : Memory.storev cfg chunk m (Val.add (r.rs (.IR b)) (.Vint n)) (r.rs (.FR f)) = some m') :
-    Fits A fixed t i l s ⟨.of (nextinstr r.rs), m'⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr r.rs), m'⟩ := by
   obtain ⟨⟨up, o⟩, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   have addr := offsetFloat_rep ho (st.regs.core.x b)
   have al : A32.aligned (shifted up (s.x (num b)) (o.setWidth 32 <<< 2)) 4 = true := by
@@ -385,8 +408,8 @@ theorem Rep.offset_ptr {k : Int32} (h : Rep A v w) : Rep A (Val.offset_ptr v k) 
   obtain ⟨a, ha, rfl⟩ := h
   exact ⟨a, ha, by simp only [I32.add, BitVec.add_assoc]⟩
 
-theorem memory_step (st : Start A fixed r m s) (little : cfg.big_endian = false) (hi : memory i = true) (hl : lower e s.pc i = some l)
-    (h : Expanded.exec cfg ge fn i ⟨r,m⟩ = some st') : Fits A fixed cfg.target i l s st' := by
+theorem memory_step (st : Start A Z r m s) (little : cfg.big_endian = false) (hi : memory i = true) (hl : lower e s.pc i = some l)
+    (h : Expanded.exec cfg ge fn i ⟨r,m⟩ = some st') : Fits A Z cfg.target i l s st' := by
   cases i <;> first | contradiction | skip
   case Pldr d b so =>
     obtain ⟨v, hv, rfl⟩ := bind_twice (x := Memory.loadv cfg .Mint32 m _) h

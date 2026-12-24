@@ -5,7 +5,7 @@ namespace LCC.ARM.A32
 open Asm Preg
 open Expanded (Regs)
 
-variable {A : Place} {fixed : Address → Prop} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
+variable {A : Place} {Z : Zones} {cfg : Config} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState}
   {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 32} {i : Instruction} {t : Target} {l : List Item} {d a b c : Ireg} {so so' : ShiftOp} {op : Alu}
 
 /-! ## Operands -/
@@ -84,18 +84,18 @@ theorem exec_alu {n : Reg} {o : Operand} (h : operand s o = some w) :
     exec t (.alu op false n (num d) o) s = some (s.setR (num d) (alu op (s.r n) w s.flags.c).1).next := by
   simp [exec, h]
 
-theorem alu_fits (st : Start A fixed r m s) (hw : words i = 1) (hl : aluOp op false d a so = some l)
+theorem alu_fits (st : Start A Z r m s) (hw : words i = 1) (hl : aluOp op false d a so = some l)
     (hv : ∀ w, Rep A (eval_shift_op so r.rs) w → Rep A v (alu op (s.x (num a)) w s.flags.c).1) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.IR d) v)), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.IR d) v)), m⟩ := by
   obtain ⟨o, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨w, hw', hr⟩ := operand_rep st.regs.core ho
   have he := exec_alu (t := t) (op := op) (d := d) (n := num a) hw'
   rw [r_num] at he
   exact .reg st (Option.some.inj hl).symm hw he rfl rfl (st.regs.core.setR d (hv w hr))
 
-theorem alu_fits_nf (st : Start A fixed r m s) (hw : words i = 1) (hl : aluOp op false d a so = some l)
+theorem alu_fits_nf (st : Start A Z r m s) (hw : words i = 1) (hl : aluOp op false d a so = some l)
     (hv : ∀ w, Rep A (eval_shift_op so r.rs) w → Rep A v (alu op (s.x (num a)) w s.flags.c).1) :
-    Fits A fixed t i l s ⟨.of (nextinstr_nf (set r.rs (.IR d) v)), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr_nf (set r.rs (.IR d) v)), m⟩ := by
   obtain ⟨o, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨w, hw', hr⟩ := operand_rep st.regs.core ho
   have he := exec_alu (t := t) (op := op) (d := d) (n := num a) hw'
@@ -111,12 +111,12 @@ theorem set_rest {q : Preg} (hq : ∀ c, q ≠ .CR c) (rs₁ rs₂ : Regset) (h 
   · exact h r hr
 
 /-- Arithmetic that sets the flags. -/
-theorem alus_fits (st : Start A fixed r m s) (hw : words i = 1) (hl : aluOp op true d a so = some l)
+theorem alus_fits (st : Start A Z r m s) (hw : words i = 1) (hl : aluOp op true d a so = some l)
     (hop : ∀ x y c, (alu op x y c).2 ≠ none)
     (hv : ∀ w, Rep A (eval_shift_op so r.rs) w → Rep A v (alu op (s.x (num a)) w s.flags.c).1)
     (keep : ∀ q, (∀ c, q ≠ .CR c) → rs' q = r.rs q)
     (hf : ∀ w, Rep A (eval_shift_op so r.rs) w → ∀ f, (alu op (s.x (num a)) w s.flags.c).2 = some f → Match rs' f) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set rs' (.IR d) v)), m⟩ := by
+    Fits A Z t i l s ⟨.of (nextinstr (set rs' (.IR d) v)), m⟩ := by
   obtain ⟨o, ho, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨w, hw', hr⟩ := operand_rep st.regs.core ho
   obtain ⟨f, hf'⟩ := Option.ne_none_iff_exists'.mp (hop (s.x (num a)) w s.flags.c)
@@ -158,15 +158,15 @@ theorem exec_cmp {neg : Bool} {o : Operand} (h : operand s o = some w) :
   rfl
 
 /-- The unary instructions of `lower`, whose result is a function of their operands. -/
-theorem set_fits {x : Inst} (st : Start A fixed r m s) (hw : words i = 1) (hl : l = [always x])
-    (he : exec t x s = some (s.setR (num d) w).next) (hv : Rep A v w) :
-    Fits A fixed t i l s ⟨.of (nextinstr (set r.rs (.IR d) v)), m⟩ :=
-  .reg st hl hw he rfl rfl (st.regs.core.setR d hv)
+theorem set_fits {x : Inst} (st : Start A Z r m s) (hw : words i = 1) (hl : l = [always x])
+    (he : exec t x s = some (s.setR (num d) w).next) (hv : Rep A v w) (hr : Reads Z x s := by exact .none rfl) :
+    Fits A Z t i l s ⟨.of (nextinstr (set r.rs (.IR d) v)), m⟩ :=
+  .reg st hl hw he rfl rfl (st.regs.core.setR d hv) hr
 
-theorem set_fits_nf {x : Inst} (st : Start A fixed r m s) (hw : words i = 1) (hl : l = [always x])
-    (he : exec t x s = some (s.setR (num d) w).next) (hv : Rep A v w) :
-    Fits A fixed t i l s ⟨.of (nextinstr_nf (set r.rs (.IR d) v)), m⟩ :=
-  .reg st hl hw he rfl rfl (st.regs.core.setR d hv).lose
+theorem set_fits_nf {x : Inst} (st : Start A Z r m s) (hw : words i = 1) (hl : l = [always x])
+    (he : exec t x s = some (s.setR (num d) w).next) (hv : Rep A v w) (hr : Reads Z x s := by exact .none rfl) :
+    Fits A Z t i l s ⟨.of (nextinstr_nf (set r.rs (.IR d) v)), m⟩ :=
+  .reg st hl hw he rfl rfl (st.regs.core.setR d hv).lose hr
 
 theorem exec_shiftReg {ty : BitVec 2} {n : Reg} :
     exec t (.alu .mov false n (num d) (.shiftReg (num a) ty (num b))) s =
@@ -198,21 +198,22 @@ theorem perform_do {c : BitVec 4} {x : Inst} (h : holds c s.flags = true) : perf
 /-- One of two instructions with opposite conditions is executed. -/
 theorem either {x y : Inst} {c : Testcond} {s₁ s₂ : MState} (hl : l = [.inst (condition c) x, .inst (opposite c) y])
     (hw : words i = 2) (hx : exec t x s = some s₁) (hy : exec t y s.next = some s₂) (f₁ : s₁.flags = s.flags)
-    (p₁ : s₁.pc = s.pc + 4) (p₂ : s₂.pc = s.pc + 4 + 4) (k₁ : s₁.mem = s.mem) (k₂ : s₂.mem = s.mem) :
-    Run t fixed l s.pc s (if holds (condition c) s.flags then s₁.next else s₂) ∧
+    (p₁ : s₁.pc = s.pc + 4) (p₂ : s₂.pc = s.pc + 4 + 4) (k₁ : s₁.mem = s.mem) (k₂ : s₂.mem = s.mem)
+    (hr₁ : ∀ s, Reads Z x s := by exact fun _ => .none rfl) (hr₂ : ∀ s, Reads Z y s := by exact fun _ => .none rfl) :
+    Run t Z l s.pc s (if holds (condition c) s.flags then s₁.next else s₂) ∧
       (if holds (condition c) s.flags then s₁.next else s₂).pc = s.pc + BitVec.ofNat 32 (4 * words i) ∧
       (if holds (condition c) s.flags then s₁.next else s₂).mem = s.mem := by
   subst hl
   have eight : s.pc + 4 + 4 = s.pc + BitVec.ofNat 32 (4 * words i) := by rw [hw, BitVec.add_assoc]; rfl
   cases h : holds (condition c) s.flags
   · simp only [Bool.false_eq_true, if_false]
-    refine ⟨.two (perform_not h) ((perform_do ?_).trans hy) rfl rfl (condition_ne c).1 (condition_ne c).2 rfl (fun _ _ => rfl)
-      (fun x _ => congrFun k₂ x), by rw [p₂, eight], k₂⟩
+    refine ⟨.two (perform_not h) ((perform_do ?_).trans hy) rfl rfl (condition_ne c).1 (condition_ne c).2 rfl ⟨fun _ _ => rfl, hr₁ _⟩
+      ⟨fun x _ => congrFun k₂ x, hr₂ _⟩, by rw [p₂, eight], k₂⟩
     change holds (opposite c) s.flags = true
     rw [opposite_holds, h]; rfl
   · simp only [if_true]
     refine ⟨.two ((perform_do h).trans hx) (perform_not ?_) rfl rfl (condition_ne c).1 (condition_ne c).2 p₁
-      (fun x _ => congrFun k₁ x) (fun _ _ => rfl), by rw [next_pc, p₁, eight], k₁⟩
+      ⟨fun x _ => congrFun k₁ x, hr₁ _⟩ ⟨fun _ _ => rfl, hr₂ _⟩, by rw [next_pc, p₁, eight], k₁⟩
     rw [f₁, opposite_holds, h]; rfl
 
 end LCC.ARM.A32

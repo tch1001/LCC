@@ -7,21 +7,21 @@ open Expanded (Regs)
 
 attribute [local instance] byteOffsets
 
-variable [Caller] {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ : MState} {l : List Item}
+variable [Caller] {A : Place} {Z : Zones} {T : Address → Prop} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ : MState} {l : List Item}
   {ge : Genv Asm.Fundef} {cfg : Config} {f : Function} {i : Instruction} {v : Val} {w : BitVec 32} {b : Block} {o : Int32} {base : Address}
   {address : Ident → Option Address} {library : Address → Option ExternalFunction} {lbl : Pos} {t : Target} {st' : Expanded.State}
 
 /-- At least one instruction is executed. -/
-def Ran (t : Target) (fixed : Address → Prop) (l : List Item) (base : Address) (s s' : MState) : Prop :=
+def Ran (t : Target) (Z : Zones) (l : List Item) (base : Address) (s s' : MState) : Prop :=
   ∃ k c x s₁, s.pc = base + BitVec.ofNat 32 (4 * k) ∧ l[k]? = some (.inst c x) ∧ c ≠ 15 ∧ perform t c x s = some s₁ ∧
-    (∀ x, fixed x → s₁.mem x = s.mem x) ∧ Run t fixed l base s₁ s'
+    Quiet Z x s s₁ ∧ Run t Z l base s₁ s'
 
 /-- The machine does what the instruction `i` does. Instructions without
     words do nothing, and control moves on. -/
-def Moves (A : Place) (fixed : Address → Prop) (t : Target) (ge : Genv Asm.Fundef) (i : Instruction) (l : List Item) (rs : Regset) (s : MState)
+def Moves (A : Place) (Z : Zones) (t : Target) (ge : Genv Asm.Fundef) (i : Instruction) (l : List Item) (rs : Regset) (s : MState)
     (st : Expanded.State) : Prop :=
-  ∃ s', (Ran t fixed l s.pc s s' ∨ s' = s ∧ words i = 0 ∧ st.regs.rs PC = Val.offset_ptr (rs PC) 1) ∧
-    Start A fixed st.regs st.m s' ∧ PcRel A ge st.regs.rs s'
+  ∃ s', (Ran t Z l s.pc s s' ∨ s' = s ∧ words i = 0 ∧ st.regs.rs PC = Val.offset_ptr (rs PC) 1) ∧
+    Start A Z st.regs st.m s' ∧ PcRel A ge st.regs.rs s'
 
 theorem linked_same {st st₁ : Expanded.State} (hi : branches i = false) : Expanded.linked ge f i st st₁ = st₁ := by
   cases i <;> first | rfl | cases hi
@@ -32,8 +32,8 @@ theorem words_le {c : Code} {n : Nat} (h : c[n]? = some i) : words i ≤ codeWor
   omega
 
 /-- An instruction after which the next one follows. -/
-theorem Fits.moves (h : Fits A fixed t i l s st') (here : Here A fixed address library ge f b o base i rs s)
-    (hpc : st'.regs.rs PC = Val.offset_ptr (rs PC) 1) : Moves A fixed t ge i l rs s st' := by
+theorem Fits.moves (h : Fits A Z t i l s st') (here : Here A T address library ge f b o base i rs s)
+    (hpc : st'.regs.rs PC = Val.offset_ptr (rs PC) 1) : Moves A Z t ge i l rs s st' := by
   obtain ⟨s', run, start, pc⟩ := h
   refine ⟨s', ?_, start, here.step hpc pc⟩
   cases run with
@@ -69,7 +69,7 @@ theorem goto_some {rs : Regset} {st : Asm.State} (h : goto_label f lbl rs m = so
   exact ⟨pos, hp, (Option.some.inj h).symm⟩
 
 /-- Arriving at a label. -/
-theorem Here.goto (here : Here A fixed address library ge f b o base i rs s) {pos : Nat} {a : Address}
+theorem Here.goto (here : Here A T address library ge f b o base i rs s) {pos : Nat} {a : Address}
     (hp : label_pos lbl 0 f.fn_code = some pos) (ha : (env address f base).label lbl = some a) (hs : s'.pc = a) :
     PcRel A ge (set rs' PC (.Vptr b (I32.repr pos))) s' := by
   obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp ha
@@ -93,28 +93,28 @@ theorem Here.goto (here : Here A fixed address library ge f b o base i rs s) {po
     cases hpc'
 
 /-- The program counter, as a register of both, does not matter for the rest. -/
-theorem Start.goto (st : Start A fixed r m s) (v : Val) (a : Address) : Start A fixed ⟨set r.rs PC v, r.odd⟩ m { s with pc := a } :=
+theorem Start.goto (st : Start A Z r m s) (v : Val) (a : Address) : Start A Z ⟨set r.rs PC v, r.odd⟩ m { s with pc := a } :=
   ⟨st.regs.congr rfl (st.regs.core.congr (fun q hq => set_other _ _ _ _ hq) rfl rfl rfl) rfl fun f => by simp [Asm.set], st.mem, st.layout⟩
 
-theorem Start.of (st : Start A fixed r m s) : Start A fixed (.of r.rs) m s := ⟨st.regs.core.of, st.mem, st.layout⟩
+theorem Start.of (st : Start A Z r m s) : Start A Z (.of r.rs) m s := ⟨st.regs.core.of, st.mem, st.layout⟩
 
 /-- One word that is a branch. -/
 theorem Ran.branch {c : BitVec 4} {link : Bool} {d : BitVec 24} (hl : l = [.inst c (.branch link d)]) (hc : c ≠ 15)
-    (h : holds c s.flags = true) : Ran t fixed l s.pc s
+    (h : holds c s.flags = true) : Ran t Z l s.pc s
       { (if link then s.setR 14 (s.pc + 4) else s) with pc := s.pc + 8 + d.signExtend 32 <<< 2 } := by
   subst hl
-  refine ⟨0, _, _, _, by simp, rfl, hc, (perform_do h).trans exec_branch, fun x _ => ?_, .done _⟩
+  refine ⟨0, _, _, _, by simp, rfl, hc, (perform_do h).trans exec_branch, ⟨fun x _ => ?_, .none rfl⟩, .done _⟩
   split <;> rfl
 
-theorem Ran.not {c : BitVec 4} {x : Inst} (hl : l = [.inst c x]) (hc : c ≠ 15) (h : holds c s.flags = false) :
-    Ran t fixed l s.pc s s.next := by
+theorem Ran.not {c : BitVec 4} {x : Inst} (hl : l = [.inst c x]) (hc : c ≠ 15) (h : holds c s.flags = false)
+    (hr : Reads Z x s := by exact .none rfl) : Ran t Z l s.pc s s.next := by
   subst hl
-  exact ⟨0, _, _, _, by simp, rfl, hc, perform_not h, fun x _ => rfl, .done _⟩
+  exact ⟨0, _, _, _, by simp, rfl, hc, perform_not h, ⟨fun x _ => rfl, hr⟩, .done _⟩
 
-theorem cond_moves (st : Start A fixed r m s) (here : Here A fixed address library ge f b o base i r.rs s) (c : Testcond)
+theorem cond_moves (st : Start A Z r m s) (here : Here A T address library ge f b o base i r.rs s) (c : Testcond)
     (hw : words i = 1) (hl : (jumpTo (condition c) false s.pc ((env address f base).label lbl)).bind (fun x => some [x]) = some l)
     {st₁ : Asm.State} (h : (eval_testcond c r.rs).bind (fun t => if t then goto_label f lbl r.rs m else some ⟨nextinstr r.rs, m⟩) = some st₁) :
-    Moves A fixed t ge i l r.rs s ⟨.of st₁.rs, st₁.m⟩ := by
+    Moves A Z t ge i l r.rs s ⟨.of st₁.rs, st₁.m⟩ := by
   obtain ⟨x, hx, hl⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨d, a, rfl, ha, hd⟩ := jumpTo_some hx
   obtain ⟨t', ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -158,11 +158,11 @@ theorem tableTo_get {e : Env} {source : Address} {tbl : List Pos} {l : List Item
       rw [← hj, show 4 * (n+1) = 4 + 4 * n by omega, BitVec.ofNat_add, ← BitVec.add_assoc]
       rfl
 
-theorem table_moves (st : Start A fixed r m s) {q : Ireg} {tbl : List Pos}
-    (here : Here A fixed address library ge f b o base (.Pbtbl q tbl) r.rs s)
+theorem table_moves (st : Start A Z r m s) {q : Ireg} {tbl : List Pos}
+    (here : Here A T address library ge f b o base (.Pbtbl q tbl) r.rs s)
     (hl : lower (env address f base) s.pc (.Pbtbl q tbl) = some l) {st₁ : Asm.State}
     (h : exec_misc cfg ge.symbols f (.Pbtbl q tbl) r.rs m = some st₁) :
-    Moves A fixed t ge (.Pbtbl q tbl) l r.rs s ⟨.of st₁.rs, st₁.m⟩ := by
+    Moves A Z t ge (.Pbtbl q tbl) l r.rs s ⟨.of st₁.rs, st₁.m⟩ := by
   have hl : (tableTo (env address f base) (s.pc + 8) tbl).bind (fun l' => some
     (always (.alu .add false 15 14 (.shift (num q) 0 2)) :: always (.jump false 14) :: l')) = some l := hl
   obtain ⟨l', htbl, hl⟩ := Option.bind_eq_some_iff.mp hl
@@ -208,10 +208,10 @@ theorem table_moves (st : Start A fixed r m s) {q : Ireg} {tbl : List Pos}
       rfl
     rw [exec_branch]
     simp only [Bool.false_eq_true, if_false, this]
-  refine ⟨{ s₁ with pc := a }, .inl ⟨0, _, _, _, by simp, rfl, by decide, perform_always e₁, fun x _ => congrFun m₁ x,
-    .step 1 pc₁ rfl (by decide) (perform_always e₂) (fun _ _ => rfl)
+  refine ⟨{ s₁ with pc := a }, .inl ⟨0, _, _, _, by simp, rfl, by decide, perform_always e₁, ⟨fun x _ => congrFun m₁ x, .none rfl⟩,
+    .step 1 pc₁ rfl (by decide) (perform_always e₂) ⟨fun _ _ => rfl, .none rfl⟩
       (.step (2 + n.toNat) rfl (by simpa [Nat.add_comm 2] using hx) (by decide)
-        (perform_always e₃) (fun _ _ => rfl) (.done _))⟩, ⟨?_, m₁ ▸ st.mem, st.layout⟩, here.goto hp ha rfl⟩
+        (perform_always e₃) ⟨fun _ _ => rfl, .none rfl⟩ (.done _))⟩, ⟨?_, m₁ ▸ st.mem, st.layout⟩, here.goto hp ha rfl⟩
   · exact (core.congr (s' := { s₁ with pc := a }) (fun q hq => set_other _ _ _ _ hq) rfl rfl rfl).of
 
 /-! ## All instructions -/
@@ -221,8 +221,8 @@ theorem exec_jump {link : Bool} {q : Ireg} : exec t (.jump link (num q)) s =
   simp only [exec, num_ne, if_false]
 
 /-- Jumps and calls: the new program counter and the return address. -/
-theorem Start.enter (st : Start A fixed r m s) (link : Bool) {v₁ v₂ : Val} {a : Address} (h₁ : link = true → Rep A v₁ (s.pc + 4)) :
-    Start A fixed ⟨set (if link then set r.rs (.IR .IR14) v₁ else r.rs) PC v₂, r.odd⟩ m
+theorem Start.enter (st : Start A Z r m s) (link : Bool) {v₁ v₂ : Val} {a : Address} (h₁ : link = true → Rep A v₁ (s.pc + 4)) :
+    Start A Z ⟨set (if link then set r.rs (.IR .IR14) v₁ else r.rs) PC v₂, r.odd⟩ m
       { (if link then s.setR 14 (s.pc + 4) else s) with pc := a } := by
   cases link with
   | false => exact st.goto v₂ a
@@ -256,10 +256,10 @@ theorem bind_some {α β : Type} {x : Option α} {k : α → β} {y : β} (h : (
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
   exact ⟨t, ht, (Option.some.inj h).symm⟩
 
-theorem idle_step (st : Start A fixed r m s) (hw : words i = 0) (hl : l = []) (h : st' = ⟨⟨nextinstr r.rs, r.odd⟩, m⟩ ∨ st' = ⟨.of (nextinstr r.rs), m⟩) :
-    Fits A fixed t i l s st' := by
+theorem idle_step (st : Start A Z r m s) (hw : words i = 0) (hl : l = []) (h : st' = ⟨⟨nextinstr r.rs, r.odd⟩, m⟩ ∨ st' = ⟨.of (nextinstr r.rs), m⟩) :
+    Fits A Z t i l s st' := by
   subst hl
-  have next : Start A fixed ⟨nextinstr r.rs, r.odd⟩ m s := st.goto _ s.pc
+  have next : Start A Z ⟨nextinstr r.rs, r.odd⟩ m s := st.goto _ s.pc
   refine ⟨s, .done _, ?_, by rw [hw]; exact (BitVec.add_zero _).symm⟩
   rcases h with rfl | rfl
   · exact next
@@ -279,27 +279,29 @@ theorem exec_call {d : BitVec 24} {a : Address} (link : Bool) (hd : s.pc + 8 + d
   rw [exec_branch, hd]
 
 theorem Ran.one {x : Inst} (hl : l = [always x]) {link : Bool} {a : Address}
-    (h : exec t x s = some { (if link then s.setR 14 (s.pc + 4) else s) with pc := a }) :
-    Ran t fixed l s.pc s { (if link then s.setR 14 (s.pc + 4) else s) with pc := a } := by
+    (h : exec t x s = some { (if link then s.setR 14 (s.pc + 4) else s) with pc := a })
+    (hr : Reads Z x s := by exact .none rfl) :
+    Ran t Z l s.pc s { (if link then s.setR 14 (s.pc + 4) else s) with pc := a } := by
   subst hl
-  refine ⟨0, _, _, _, by simp, rfl, by decide, perform_always h, fun x _ => ?_, .done _⟩
+  refine ⟨0, _, _, _, by simp, rfl, by decide, perform_always h, ⟨fun x _ => ?_, hr⟩, .done _⟩
   split <;> rfl
 
-theorem instruction_step (st : Start A fixed r m s) (little : cfg.big_endian = false)
-    (here : Here A fixed address library ge f b o base i r.rs s) (hl : lower (env address f base) s.pc i = some l)
-    (holds : Holds s.mem s.pc l) (h : Expanded.exec cfg ge.symbols f i ⟨r,m⟩ = some st') :
-    Moves A fixed cfg.target ge i l r.rs s (Expanded.linked ge f i ⟨r,m⟩ st') := by
+theorem instruction_step (st : Start A Z r m s) (little : cfg.big_endian = false)
+    (here : Here A T address library ge f b o base i r.rs s) (sub : ∀ x, T x → Z.readable x) (hl : lower (env address f base) s.pc i = some l)
+    (size : l.length = words i) (holds : Holds s.mem s.pc l) (h : Expanded.exec cfg ge.symbols f i ⟨r,m⟩ = some st') :
+    Moves A Z cfg.target ge i l r.rs s (Expanded.linked ge f i ⟨r,m⟩ st') := by
   have linked : Linked A ge.symbols (env address f base) := here.world.symbol
   by_cases hb : branches i = false
   · rw [linked_same hb]
-    have fits : Fits A fixed cfg.target i l s st' := by
+    have fits : Fits A Z cfg.target i l s st' := by
       cases hm : r.move i with
       | some r' => exact copy_step st hm hl h
       | none =>
         by_cases h₁ : arithmetic i = true
         · exact arithmetic_step st h₁ hl h
         by_cases h₂ : floating i = true
-        · exact floating_step st h₂ hl (by simpa using here.pc_mod 0) holds linked h
+        · exact floating_step st h₂ hl (by simpa using here.pc_mod 0) holds
+            (fun k hk => sub _ (here.text (by omega))) linked h
         by_cases h₃ : memory i = true
         · exact memory_step st little h₃ hl h
         by_cases h₄ : blocks i = true
@@ -349,7 +351,7 @@ theorem instruction_step (st : Start A fixed r m s) (little : cfg.big_endian = f
       have e : (Expanded.linked ge f (.Pbreg q sg) ⟨r,m⟩ ⟨⟨set r.rs PC (r.rs (.IR q)), r.odd⟩, m⟩) =
           ⟨⟨set r.rs PC (Expanded.arrive ge (r.rs (.IR q))), r.odd⟩, m⟩ := by
         simp only [Expanded.linked, set_same, set_twice]
-      refine (show Moves A fixed cfg.target ge _ _ r.rs s (Expanded.linked ge f (.Pbreg q sg) ⟨r,m⟩ ⟨⟨set r.rs PC (r.rs (.IR q)), r.odd⟩, m⟩) from ?_)
+      refine (show Moves A Z cfg.target ge _ _ r.rs s (Expanded.linked ge f (.Pbreg q sg) ⟨r,m⟩ ⟨⟨set r.rs PC (r.rs (.IR q)), r.odd⟩, m⟩) from ?_)
       rw [e]
       exact ⟨_, .inl (.one (link := false) rfl exec_jump), st.goto _ _, here.world.enter (st.regs.core.x q) (by simp [Asm.set]) rfl⟩
     case Pblsymb id sg =>
@@ -361,7 +363,7 @@ theorem instruction_step (st : Start A fixed r m s) (little : cfg.big_endian = f
           ⟨⟨set (set r.rs (.IR .IR14) (Expanded.linkAddress f (r.rs PC))) PC (Expanded.arrive ge (symbol_address ge.symbols id 0)), r.odd⟩, m⟩ := by
         simp only [Expanded.linked, set_link]
         simp [Asm.set]
-      refine (show Moves A fixed cfg.target ge _ _ r.rs s (Expanded.linked ge f (.Pblsymb id sg) ⟨r,m⟩
+      refine (show Moves A Z cfg.target ge _ _ r.rs s (Expanded.linked ge f (.Pblsymb id sg) ⟨r,m⟩
           ⟨⟨set (set r.rs (.IR .IR14) (Val.add (r.rs PC) Vone)) PC (symbol_address ge.symbols id 0), r.odd⟩, m⟩) from ?_)
       rw [e]
       exact ⟨_, .inl (.one (link := true) (Option.some.inj hl).symm (exec_call _ hd)), st.enter true fun _ => here.link rfl,
@@ -374,7 +376,7 @@ theorem instruction_step (st : Start A fixed r m s) (little : cfg.big_endian = f
           ⟨⟨set (set r.rs (.IR .IR14) (Expanded.linkAddress f (r.rs PC))) PC (Expanded.arrive ge (r.rs (.IR q))), r.odd⟩, m⟩ := by
         simp only [Expanded.linked, set_link]
         simp [Asm.set]
-      refine (show Moves A fixed cfg.target ge _ _ r.rs s (Expanded.linked ge f (.Pblreg q sg) ⟨r,m⟩
+      refine (show Moves A Z cfg.target ge _ _ r.rs s (Expanded.linked ge f (.Pblreg q sg) ⟨r,m⟩
           ⟨⟨set (set r.rs (.IR .IR14) (Val.add (r.rs PC) Vone)) PC (r.rs (.IR q)), r.odd⟩, m⟩) from ?_)
       rw [e]
       exact ⟨_, .inl (.one (link := true) rfl exec_jump), st.enter true fun _ => here.link rfl,
