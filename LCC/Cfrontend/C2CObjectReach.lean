@@ -5,6 +5,7 @@
   conflict put two evaluations in no order.
 -/
 import LCC.Cfrontend.C2CObjectExpr
+import LCC.Cfrontend.C2CObjectPrune
 import LCC.Cfrontend.C2CObjectTree
 import LCC.Cparser.ObjectLocal
 
@@ -17,7 +18,15 @@ export Cparser.CSemantics.Objects (Writes Reads)
 variable {m m₁ m₂ : Mem} {σ σ' : Cells} {S : Site} {j : Val.Meminj}
 
 /-- The cells of the blocks that exist. -/
-def Like (m : Mem) (σ : Cells) : Prop := ∀ b o, valid_block m b → σ b o = contents m b o
+def Like (m : Mem) (σ : Cells) : Prop := ∀ b o, valid_block m b → σ b o = view m b o
+
+theorem Like.span (h : Like m σ) {b : Block} {lo hi : Int} {k : PermKind} {p : Permission}
+    (hp : Mem.range_perm m b lo hi k p) : Span σ b lo hi k p := fun o ho => by
+  rw [h b o (Mem.perm_valid_block _ _ _ _ _ (hp o ho))]; exact hp o ho
+
+theorem Like.access (h : Like m σ) {b : Block} {c : MemoryChunk} {o : Int} {p : Permission} (hb : valid_block m b)
+    (hp : Mem.valid_access m c b o p) : Access σ c b o p :=
+  ⟨fun i hi => by rw [h b i hb]; exact hp.1 i hi, hp.2⟩
 
 /-- What a computation from `m` to `m₁` may touch, and what it may modify. -/
 def Rd (m m₁ : Mem) (Z : Log) : Foot := fun b o =>
@@ -75,13 +84,12 @@ theorem Proper.args (hS : Local S) (el : exprlist) (ts : List Ctypes.type) (vs :
     Proper fun σ σ' X W T => DenArgs S j σ el ts vs σ' X W T :=
   ⟨fun h => (h.facts hS).1, fun h => (h.facts hS).2, fun h => h.cong hS⟩
 
-/-- The computation from `m` to `m₁` with the log `Z` has the effect `P`.
-    The effect is known when the site has the permissions of a later
-    memory, and its mark is below the log. -/
+/-- The computation from `m` to `m₁` with the log `Z` has the effect `P`, if
+    the mark of the site is below the log. -/
 structure Reach (S : Site) (m : Mem) (P : Effect) (m₁ : Mem) (Z : Log) : Prop where
-  grows : Grows m m₁
-  same : ∀ b o, valid_block m b → ¬ Writes Z b o → contents m₁ b o = contents m b o
-  effect : Grows m₁ S.base → Low S.mark Z → ∀ σ, Like m σ → ∃ σ' X W, P σ σ' X W (events Z) ∧ Like m₁ σ' ∧
+  next : Pos.le m.nextblock m₁.nextblock
+  same : ∀ b o, valid_block m b → ¬ Writes Z b o → view m₁ b o = view m b o
+  effect : Low S.mark Z → ∀ σ, Like m σ → ∃ σ' X W, P σ σ' X W (events Z) ∧ Like m₁ σ' ∧
     (∀ b o, X b o → Rd m m₁ Z b o) ∧ ∀ b o, W b o → Wr m m₁ Z b o
 
 variable {P Q R : Effect} {X Y Z : Log}
@@ -111,15 +119,25 @@ theorem apart_events (h : apart X Y) : events X = [] ∨ events Y = [] := by
     | bytes => rfl
     | event e => exact absurd ⟨e, ha⟩ hX
 
-theorem Reach.map (h : Reach S m P m₁ Z)
-    (f : Grows m₁ S.base → ∀ σ σ' X W T, P σ σ' X W T → Q σ σ' X W T) : Reach S m Q m₁ Z :=
-  ⟨h.grows, h.same, fun hM hk σ hσ =>
-    let ⟨σ', X, W, hp, hr⟩ := h.effect hM hk σ hσ; ⟨σ', X, W, f hM _ _ _ _ _ hp, hr⟩⟩
+theorem Reach.map (h : Reach S m P m₁ Z) (f : ∀ σ σ' X W T, P σ σ' X W T → Q σ σ' X W T) : Reach S m Q m₁ Z :=
+  ⟨h.next, h.same, fun hk σ hσ =>
+    let ⟨σ', X, W, hp, hr⟩ := h.effect hk σ hσ; ⟨σ', X, W, f _ _ _ _ _ hp, hr⟩⟩
+
+/-- The headers and other bytes that the log `Z` reads, in the blocks of `m`. -/
+def Asked (m : Mem) (Z : Log) : Foot := fun b o => valid_block m b ∧ Reads Z b o
+
+/-- An operator after a computation may look at what the log has. -/
+theorem Reach.ask (h : Reach S m P m₁ Z)
+    (f : ∀ σ σ' X W T, Like m₁ σ' → P σ σ' X W T → Q σ σ' (join X (Asked m₁ Z)) W T) : Reach S m Q m₁ Z :=
+  ⟨h.next, h.same, fun hk σ hσ =>
+    let ⟨σ', _, W, hp, hl, hx, hw⟩ := h.effect hk σ hσ
+    ⟨σ', _, W, f _ _ _ _ _ hl hp, hl, fun b o hb => hb.elim (hx b o) fun hb =>
+      (Classical.em (valid_block m b)).imp (fun hv => ⟨hv, .inl hb.2⟩) fun hv => ⟨hv, hb.1⟩, hw⟩⟩
 
 theorem Reach.log (h : Reach S m P m₁ Z) (hr : ∀ b o, Reads Z b o → Reads Y b o)
     (hw : ∀ b o, Writes Z b o → Writes Y b o) (he : events Z = events Y) : Reach S m P m₁ Y := by
-  refine ⟨h.grows, fun b o hb hn => h.same b o hb (mt (hw b o) hn), fun hM hk σ hσ => ?_⟩
-  obtain ⟨σ', X, W, hp, hl, hx, hw'⟩ := h.effect hM (hk.mono hw) σ hσ
+  refine ⟨h.next, fun b o hb hn => h.same b o hb (mt (hw b o) hn), fun hk σ hσ => ?_⟩
+  obtain ⟨σ', X, W, hp, hl, hx, hw'⟩ := h.effect (hk.mono hw) σ hσ
   refine ⟨σ', X, W, he ▸ hp, hl, fun b o k => ?_, fun b o k => ?_⟩
   · exact (hx b o k).imp_left fun ⟨h, k⟩ => ⟨h, k.imp (hr b o) (hw b o)⟩
   · exact (hw' b o k).imp_left fun ⟨h, k⟩ => ⟨h, hw b o k⟩
@@ -131,7 +149,7 @@ theorem Reach.settle (h : Reach S m P m₁ (X ++ Y)) : Reach S m P m₁ (settle 
 
 /-- Nothing happens. -/
 theorem Reach.idle (h : ∀ σ, P σ σ no no []) : Reach S m P m [] :=
-  ⟨.refl m, fun _ _ _ _ => rfl, fun _ _ σ hσ =>
+  ⟨Pos.le_refl _, fun _ _ _ _ => rfl, fun _ σ hσ =>
     ⟨σ, no, no, h σ, hσ, fun _ _ h => h.elim, fun _ _ h => h.elim⟩⟩
 
 private theorem step_rd (h₁ : Pos.le m.nextblock m₁.nextblock) (h₂ : Pos.le m₁.nextblock m₂.nextblock)
@@ -161,48 +179,77 @@ private theorem step_wr (h₁ : Pos.le m.nextblock m₁.nextblock) (h₂ : Pos.l
     · exact .inr ⟨fun h => hn (Pos.lt_le_trans h h₁), hv⟩
 
 theorem Reach.same_seq (ha : Reach S m P m₁ X) (hb : Reach S m₁ Q m₂ Y) (b : Block) (o : Int)
-    (hv : valid_block m b) (hn : ¬ Writes (X ++ Y) b o) : contents m₂ b o = contents m b o :=
-  (hb.same b o (ha.grows.valid hv) (mt (Writes.append.mpr ∘ .inr) hn)).trans
+    (hv : valid_block m b) (hn : ¬ Writes (X ++ Y) b o) : view m₂ b o = view m b o :=
+  (hb.same b o (Pos.lt_le_trans hv ha.next) (mt (Writes.append.mpr ∘ .inr) hn)).trans
     (ha.same b o hv (mt (Writes.append.mpr ∘ .inl) hn))
 
-/-- One computation after the other. -/
-theorem Reach.seq (ha : Reach S m P m₁ X) (hb : Reach S m₁ Q m₂ Y)
-    (f : Grows m₂ S.base → ∀ σ σ₁ σ₂ A B C D T U, P σ σ₁ A B T → Q σ₁ σ₂ C D U → Split S B D →
-      R σ σ₂ (join A C) (join B D) (T ++ U)) : Reach S m R m₂ (X ++ Y) := by
-  refine ⟨ha.grows.trans hb.grows, ha.same_seq hb, fun hM hk σ hσ => ?_⟩
-  obtain ⟨σ₁, A, B, hp, hl, hA, hB⟩ := ha.effect (hb.grows.trans hM) hk.left σ hσ
-  obtain ⟨σ₂, C, D, hq, hl₂, hC, hD⟩ := hb.effect hM hk.right σ₁ hl
-  refine ⟨σ₂, _, _, events_append .. ▸ f hM _ _ _ _ _ _ _ _ _ hp hq ?_, hl₂, step_rd ha.grows.next hb.grows.next hA hC,
-    step_wr ha.grows.next hb.grows.next hB hD⟩
+/-- One computation after the other, with the memory between them. -/
+def Then (m₁ : Mem) (P Q : Effect) : Effect := fun σ σ₂ X W T => ∃ σ₁ A B C D T₁ T₂, Like m₁ σ₁ ∧ P σ σ₁ A B T₁ ∧
+  Q σ₁ σ₂ C D T₂ ∧ Split S B D ∧ X = join A C ∧ W = join B D ∧ T = T₁ ++ T₂
+
+theorem Reach.then (ha : Reach S m P m₁ X) (hb : Reach S m₁ Q m₂ Y) :
+    Reach S m (Then (S := S) m₁ P Q) m₂ (X ++ Y) := by
+  refine ⟨Pos.le_trans ha.next hb.next, ha.same_seq hb, fun hk σ hσ => ?_⟩
+  obtain ⟨σ₁, A, B, hp, hl, hA, hB⟩ := ha.effect hk.left σ hσ
+  obtain ⟨σ₂, C, D, hq, hl₂, hC, hD⟩ := hb.effect hk.right σ₁ hl
+  refine ⟨σ₂, _, _, ⟨σ₁, A, B, C, D, _, _, hl, hp, hq, ?_, rfl, rfl, events_append ..⟩, hl₂,
+    step_rd ha.next hb.next hA hC, step_wr ha.next hb.next hB hD⟩
   exact fun b h k => (hk.right.new (hD b _ k)).1 (hk.left.new (hB b _ h)).2
+
+theorem Reach.seq (ha : Reach S m P m₁ X) (hb : Reach S m₁ Q m₂ Y)
+    (f : ∀ σ σ₁ σ₂ A B C D T U, Like m₁ σ₁ → P σ σ₁ A B T → Q σ₁ σ₂ C D U → Split S B D →
+      R σ σ₂ (join A C) (join B D) (T ++ U)) : Reach S m R m₂ (X ++ Y) :=
+  (ha.then hb).map fun _ _ _ _ _ ⟨_, _, _, _, _, _, _, hl, hp, hq, hs, hx, hw, ht⟩ =>
+    hx ▸ hw ▸ ht ▸ f _ _ _ _ _ _ _ _ _ hl hp hq hs
 
 /-- What a computation with the log `X` leaves of the memory `m`. -/
 structure Past (m m₁ : Mem) (X : Log) : Prop where
-  grows : Grows m m₁
-  same : ∀ b o, valid_block m b → ¬ Writes X b o → contents m₁ b o = contents m b o
+  next : Pos.le m.nextblock m₁.nextblock
+  same : ∀ b o, valid_block m b → ¬ Writes X b o → view m₁ b o = view m b o
 
-theorem Reach.past (h : Reach S m P m₁ X) : Past m m₁ X := ⟨h.grows, h.same⟩
+theorem Reach.past (h : Reach S m P m₁ X) : Past m m₁ X := ⟨h.next, h.same⟩
+
+theorem Past.valid {b : Block} (h : Past m m₁ X) (hb : valid_block m b) : valid_block m₁ b :=
+  Pos.lt_le_trans hb h.next
+
+theorem _root_.LCC.Mem.Rest.past (r : Mem.Rest (-margin) m.nextblock (Writes X) m m₁) : Past m m₁ X where
+  next := r.next
+  same b o hb hn := by
+    have h₁ := r.contents b o hb hn
+    have h₂ := r.byte b o hb hn
+    simp only [view, contents, h₁, h₂]
+    split
+    · subst o; rw [r.block b hb hn]
+    · rfl
+
+/-- What a local computation leaves of the old memory. -/
+theorem local_past {α : Type} {c : Mem → Option (Out α)} {a : α} {calm : Calm}
+    (hc : Cparser.CSemantics.Objects.Local c calm) (h : c m = some (a, m₁, Z)) : Past m m₁ Z :=
+  ((hc _ _ _ _ h).2.2.1 _ (Pos.le_refl _)).past
 
 /-- The log `Y` has nothing about the blocks that `m₁` has more than `m`. -/
 def Unseen (m m₁ : Mem) (Y : Log) : Prop :=
   ∀ b o, ¬ valid_block m b → valid_block m₁ b → ¬ Reads Y b o ∧ ¬ Writes Y b o
 
+/-- Two effects in no order. -/
+def Both (P Q : Effect) : Effect := fun σ τ X W T => ∃ σ₁ σ₂ A B C D T₁ T₂, P σ σ₁ A B T₁ ∧
+  Q σ σ₂ C D T₂ ∧ Apart A B C D T₁ T₂ ∧ τ = merge B σ₁ σ₂ ∧ X = join A C ∧ W = join B D ∧ T = T₁ ++ T₂
+
 /-- Two computations without a conflict have no order. The second one does
     not know the blocks that the first one creates. -/
-theorem Reach.pair (hP : Proper P) (hQ : Proper Q)
-    (ha : Reach S m P m₁ X) (hb : Reach S m₁ Q m₂ Y) (hap : apart X Y) (hu : Unseen m m₁ Y)
-    (f : Grows m₂ S.base → ∀ σ σ₁ σ₂ A B C D T U, P σ σ₁ A B T → Q σ σ₂ C D U → Apart A B C D T U →
-      R σ (merge B σ₁ σ₂) (join A C) (join B D) (T ++ U)) : Reach S m R m₂ (X ++ Y) := by
-  refine ⟨ha.grows.trans hb.grows, ha.same_seq hb, fun hM hk σ hσ => ?_⟩
-  obtain ⟨σ₁, A, B, hp, hl, hA, hB⟩ := ha.effect (hb.grows.trans hM) hk.left σ hσ
-  obtain ⟨σ₂, C, D, hq, hl₂, hC, hD⟩ := hb.effect hM hk.right σ₁ hl
+theorem Reach.both (hP : Proper P) (hQ : Proper Q)
+    (ha : Reach S m P m₁ X) (hb : Reach S m₁ Q m₂ Y) (hap : apart X Y) (hu : Unseen m m₁ Y) :
+    Reach S m (Both P Q) m₂ (X ++ Y) := by
+  refine ⟨Pos.le_trans ha.next hb.next, ha.same_seq hb, fun hk σ hσ => ?_⟩
+  obtain ⟨σ₁, A, B, hp, hl, hA, hB⟩ := ha.effect hk.left σ hσ
+  obtain ⟨σ₂, C, D, hq, hl₂, hC, hD⟩ := hb.effect hk.right σ₁ hl
   have hApart : Apart A B C D (events X) (events Y) := by
     refine ⟨?_, ?_, apart_events hap⟩
     · intro b o h k
       have h₁ := (apart_bytes hap (b := b) (o := o)).1
       rcases hB b o h with ⟨hv, h⟩ | ⟨hn, hv⟩ <;> rcases hC b o k with ⟨_, k⟩ | ⟨hn', _⟩
       · tauto
-      · exact hn' (ha.grows.valid hv)
+      · exact hn' (Pos.lt_le_trans hv ha.next)
       · have := hu b o hn hv; tauto
       · exact hn' hv
     · intro b o k h
@@ -210,7 +257,7 @@ theorem Reach.pair (hP : Proper P) (hQ : Proper Q)
       have h₂ := (apart_bytes hap (b := b) (o := o)).2
       rcases hA b o h with ⟨hv, h⟩ | ⟨hn, hv⟩ <;> rcases hD b o k with ⟨_, k⟩ | ⟨hn', _⟩
       · tauto
-      · exact hn' (ha.grows.valid hv)
+      · exact hn' (Pos.lt_le_trans hv ha.next)
       · exact (hu b o hn hv).2 k
       · exact hn' hv
   have hq' : Q σ (merge D σ₂ σ) C D (events Y) :=
@@ -223,26 +270,16 @@ theorem Reach.pair (hP : Proper P) (hQ : Proper Q)
     have h₄ := hQ.sub hq b o
     unfold merge
     grind
-  refine ⟨_, _, _, events_append .. ▸ f hM _ _ _ _ _ _ _ _ _ hp hq' hApart, by rw [he]; exact hl₂,
-    step_rd ha.grows.next hb.grows.next hA hC, step_wr ha.grows.next hb.grows.next hB hD⟩
-
-/-- Two effects in no order. -/
-def Both (P Q : Effect) : Effect := fun σ τ X W T => ∃ σ₁ σ₂ A B C D T₁ T₂, P σ σ₁ A B T₁ ∧
-  Q σ σ₂ C D T₂ ∧ Apart A B C D T₁ T₂ ∧ τ = merge B σ₁ σ₂ ∧ X = join A C ∧ W = join B D ∧ T = T₁ ++ T₂
-
-theorem Reach.both (hP : Proper P) (hQ : Proper Q)
-    (ha : Reach S m P m₁ X) (hb : Reach S m₁ Q m₂ Y) (hap : apart X Y) (hu : Unseen m m₁ Y) :
-    Reach S m (Both P Q) m₂ (X ++ Y) :=
-  ha.pair hP hQ hb hap hu fun _ _ _ _ _ _ _ _ _ _ h₁ h₂ h₃ =>
-    ⟨_, _, _, _, _, _, _, _, h₁, h₂, h₃, rfl, rfl, rfl, rfl⟩
+  exact ⟨σ₂, _, _, ⟨σ₁, _, A, B, C, D, _, _, hp, hq', hApart, he.symm, rfl, rfl, events_append ..⟩, hl₂,
+    step_rd ha.next hb.next hA hC, step_wr ha.next hb.next hB hD⟩
 
 /-! ## Loads and stores -/
 
 variable {K : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val}
 
 theorem fetch_place (h : fetch K t m (.place b o) = some (v, Y)) :
-    Reach S m (fun σ σ' X W T => σ' = σ ∧ W = no ∧ T = [] ∧ Fetch S.base t σ b o .Full v X) m Y := by
-  refine ⟨.refl m, fun _ _ _ _ => rfl, fun hM _ σ hσ => ?_⟩
+    Reach S m (fun σ σ' X W T => σ' = σ ∧ W = no ∧ T = [] ∧ Fetch t σ b o .Full v X) m Y := by
+  refine ⟨Pos.le_refl _, fun _ _ _ _ => rfl, fun _ σ hσ => ?_⟩
   unfold fetch at h
   dsimp only at h
   split at h
@@ -258,12 +295,12 @@ theorem fetch_place (h : fetch K t m (.place b o) = some (v, Y)) :
     split at hl <;> try contradiction
     rename_i ha
     cases hl
-    have ha' := hM.valid_access ha
     have hb : valid_block m b :=
       Mem.valid_access_valid_block _ _ _ _ (Mem.valid_access_implies _ _ _ _ _ _ ha (by constructor))
+    have ha' := hσ.access hb ha
     refine ⟨σ, range b (POfs.unsigned o) (size_chunk chunk), no, ⟨rfl, rfl, rfl, ?_⟩, hσ, ?_, fun _ _ h => h.elim⟩
     · have := Fetch.value (σ := σ) chunk hmode hle ha'
-      rw [bytes_congr (d := contents m b) fun i _ _ => hσ b i hb] at this
+      rw [bytes_congr (c := data σ b) (d := contents m b) fun i _ _ => congrArg Cell.val (hσ b i hb)] at this
       rwa [getN_bytes]
     · rintro c i ⟨rfl, hc⟩
       exact .inl ⟨hb, .inl (Reads.span.mpr ⟨rfl, hc⟩)⟩
@@ -277,12 +314,11 @@ theorem fetch_place (h : fetch K t m (.place b o) = some (v, Y)) :
 
 theorem assign_place (he : S.env = K.env)
     (h : assign K t b o v m = some ((), m₁, Z)) :
-    Reach S m (fun σ σ' X W T => Store S.base S.env t σ b o .Full v v σ' X W ∧ T = []) m₁ Z := by
+    Reach S m (fun σ σ' X W T => Store S.env t σ b o .Full v v σ' X W ∧ T = []) m₁ Z := by
   obtain ⟨hn, hacc⟩ := assign_keeps h
-  have hg : Grows m m₁ := .of_access hn hacc
-  refine ⟨hg, fun b' i hb' hn' => (assign_local.frame h (Pos.le_refl _)).contents b' i hb' hn', fun hM _ σ hσ => ?_⟩
+  have hp : Past m m₁ Z := local_past (calm := {}) assign_local h
+  refine ⟨hp.next, hp.same, fun _ σ hσ => ?_⟩
   have valid : ∀ {c}, valid_block m₁ c → valid_block m c := fun h => by unfold Mem.valid_block at *; rwa [← hn]
-  have hM := hg.trans hM
   unfold assign at h
   dsimp only at h
   split at h
@@ -296,13 +332,11 @@ theorem assign_place (he : S.env = K.env)
     have ha := Mem.store_valid_access_3 _ _ _ _ _ _ hs
     have hb : valid_block m b :=
       Mem.valid_access_valid_block _ _ _ _ (Mem.valid_access_implies _ _ _ _ _ _ ha (by constructor))
-    refine ⟨_, _, _, ⟨.value chunk v hmode hle (hM.valid_access ha), rfl⟩, ?_, ?_, ?_⟩
+    refine ⟨_, _, _, ⟨.value chunk v hmode hle (hσ.access hb ha), rfl⟩, ?_, ?_, ?_⟩
     · intro c i hc
-      rw [store_contents hs]
+      rw [store_view hs]
       simp only [put]
-      split
-      · rfl
-      · exact hσ c i (valid hc)
+      rw [hσ c i (valid hc)]
     · exact fun c i hc => .inl ⟨hc.1 ▸ hb, .inr (Writes.span.mpr ⟨hc.1.symm, hc.2⟩)⟩
     · exact fun c i hc => .inl ⟨hc.1 ▸ hb, Writes.span.mpr ⟨hc.1.symm, hc.2⟩⟩
   · rename_i hmode
@@ -328,22 +362,20 @@ theorem assign_place (he : S.env = K.env)
         have := Mem.storebytes_range_perm _ _ _ _ _ hs
         rwa [getN_bytes, bytes_length, Int.toNat_of_nonneg hpos] at this
       refine ⟨_, _, _, ⟨.copy c q hmode (by rw [he]; exact hv.1) (by rw [he]; exact hv.2.1) ?_
-        (hM.range hr') (hM.range hw'), rfl⟩, ?_, ?_, ?_⟩
+        (hσ.span hr') (hσ.span hw'), rfl⟩, ?_, ?_, ?_⟩
       · have := hv.2.2
         simp only [separate, Bool.or_eq_true, bne_iff_ne, beq_iff_eq, decide_eq_true_eq] at this
         tauto
       · intro d i hd
-        rw [storebytes_contents hs, getN_bytes]
-        have hsame : bytes (sizeof S.env t).toNat (POfs.unsigned q) (σ c) =
+        rw [storebytes_view hs, getN_bytes]
+        have hsame : bytes (sizeof S.env t).toNat (POfs.unsigned q) (data σ c) =
             bytes (sizeof S.env t).toNat (POfs.unsigned q) (contents m c) := by
-          refine bytes_congr fun i h₁ h₂ => hσ c i ?_
+          refine bytes_congr fun i h₁ h₂ => congrArg Cell.val (hσ c i ?_)
           exact Mem.perm_valid_block _ _ _ _ _ (hr' i ⟨h₁, by omega⟩)
         rw [hsame]
-        change _ = put (contents m) b _ (bytes _ _ (contents m c)) d i
+        change _ = put (view m) b _ (bytes _ _ (contents m c)) d i
         simp only [put]
-        split
-        · rfl
-        · exact hσ d i (valid hd)
+        rw [hσ d i (valid hd)]
       · rw [hsize]
         rintro d i (⟨rfl, h₁, h₂⟩ | ⟨rfl, h₁, h₂⟩)
         · exact .inl ⟨Mem.perm_valid_block _ _ _ _ _ (hr' i ⟨h₁, h₂⟩),
@@ -398,13 +430,13 @@ theorem carrier_reach {sz : intsize} {c : Int32} (h : carrier m b o sz = some c)
     Mem.valid_access_valid_block _ _ _ _ (Mem.valid_access_implies _ _ _ _ _ _ ha (by constructor))
   refine ⟨hle, ha, hb, fun σ hσ => ?_⟩
   unfold Carries
-  rw [bytes_congr (d := contents m b) fun i _ _ => hσ b i hb]
+  rw [bytes_congr (c := data σ b) (d := contents m b) fun i _ _ => congrArg Cell.val (hσ b i hb)]
   rw [getN_bytes] at hl
   exact Option.some.inj hl
 
 theorem fetch_item {i : Item} {f : bitfield} (hi : spot i = some (b, o, f))
     (h : fetch K t m i = some (v, Y)) :
-    Reach S m (fun σ σ' X W T => σ' = σ ∧ W = no ∧ T = [] ∧ Fetch S.base t σ b o f v X) m Y := by
+    Reach S m (fun σ σ' X W T => σ' = σ ∧ W = no ∧ T = [] ∧ Fetch t σ b o f v X) m Y := by
   cases i <;> cases hi
   · exact fetch_place h
   · rename_i sz sg pos width
@@ -415,24 +447,23 @@ theorem fetch_item {i : Item} {f : bitfield} (hi : spot i = some (b, o, f))
     cases h
     have hg : t = memberType sz sg width ∧ fits sz pos width = true := by simpa [guard] using hg
     obtain ⟨h₁, h₂, hb, h₃⟩ := carrier_reach hc
-    refine ⟨.refl m, fun _ _ _ _ => rfl, fun hM _ σ hσ => ⟨σ, _, no, ⟨rfl, rfl, rfl,
-      .bits (Typed.bits (pos := pos) hg.1 hg.2) h₁ (hM.valid_access h₂) (h₃ σ hσ)⟩, hσ, ?_, fun _ _ h => h.elim⟩⟩
+    refine ⟨Pos.le_refl _, fun _ _ _ _ => rfl, fun _ σ hσ => ⟨σ, _, no, ⟨rfl, rfl, rfl,
+      .bits (Typed.bits (pos := pos) hg.1 hg.2) h₁ (hσ.access hb h₂) (h₃ σ hσ)⟩, hσ, ?_, fun _ _ h => h.elim⟩⟩
     rintro d i ⟨rfl, hd⟩
     exact .inl ⟨hb, .inl (Reads.span.mpr ⟨rfl, hd⟩)⟩
 
 theorem store_item {i : Item} {f : bitfield} {w : Val} (hi : spot i = some (b, o, f)) (ht : Typed t f)
     (he : S.env = K.env) (h : store K t i v m = some (w, m₁, Z)) :
-    Reach S m (fun σ σ' X W T => Store S.base S.env t σ b o f v w σ' X W ∧ T = []) m₁ Z := by
+    Reach S m (fun σ σ' X W T => Store S.env t σ b o f v w σ' X W ∧ T = []) m₁ Z := by
   cases i <;> cases hi
   · obtain ⟨⟨⟨⟩, m₂, Z'⟩, hm, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     exact assign_place he hm
   · rename_i sz sg pos width
     obtain ⟨hn, hacc⟩ := store_keeps h
-    have hg : Grows m m₁ := .of_access hn hacc
-    refine ⟨hg, fun b' i hb' hn' => (store_local.frame h (Pos.le_refl _)).contents b' i hb' hn', fun hM _ σ hσ => ?_⟩
+    have hp : Past m m₁ Z := local_past (calm := {}) store_local h
+    refine ⟨hp.next, hp.same, fun _ σ hσ => ?_⟩
     have valid : ∀ {c}, valid_block m₁ c → valid_block m c := fun h => by unfold Mem.valid_block at *; rwa [← hn]
-    have hM := hg.trans hM
     unfold store at h
     dsimp only at h
     split at h <;> try contradiction
@@ -444,87 +475,85 @@ theorem store_item {i : Item} {f : bitfield} {w : Val} (hi : spot i = some (b, o
     obtain ⟨h₁, _, hb, h₃⟩ := carrier_reach hc
     simp only [Mem.storev, if_pos h₁] at hs
     have ha := Mem.store_valid_access_3 _ _ _ _ _ _ hs
-    refine ⟨_, _, _, ⟨.bits (ht.bits hg) h₁ (hM.valid_access ha) (h₃ σ hσ), rfl⟩, ?_, ?_, ?_⟩
+    refine ⟨_, _, _, ⟨.bits (ht.bits hg) h₁ (hσ.access hb ha) (h₃ σ hσ), rfl⟩, ?_, ?_, ?_⟩
     · intro c i hc
-      rw [store_contents hs]
+      rw [store_view hs]
       simp only [put]
-      split
-      · rfl
-      · exact hσ c i (valid hc)
+      rw [hσ c i (valid hc)]
     · exact fun c i hc => .inl ⟨hc.1 ▸ hb, .inl (Reads.append.mpr (.inl (Reads.span.mpr ⟨hc.1.symm, hc.2⟩)))⟩
     · exact fun c i hc => .inl ⟨hc.1 ▸ hb, Writes.append.mpr (.inr (Writes.span.mpr ⟨hc.1.symm, hc.2⟩))⟩
 
-/-! ## Operators in a memory with more blocks -/
+/-! ## Operators
+
+The typed semantics applies an operator in the memory `m`, and the log `Z` has
+the pointers that the operator looks at. The result is the same in all
+memories in which these pointers are valid. -/
 
 section
-variable {m M : Mem} (h : ∀ b o, Mem.valid_pointer m b o = true → Mem.valid_pointer M b o = true)
-include h
+variable {L : Foot} {v w u : Val} {s : Ctypes.type} {m' : Mem}
 
-theorem weak_grow {b : Block} {o : Int} (hw : Mem.weak_valid_pointer m b o = true) :
-    Mem.weak_valid_pointer M b o = true := by
-  rw [Mem.weak_valid_pointer_spec] at hw ⊢
-  exact hw.imp (h _ _) (h _ _)
+/-- The part of the typed memory whose pointers `Z` has looked at. -/
+noncomputable def look (Z : Log) (m : Mem) : Mem := Mem.prune (fun b o => Reads Z b (-margin) ∧ o = -margin) m
 
-theorem cast_grow {v r : Val} {s t : Ctypes.type} (hs : sem_cast v s t m = some r) : sem_cast v s t M = some r := by
-  cases v with
-  | Vptr b o =>
-    revert hs
-    cases hw : Mem.weak_valid_pointer m b (POfs.unsigned o) with
-    | true =>
-      have hW := weak_grow h hw
-      unfold sem_cast
-      cases classify_cast s t <;> simp only [hw, hW] <;> exact id
-    | false =>
-      unfold sem_cast
-      cases classify_cast s t <;> simp only [hw] <;> first | exact id | (split <;> simp)
-  | _ => rw [← hs]; unfold sem_cast; cases classify_cast s t <;> rfl
+theorem look_seen (Z : Log) (m : Mem) : Seen Z m (look Z m) := fun b h =>
+  (Mem.prune_agree _ m).block b ⟨h, rfl⟩
 
-theorem bool_grow {v : Val} {t : Ctypes.type} {c : Bool} (hs : bool_val v t m = some c) : bool_val v t M = some c := by
-  cases v with
-  | Vptr b o =>
-    revert hs
-    cases hw : Mem.weak_valid_pointer m b (POfs.unsigned o) with
-    | true =>
-      have hW := weak_grow h hw
-      unfold bool_val
-      cases classify_bool t <;> simp only [hw, hW] <;> exact id
-    | false =>
-      unfold bool_val
-      cases classify_bool t <;> simp only [hw] <;> first | exact id | (split <;> simp)
-  | _ => rw [← hs]; unfold bool_val; cases classify_bool t <;> rfl
+structure Tells (m : Mem) (Z : Log) (σ : Cells) (L : Foot) : Prop where
+  cells : ∀ b, valid_block m b → Reads Z b (-margin) → L b (-margin) ∧ σ b (-margin) = view m b (-margin)
 
-theorem unary_grow {op : unary_operation} {v r : Val} {t : Ctypes.type} (hs : sem_unary_operation op v t m = some r) :
-    sem_unary_operation op v t M = some r := by
-  cases op with
-  | Onotbool =>
-    simp only [sem_unary_operation, sem_notbool, Option.map_eq_some_iff] at hs ⊢
-    obtain ⟨c, hc, hr⟩ := hs
-    exact ⟨c, bool_grow h hc, hr⟩
-  | _ => exact hs
+theorem Tells.valid (h : Tells m Z σ L) (k : Knows j σ L m') {b c : Block} {d : Int} {o : Int} (hj : j b = some (c, d))
+    (hp : Mem.valid_pointer (look Z m) b o = true) : d = 0 ∧ Mem.valid_pointer m' c o = true := by
+  cases k.ren.delta hj
+  obtain ⟨hF, hp⟩ := Mem.prune_perm.mp ((Mem.valid_pointer_nonempty_perm _ _ _).mp hp)
+  have hR : Reads Z b (-margin) := hF.elim (·.1) (·.1)
+  obtain ⟨hL, he⟩ := h.cells b (Mem.perm_valid_block _ _ _ _ _ hp) hR
+  refine ⟨rfl, (Mem.valid_pointer_nonempty_perm _ _ _).mpr (k.perm hL hj ?_)⟩
+  rw [he]; simpa [view, Mem.perm] using hp
 
-theorem cmp_ptr_grow {c : Comparison} {v w r : Val} (hs : cmp_ptr m c v w = some r) : cmp_ptr M c v w = some r := by
-  simp only [cmp_ptr, Archi.ptr64, if_true, Option.map_eq_some_iff] at hs ⊢
-  obtain ⟨b, hb, hr⟩ := hs
-  exact ⟨b, Val.cmplu_bool_lessdef _ _ _ _ _ _ _ _ h (.lessdef_refl _) (.lessdef_refl _) hb, hr⟩
+theorem Tells.weak (h : Tells m Z σ L) (k : Knows j σ L m') (b : Block) (o : Ptrofs) (c : Block) (d : Int)
+    (hj : j b = some (c, d)) (hp : Mem.weak_valid_pointer (look Z m) b (POfs.unsigned o) = true) :
+    Mem.weak_valid_pointer m' c (POfs.unsigned (POfs.add o (POfs.repr d))) = true := by
+  cases k.ren.delta hj
+  rw [show POfs.add o (POfs.repr 0) = o by simp [POfs.add, POfs.repr, I64.add, I64.repr]]
+  rw [Mem.weak_valid_pointer_spec] at hp ⊢
+  exact hp.imp (fun hp => (h.valid k hj hp).2) fun hp => (h.valid k hj hp).2
 
-theorem binarith_grow {f₁ f₂ f₃ f₄} {v w r : Val} {s t : Ctypes.type}
-    (hs : sem_binarith f₁ f₂ f₃ f₄ v s w t m = some r) : sem_binarith f₁ f₂ f₃ f₄ v s w t M = some r := by
-  unfold sem_binarith at hs ⊢
-  obtain ⟨x, hx, hs⟩ := Option.bind_eq_some_iff.mp hs
-  obtain ⟨y, hy, hs⟩ := Option.bind_eq_some_iff.mp hs
-  exact Option.bind_eq_some_iff.mpr ⟨x, cast_grow h hx, Option.bind_eq_some_iff.mpr ⟨y, cast_grow h hy, hs⟩⟩
+theorem Tells.strong (h : Tells m Z σ L) (k : Knows j σ L m') (b : Block) (o : Ptrofs) (c : Block) (d : Int)
+    (hj : j b = some (c, d)) (hp : Mem.valid_pointer (look Z m) b (POfs.unsigned o) = true) :
+    Mem.valid_pointer m' c (POfs.unsigned (POfs.add o (POfs.repr d))) = true := by
+  cases k.ren.delta hj
+  rw [show POfs.add o (POfs.repr 0) = o by simp [POfs.add, POfs.repr, I64.add, I64.repr]]
+  exact (h.valid k hj hp).2
 
-theorem binary_grow {ce : composite_env} {op : binary_operation} {v w r : Val} {s t : Ctypes.type}
-    (hs : sem_binary_operation ce op v s w t m = some r) : sem_binary_operation ce op v s w t M = some r := by
-  cases op <;> simp only [sem_binary_operation, sem_add, sem_sub, sem_mul, sem_div, sem_mod, sem_and, sem_or, sem_xor,
-    sem_cmp] at hs ⊢ <;> first
-    | exact hs
-    | exact binarith_grow h hs
-    | (split at hs <;> first
-        | exact hs
-        | exact binarith_grow h hs
-        | exact cmp_ptr_grow h hs
-        | (split at hs <;> first | exact hs | exact cmp_ptr_grow h hs))
+/-- An operator that has the same result in all memories, or in all that agree on what it looks at. -/
+theorem Tells.casts (h : Tells m Z σ L) (hf : ∀ M, Seen Z m M → sem_cast v s t M = sem_cast v s t m)
+    (hs : sem_cast v s t m = some w) : Casts σ L v s t w := fun k hv =>
+  sem_cast_inj _ _ _ (h.weak k) _ _ _ _ _ ((hf _ (look_seen Z m)).trans hs) hv
+
+theorem Tells.truth (h : Tells m Z σ L) (hv : Looked t v Z) {c : Bool} (hs : bool_val v t m = some c) :
+    Truth σ L v t c := fun k hi =>
+  bool_val_inj _ _ _ (h.weak k) _ _ _ _ ((bool_looked hv (look_seen Z m)).trans hs) hi
+
+theorem Tells.unary (h : Tells m Z σ L) (hv : Looked t v Z) {op : unary_operation}
+    (hs : sem_unary_operation op v t m = some w) : Unary σ L op v t w := fun k hi =>
+  sem_unary_operation_inj _ _ _ (h.weak k) _ _ _ _ _ ((unary_looked hv op (look_seen Z m)).trans hs) hi
+
+theorem Tells.binary (h : Tells m Z σ L) {ce : composite_env} {op : binary_operation}
+    (hf : ∀ M, Seen Z m M → sem_binary_operation ce op v s w t M = sem_binary_operation ce op v s w t m)
+    (hs : sem_binary_operation ce op v s w t m = some u) : Binary σ L ce op v s w t u := by
+  intro j m' v' w' k hv hw
+  refine sem_binary_operation_inj j _ _ (h.strong k) (h.weak k) ?_ ?_ _ _ _ _ _ _ _ _ _
+    ((hf _ (look_seen Z m)).trans hs) hv hw
+  · intro b ofs c d hj _
+    cases k.ren.delta hj
+    have := I64.unsigned_range_2 ofs
+    have hz : POfs.unsigned (POfs.repr 0) = 0 := rfl
+    rw [hz, Int.add_zero]
+    exact this
+  · intro b₁ o₁ b₂ o₂ c₁ d₁ c₂ d₂ hne _ _ h₁ h₂
+    refine .inl fun he => hne ?_
+    subst he
+    exact k.ren.inj h₁ h₂
 
 end
 
