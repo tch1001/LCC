@@ -304,6 +304,8 @@ theorem executable_resize (h : transf_c_executable syms size p check = .ok f) (a
   let ⟨q, lowered, h⟩ := bind_ok.mp h
   bind_ok.mpr ⟨q, lowered, linear_resize h al started⟩
 
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
 /-- The behaviors of a process do not depend on the addresses of symbols,
     which are only for the reader of its events. -/
 theorem running_symbols {zones : Zones} {symbols symbols' : Senv.T} {b : ProgramBehavior}
