@@ -98,17 +98,22 @@ theorem Moves.of_steps {gate : Word → Prop} {stop} : ∀ {pcs : List Word} {ch
 
 /-! ## The contract -/
 
+/-- An address in one of these regions, each with an address and a size.
+    They are the blocks which `malloc` has made and which are still in use. -/
+def Held (H : List (Nat × Nat)) (a : Nat) : Prop := ∃ x ∈ H, x.1 ≤ a ∧ a < x.1 + x.2
+
 /-- Memory which belongs to the external functions, and what has to hold
-    there for them to work, such as the contents of the linkage table. -/
+    there for them to work, such as the contents of the linkage table and of
+    the lists of `malloc`. The contents of blocks in use belong to the program. -/
 structure Domain where
   owns : Nat → Prop
-  ready : Machine.Mem → Prop
-  only : ∀ mm mm', (∀ a, owns a → mm' a = mm a) → ready mm → ready mm'
+  ready : List (Nat × Nat) → Machine.Mem → Prop
+  only : ∀ H mm mm', (∀ a, owns a → ¬ Held H a → mm' a = mm a) → ready H mm → ready H mm'
 
 /-- The domain is apart from the program, the stack region and the caller's
     return address. The stack pointer is aligned as the ABI requires. -/
 structure Domain.Fits (D : Domain) (L : Parts) (bias depth : Nat) (s : State) : Prop where
-  ready : D.ready s.mem
+  ready : D.ready [] s.mem
   stack : ∀ x, D.owns x → x < (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat + 8 ≤ x
   code : ∀ x a xs, D.owns x → L.code a xs → x < bias + a ∨ bias + a + xs.length ≤ x
   data : ∀ x, D.owns x → ¬ L.Owned bias x
@@ -144,8 +149,10 @@ structure Seen (visible : Nat → Prop) (mm : Machine.Mem) (vs : List Val) (ws :
     Mem.loadbytes m b (POfs.unsigned (POfs.add o i)) 1 = some [.Byte c] →
       visible (w + i).toNat ∧ mm (w + i).toNat = c.toNat
 
-/-- What the program grants at each call. `s₀` is the state at its start. -/
-structure Granted (D : Domain) (bias depth : Nat) (s₀ s : State) (a : Nat) (sg : Signature) : Prop where
+/-- What the program grants at each call. `s₀` is the state at its start, and
+    H are the blocks in use. -/
+structure Granted (D : Domain) (bias depth : Nat) (s₀ : State) (H : List (Nat × Nat)) (s : State) (a : Nat)
+    (sg : Signature) : Prop where
   rip : s.rip = BitVec.ofNat 64 (bias + a)
   /-- The return address is on top of the aligned stack. -/
   low : (s₀.regs rsp).toNat - depth ≤ (s.regs rsp).toNat
@@ -153,49 +160,113 @@ structure Granted (D : Domain) (bias depth : Nat) (s₀ s : State) (a : Nat) (sg
   aligned : (s.regs rsp).toNat % 16 = 8
   /-- The number of vector registers for a variadic function. -/
   vector : sg.sig_cc.cc_vararg.isSome = true → (Calls.low (s.regs 0)).toNat ≤ 8
-  ready : D.ready s.mem
+  ready : D.ready H s.mem
 
-/-- Memory in use by the program: variables and the active stack frames. -/
-def Visible (L : Parts) (bias : Nat) (s₀ s : State) (a : Nat) : Prop :=
-  (s.regs rsp).toNat + 8 ≤ a ∧ a < (s₀.regs rsp).toNat ∨ L.Owned bias a
+/-- Memory in use by the program: variables, the active stack frames and the
+    blocks from `malloc`. -/
+def Visible (L : Parts) (bias : Nat) (s₀ : State) (H : List (Nat × Nat)) (s : State) (a : Nat) : Prop :=
+  (s.regs rsp).toNat + 8 ≤ a ∧ a < (s₀.regs rsp).toNat ∨ L.Owned bias a ∨ Held H a
 
-/-- What the program relies on after each call. The free stack may be used. -/
-structure Answered (D : Domain) (depth : Nat) (s₀ s t : State) (sg : Signature) (v : Val) : Prop where
-  value : Shows v (result sg t)
+/-- What the program relies on after each call, where H are the blocks still
+    in use. The free stack may be used. -/
+structure Back (D : Domain) (depth : Nat) (s₀ : State) (H : List (Nat × Nat)) (s t : State) : Prop where
   rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8)
   sp : t.regs rsp = s.regs rsp + 8
   kept : ∀ r ∈ callee, t.regs r = s.regs r
-  memory : ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s.regs rsp).toNat ≤ a → ¬ D.owns a → t.mem a = s.mem a
-  ready : D.ready t.mem
+  memory : ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s.regs rsp).toNat ≤ a → ¬ D.owns a ∨ Held H a → t.mem a = s.mem a
+
+/-- After the call of a function with a result. -/
+structure Answered (D : Domain) (depth : Nat) (s₀ : State) (H : List (Nat × Nat)) (s t : State) (sg : Signature)
+    (v : Val) : Prop where
+  back : Back D depth s₀ H s t
+  value : Shows v (result sg t)
+  ready : D.ready H t.mem
+
+/-- A region for a new block: it belongs to the external functions and is not
+    in use. Also a block without bytes has an address of its own. -/
+structure Region (D : Domain) (H : List (Nat × Nat)) (a n : Nat) : Prop where
+  positive : 0 < a
+  high : a + n < 2^64
+  start : D.owns a
+  inside : ∀ x, a ≤ x → x < a + n → D.owns x ∧ ¬ Held H x
+  new : ∀ x ∈ H, x.1 ≠ a
+
+/-- After a call of `malloc`: RAX is null, or the address of a new block. -/
+structure Provided (D : Domain) (depth : Nat) (s₀ : State) (H : List (Nat × Nat)) (s t : State) : Prop where
+  back : Back D depth s₀ H s t
+  block : t.regs 0 = 0 ∧ D.ready H t.mem ∨
+    Region D H (t.regs 0).toNat (s.regs 7).toNat ∧ D.ready (((t.regs 0).toNat,(s.regs 7).toNat) :: H) t.mem
+
+/-- After a call of `free` with these blocks left. -/
+structure Released (D : Domain) (depth : Nat) (s₀ : State) (H : List (Nat × Nat)) (s t : State) : Prop where
+  back : Back D depth s₀ H s t
+  ready : D.ready H t.mem
+
+/-- The names of the functions which change the blocks in use. -/
+def managing (name : String) : Bool := name = "malloc" || name = "free"
 
 /-- External functions obey the calling convention and have the given
-    meaning, from every state that the program may call them in. -/
-def Obeys (F : Meaning) (L : Parts) (D : Domain) (bias depth : Nat) (s₀ : State)
-    (call : State → State × Trace) : Prop :=
-  ∀ a name sg ps, L.gate a name sg → places sg = some ps → ∀ s, Granted D bias depth s₀ s a sg →
-    ∀ vs m v tr, Val.has_type_list vs (proj_sig_args sg) → Seen (Visible L bias s₀ s) s.mem vs (ps.map (·.word s)) m →
-      F name sg vs m = some (v,tr) → Answered D depth s₀ s (call s).1 sg v ∧ (call s).2 = tr
+    meaning, from every state that the program may call them in. `malloc`
+    and `free` have the meaning of CompCert, but `malloc` may fail. -/
+structure Obeys (F : Meaning) (L : Parts) (D : Domain) (bias depth : Nat) (s₀ : State)
+    (call : State → State × Trace) : Prop where
+  answers : ∀ a name sg ps, L.gate a name sg → managing name = false → places sg = some ps →
+    ∀ H s, Granted D bias depth s₀ H s a sg →
+    ∀ vs m v tr, Val.has_type_list vs (proj_sig_args sg) → Seen (Visible L bias s₀ H s) s.mem vs (ps.map (·.word s)) m →
+      F name sg vs m = some (v,tr) → Answered D depth s₀ H s (call s).1 sg v ∧ (call s).2 = tr
+  malloc : ∀ a sg, L.gate a "malloc" sg → ∀ H s, Granted D bias depth s₀ H s a (ef_sig .EF_malloc) →
+    Provided D depth s₀ H s (call s).1 ∧ (call s).2 = E0
+  free : ∀ a sg, L.gate a "free" sg → ∀ H s, Granted D bias depth s₀ H s a (ef_sig .EF_free) →
+    (s.regs 7 = 0 → Released D depth s₀ H s (call s).1 ∧ (call s).2 = E0) ∧
+    ∀ x ∈ H, (s.regs 7).toNat = x.1 → Released D depth s₀ (H.filter (·.1 ≠ x.1)) s (call s).1 ∧ (call s).2 = E0
 
 /-- Loaded addresses of the external functions. -/
 def Parts.Gate (L : Parts) (bias : Nat) (w : Word) : Prop :=
   ∃ a name sg, L.gate a name sg ∧ w = BitVec.ofNat 64 (bias + a)
 
+/-- On the way along these addresses and with these events, a call of
+    `malloc` returned a null pointer. CompCert's `malloc` never does, so
+    nothing is known about the program from there. -/
+def Starved (L : Parts) (bias : Nat) (stop : State → Prop) (choices : Nat → Choice) (s : State) (ws : List Word)
+    (tr : Trace) : Prop :=
+  ∃ xs ys t₁ t₂ s', ws = xs ++ ys ∧ tr = t₁ ** t₂ ∧ Moves (L.Gate bias) stop choices s xs t₁ s' ∧ ¬ stop s' ∧
+    (∃ a sg, L.gate a "malloc" sg ∧ s'.rip = BitVec.ofNat 64 (bias + a)) ∧ ((choices xs.length).call s').1.regs 0 = 0
+
+theorem Starved.append {L : Parts} {bias stop choices s xs tr t ys tr'} (a : Moves (L.Gate bias) stop choices s xs tr t)
+    (b : Starved L bias stop (fun i => choices (i + xs.length)) t ys tr') :
+    Starved L bias stop choices s (xs ++ ys) (tr ** tr') := by
+  obtain ⟨us,vs,t₁,t₂,s',rfl,rfl,hm,go,hg,hz⟩ := b
+  refine ⟨xs ++ us,vs,tr ** t₁,t₂,s',(List.append_assoc ..).symm,(Eapp_assoc ..).symm,a.append hm,go,hg,?_⟩
+  rwa [List.length_append, Nat.add_comm xs.length]
+
 /-- For every caller, every choice of undefined flags and all external
     functions with the given meaning, the bytes run to the caller's return
-    address along the same link-time addresses and with the same events. -/
+    address along the same link-time addresses and with the same events,
+    unless a call of `malloc` fails before that. -/
 def Answers (F : Meaning) (L : Parts) (depth : Nat) (pcs : List Nat) (tr : Trace) (n : Int32) : Prop :=
   ∀ bias s, Caller L bias depth s → ∀ D : Domain, D.Fits L bias depth s → ∀ choices : Nat → Choice,
-    (∀ i, Obeys F L D bias depth s (choices i).call) → ∃ t,
+    (∀ i, Obeys F L D bias depth s (choices i).call) → (∃ t,
       Exec (L.Gate bias) (Popped s) choices s (loaded bias pcs) tr t ∧
-        Returned (fun a => L.Owned bias a ∨ D.owns a) n depth s t
+        Returned (fun a => L.Owned bias a ∨ D.owns a) n depth s t) ∨
+      Starved L bias (Popped s) choices s (loaded bias pcs) tr
+
+/-- A program which does not call `malloc` always returns. -/
+theorem Answers.always {F L depth pcs tr n} (h : Answers F L depth pcs tr n) (plain : ∀ a sg, ¬ L.gate a "malloc" sg)
+    {bias s} (caller : Caller L bias depth s) {D : Domain} (fits : D.Fits L bias depth s) {choices : Nat → Choice}
+    (obeys : ∀ i, Obeys F L D bias depth s (choices i).call) : ∃ t,
+      Exec (L.Gate bias) (Popped s) choices s (loaded bias pcs) tr t ∧
+        Returned (fun a => L.Owned bias a ∨ D.owns a) n depth s t :=
+  (h bias s caller D fits choices obeys).resolve_right fun ⟨_,_,_,_,_,_,_,_,_,⟨a,sg,hg,_⟩,_⟩ => plain a sg hg
 
 /-- No other addresses, events, final state or result are possible. -/
 theorem Answers.unique {F L depth pcs tr n} (h : Answers F L depth pcs tr n) {bias s} (caller : Caller L bias depth s)
     {D : Domain} (fits : D.Fits L bias depth s) {choices : Nat → Choice}
     (obeys : ∀ i, Obeys F L D bias depth s (choices i).call) {ws tr' t}
     (hr : Exec (L.Gate bias) (Popped s) choices s ws tr' t) :
-    ws = loaded bias pcs ∧ tr' = tr ∧ Returned (fun a => L.Owned bias a ∨ D.owns a) n depth s t := by
-  obtain ⟨t',ht,hret⟩ := h bias s caller D fits choices obeys
+    ws = loaded bias pcs ∧ tr' = tr ∧ Returned (fun a => L.Owned bias a ∨ D.owns a) n depth s t ∨
+      Starved L bias (Popped s) choices s (loaded bias pcs) tr := by
+  refine (h bias s caller D fits choices obeys).imp_left ?_
+  rintro ⟨t',ht,hret⟩
   obtain ⟨rfl,rfl,rfl⟩ := hr.unique ht
   exact ⟨rfl,rfl,hret⟩
 
@@ -448,15 +519,14 @@ private theorem floats_lost {rs : regset} (r : Freg) : undef_caller_save_regs rs
 def Lost (e : Nat) (i : Int) : Bool := decide (i < POfs.unsigned (ofs (e : Int)))
 
 /-- Memory after a call which changes no contents known to the program. -/
-theorem Entered.after {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs} (h : Entered E rs m s e cs 0 .outside)
-    {mm : Machine.Mem} (region : ∀ a, E.w.top - e ≤ a → a < E.w.top + 8 → mm a = s.mem a)
-    (data : ∀ b a n (i : Nat), E.w.place b = some (a,n) → Mem.perm m b i .Cur .Nonempty → mm (a+i) = s.mem (a+i)) :
+theorem call_memory {E : Env} (fits : E.w.Fits) {m e} {old mm : Machine.Mem} (hlow : e ≤ E.w.depth)
+    (hm : MemRel E.w m old) (hd : Data E.w m old)
+    (region : ∀ a, E.w.top - e ≤ a → a < E.w.top + 8 → mm a = old a)
+    (data : ∀ b a n (i : Nat), E.w.place b = some (a,n) → Mem.perm m b i .Cur .Nonempty → mm (a+i) = old (a+i)) :
     MemRel E.w (forget E.w.stk (Lost e) m) mm ∧ Data E.w (forget E.w.stk (Lost e) m) mm ∧
-      Above E m (forget E.w.stk (Lost e) m) s.mem mm e := by
-  have fits := good.fits
+      Above E m (forget E.w.stk (Lost e) m) old mm e := by
   have room := fits.room
   have limit := fits.limit
-  have hlow := h.low
   have h0 := outer_eq
   have hu : POfs.unsigned (ofs (e : Int)) = outer - e := ofs_unsigned (by omega) (by omega)
   have cells : ∀ b o, b ≠ E.w.stk ∨ outer - e ≤ o → cell (forget E.w.stk (Lost e) m) b o = cell m b o := by
@@ -469,10 +539,10 @@ theorem Entered.after {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs} (h 
     · exact ho hb
     · omega
   refine ⟨⟨fun b o p hp live => ?_,fun o ho => ?_⟩,
-    ⟨h.data.bounded,fun b a n hpl i live => ?_,h.data.single,h.data.inert,h.data.rest,h.data.frozen,
+    ⟨hd.bounded,fun b a n hpl i live => ?_,hd.single,hd.inert,hd.rest,hd.frozen,
       fun b a n hpl o lo live => ?_⟩,
     fun ch j v hj h8 hs hl => ?_,fun a h1 h2 => region a h1 (by omega),fun o h1 _ => cells _ o (.inr h1)⟩
-  · have hc := h.mem.cells _ _ _ hp live
+  · have hc := hm.cells _ _ _ hp live
     by_cases hb : b = E.w.stk
     · subst hb
       by_cases hl : o < outer - e
@@ -504,13 +574,13 @@ theorem Entered.after {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs} (h 
       rw [e, fits.own] at hpl
       exact nomatch hpl
     rw [cells _ _ (.inl hb), data _ _ _ _ hpl live]
-    exact h.data.clean _ _ _ hpl i live
+    exact hd.clean _ _ _ hpl i live
   · have hb : b ≠ E.w.stk := by
       intro e
       rw [e, fits.own] at hpl
       exact nomatch hpl
     rw [cells _ _ (.inl hb)]
-    exact h.data.header _ _ _ hpl o lo live
+    exact hd.header _ _ _ hpl o lo live
   · refine forget_loadv hl fun i h1 _ _ => decide_eq_false ?_
     rw [ofs_unsigned (by omega) (by omega)] at h1
     omega
@@ -617,7 +687,7 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     (data : ∀ b a n (i : Nat), E.w.place b = some (a,n) → Mem.perm m b i .Cur .Nonempty → t.mem (a+i) = s.mem (a+i))
     (good' : (E.renew t.mem).Good ge) :
     Arrives (E.renew t.mem) (Open.resumed (outcome sg) v ra E.w.stk (ofs (e : Int)) rs m) t := by
-  obtain ⟨h1,h2,h3⟩ := h.after good region data
+  obtain ⟨h1,h2,h3⟩ := call_memory good.fits h.low h.mem h.data region data
   exact Stack.returned (E := E.renew t.mem) good' (m' := forget E.w.stk (Lost e) m) (h.stack.renew t.mem) h.low h.regs h.sp h.kept top
     ⟨h3.asm,h3.bytes,h3.cells⟩ h1 h.bounded h2 (fun _ _ _ => rfl) region (value.clean number) rip sp kept
 

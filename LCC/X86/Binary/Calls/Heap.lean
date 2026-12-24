@@ -15,6 +15,7 @@ structure Added (m m' : LCC.Mem) (n : Nat) : Prop where
   inside : ∀ o k p, Mem.perm m' m.nextblock o k p → -8 ≤ o ∧ o < n
   blank : ∀ o, 0 ≤ o → cell m' m.nextblock o = .Undef
   header : ∀ o, -8 ≤ o → o < 0 → Header n o (cell m' m.nextblock o)
+  begun : Mem.perm m' m.nextblock (-8) .Cur .Nonempty
   next : m'.nextblock = m.nextblock.succ
 
 /-- m' is m without this block of n bytes and its header. -/
@@ -42,7 +43,7 @@ theorem allocate_inv {vs m v m'} (h : Open.allocate vs m = some (v,m')) :
   subst hb
   have put := store_put hs
   have len : ((encode_val Mptr (.Vlong n)).length : Int) = 8 := encode_length
-  refine ⟨n,rfl,rfl,fun b o hb => ?_,fun b o k p hb => ?_,fun o k p h => ?_,fun o ho => ?_,fun o lo hi => ?_,?_⟩
+  refine ⟨n,rfl,rfl,fun b o hb => ?_,fun b o k p hb => ?_,fun o k p h => ?_,fun o ho => ?_,fun o lo hi => ?_,?_,?_⟩
   · rw [put.old _ _ (.inl hb)]
     unfold cell
     rw [Mem.alloc_contents _ _ _ _ _ ha, PMap.gso _ _ _ _ hb]
@@ -59,6 +60,7 @@ theorem allocate_inv {vs m v m'} (h : Open.allocate vs m = some (v,m')) :
     have := put.new (o+8).toNat _ (List.getElem?_eq_getElem hk)
     rw [show (-8 : Int) + ((o+8).toNat : Nat) = o by omega] at this
     rw [this, List.getElem?_eq_getElem hk]
+  · exact put.perm.mpr (Mem.perm_implies _ _ _ _ _ _ (Mem.perm_alloc_2 _ _ _ _ _ ha _ _ (by omega)) (.perm_any_N _))
   · rw [Mem.nextblock_store _ _ _ _ _ _ hs, Mem.nextblock_alloc _ _ _ _ _ ha]
 
 /-- The size in a header, from its cells. -/
@@ -120,7 +122,7 @@ theorem Added.forget {m m' n b lost} (h : Added m m' n) (hb : b ≠ m.nextblock)
     intro m b' o hb'
     unfold cell
     rw [forget_get, if_neg fun h => hb' h.1]
-  refine ⟨fun b' o hn => ?_,h.perms,h.inside,fun o lo => ?_,fun o lo hi => ?_,h.next⟩
+  refine ⟨fun b' o hn => ?_,h.perms,h.inside,fun o lo => ?_,fun o lo hi => ?_,h.begun,h.next⟩
   · have := h.cells b' o hn
     unfold cell at this ⊢
     rw [forget_get, forget_get, this]
@@ -390,7 +392,7 @@ theorem Entered.provided {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e c
     (data : ∀ b a n (i : Nat), E.w.place b = some (a,n) → Mem.perm m b i .Cur .Nonempty → t.mem (a+i) = s.mem (a+i))
     (good' : (E.renew t.mem).Good ge) :
     Arrives (E.renew t.mem) (Open.resumed (outcome (ef_sig .EF_malloc)) v ra E.w.stk (ofs (e : Int)) rs m') t := by
-  obtain ⟨h1,h2,h3⟩ := h.after good region data
+  obtain ⟨h1,h2,h3⟩ := call_memory good.fits h.low h.mem h.data region data
   obtain ⟨n,hn,rfl,add⟩ := allocate_inv one
   have hn : rs (.IR .RDI) = .Vlong n := (List.cons.inj hn).1
   have hr := h.regs .RDI
@@ -414,29 +416,31 @@ theorem Entered.provided {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e c
       rw [show result (ef_sig .EF_malloc) t = t.regs 0 from rfl, res]
       exact (BitVec.add_zero _).symm
 
-/-- `free` returns. -/
+/-- `free` returns. The rest of memory is as before in the world where the
+    block has no size. -/
 theorem Entered.released {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e cs ra t b n p}
     (h : Entered E rs m s e cs 0 .outside) (drop : Dropped m m' b n) (hs : E.w.stk ≠ b) (shrunk : Shrunk E.w m' p)
     (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
     (rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8))
     (sp : t.regs rsp = s.regs rsp + 8) (kept : ∀ r ∈ callee, t.regs r = s.regs r)
     (region : ∀ a, E.w.top - e ≤ a → a < E.w.top + 8 → t.mem a = s.mem a)
-    (data : ∀ b a n (i : Nat), E.w.place b = some (a,n) → Mem.perm m b i .Cur .Nonempty → t.mem (a+i) = s.mem (a+i))
+    (data : ∀ b a n (i : Nat), p b = some (a,n) → Mem.perm m' b i .Cur .Nonempty → t.mem (a+i) = s.mem (a+i))
     (good' : ((E.move p).renew t.mem).Good ge) :
     Arrives ((E.move p).renew t.mem) (Open.resumed (outcome (ef_sig .EF_free)) .Vundef ra E.w.stk (ofs (e : Int)) rs m') t := by
-  obtain ⟨h1,h2,h3⟩ := h.after good region data
-  have drop := drop.forget (b := E.w.stk) (lost := Lost e)
-  have shrunk' : Shrunk E.w (forget E.w.stk (Lost e) m') p := shrunk
+  have same : ∀ {ch o v}, Mem.loadv ch m (.Vptr E.w.stk o) = some v → Mem.loadv ch m' (.Vptr E.w.stk o) = some v :=
+    fun hv => loadv_same (fun x => drop.cells _ _) (fun x k q hp => (drop.perms _ _ _ _ hs).mpr hp) hv
+  have stack : Stack E m' s.mem e cs 0 .outside :=
+    h.stack.above good ⟨fun _ _ _ _ _ _ hv => same hv,fun _ _ _ => rfl,fun _ _ _ => drop.cells _ _⟩ h.low
+  have bounded : Bounded m' E.w.stk := fun o k q hp => h.bounded o k q ((drop.perms _ _ _ _ hs).mp hp)
+  obtain ⟨h1,h2,h3⟩ := call_memory (E := E.move p) good'.fits h.low (shrunk.mem (h.mem.dropped drop))
+    (shrunk.data (h.data.dropped drop)) region data
   have regs : RegRel (E.w.move p) rs s.regs := by
     unfold RegRel
     rw [shrunk.rel]
     exact h.regs
-  refine Stack.returned (E := (E.move p).renew t.mem) good' (m' := forget E.w.stk (Lost e) m')
-    ((h.stack.move shrunk).renew t.mem) h.low
-    regs h.sp h.kept top (Above.same (E := (E.move p).renew t.mem) ⟨h3.asm,h3.bytes,h3.cells⟩ (fun x => drop.cells _ _)
-      fun x k q hp => (drop.perms _ _ _ _ hs).mpr hp) (shrunk'.mem (h1.dropped drop)) (fun o k q hp => ?_)
-    (shrunk'.data (h2.dropped drop)) (fun _ _ _ => rfl) region ⟨trivial,trivial⟩ rip sp kept
-  exact h.bounded o k q ((drop.perms _ _ _ _ hs).mp hp)
+  exact Stack.returned (E := (E.move p).renew t.mem) good' (m := m') (m' := forget E.w.stk (Lost e) m')
+    ((stack.move shrunk).renew t.mem) h.low regs h.sp h.kept (same top) ⟨h3.asm,h3.bytes,h3.cells⟩ h1 bounded h2
+    (fun _ _ _ => rfl) region ⟨trivial,trivial⟩ rip sp kept
 
 /-- Nothing ends when `free` is called with a null pointer. -/
 theorem Dropped.refl (m : LCC.Mem) : Dropped m m m.nextblock 0 := by
@@ -444,5 +448,185 @@ theorem Dropped.refl (m : LCC.Mem) : Dropped m m m.nextblock 0 := by
   exact absurd (Mem.perm_valid_block _ _ _ _ _ h) (Pos.lt_irrefl _)
 
 theorem Shrunk.refl (w : World) (m : LCC.Mem) : Shrunk w m w.place := fun _ => .inl rfl
+
+/-! ## All blocks during an execution -/
+
+abbrev Places := LCC.Block → Option (Nat × Nat)
+
+/-- One more block, or another place for one. -/
+def put (heap : Places) (b : LCC.Block) (x : Nat × Nat) : Places := fun b' => if b' = b then some x else heap b'
+
+theorem put_self {heap : Places} {b x} : put heap b x b = some x := if_pos rfl
+theorem put_other {heap : Places} {b x b'} (h : b' ≠ b) : put heap b x b' = heap b' := if_neg h
+
+theorem put_inv {heap : Places} {b x b' y} (h : put heap b x b' = some y) : b' = b ∧ y = x ∨ b' ≠ b ∧ heap b' = some y := by
+  unfold put at h
+  split at h
+  · next hb => cases h; exact .inl ⟨hb,rfl⟩
+  · next hb => exact .inr ⟨hb,h⟩
+
+def Extends (h h' : Places) : Prop := ∀ b x, h b = some x → h' b = some x
+
+/-- `heap` has the place of each block that `malloc` has made, and H are the
+    regions of those in use. -/
+structure Heap (owns : Nat → Prop) (heap : Places) (H : List (Nat × Nat)) (stk : LCC.Block) (m : LCC.Mem) : Prop where
+  stack : Pos.lt stk m.nextblock
+  old : ∀ b x, heap b = some x → Pos.lt b m.nextblock
+  known : ∀ b o k p, Pos.lt stk b → Mem.perm m b o k p → (heap b).isSome = true
+  low : ∀ b o k p, o < 0 → Mem.perm m b o k p → Pos.lt stk b
+  floor : ∀ b o k p, Mem.perm m b o k p → -8 ≤ o
+  roof : ∀ b x o k p, heap b = some x → Mem.perm m b o k p → o < x.2
+  /-- A block which has ended has no size. -/
+  ended : ∀ b x, heap b = some x → x.2 = 0 ∨ ∃ o k p, Mem.perm m b o k p
+  live : ∀ b x o k p, heap b = some x → Mem.perm m b o k p → x ∈ H
+  apart : ∀ b b' x x' o o' k k' p p', heap b = some x → heap b' = some x' → b ≠ b' → Mem.perm m b o k p →
+    Mem.perm m b' o' k' p' → x.1 ≠ x'.1
+  owned : ∀ b x, heap b = some x → owns x.1 ∧ ∀ a, x.1 ≤ a → a < x.1 + x.2 → owns a
+
+theorem Heap.held {owns heap H stk m} (h : Heap owns heap H stk m) {b a n x} (hb : heap b = some (a,n)) (lo : a ≤ x)
+    (hi : x < a + n) : Held H x := by
+  rcases h.ended _ _ hb with h0 | ⟨o,k,p,hp⟩
+  · dsimp only at h0; omega
+  · exact ⟨_,h.live _ _ _ _ _ hb hp,lo,hi⟩
+
+/-- Other contents, in the same blocks. -/
+theorem Heap.same {owns heap H stk m m'} (h : Heap owns heap H stk m) (e : footprint m' = footprint m) :
+    Heap owns heap H stk m' := by
+  have hn : m'.nextblock = m.nextblock := congrArg Prod.fst e
+  have ha : m'.mem_access = m.mem_access := congrArg Prod.snd e
+  have hp : ∀ {b o k p}, Mem.perm m' b o k p ↔ Mem.perm m b o k p := by intros; unfold Mem.perm; rw [ha]
+  exact ⟨by rw [hn]; exact h.stack,by rw [hn]; exact h.old,fun _ _ _ _ hs h' => h.known _ _ _ _ hs (hp.mp h'),
+    fun _ _ _ _ lo h' => h.low _ _ _ _ lo (hp.mp h'),fun _ _ _ _ h' => h.floor _ _ _ _ (hp.mp h'),
+    fun _ _ _ _ _ hb h' => h.roof _ _ _ _ _ hb (hp.mp h'),
+    fun _ _ hb => (h.ended _ _ hb).imp_right fun ⟨o,k,p,h'⟩ => ⟨o,k,p,hp.mpr h'⟩,
+    fun _ _ _ _ _ hb h' => h.live _ _ _ _ _ hb (hp.mp h'),
+    fun _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 => h.apart _ _ _ _ _ _ _ _ _ _ h1 h2 h3 (hp.mp h4) (hp.mp h5),h.owned⟩
+
+theorem Heap.added {owns heap H stk m m' a n} (h : Heap owns heap H stk m) (add : Added m m' n)
+    (new : ∀ x ∈ H, x.1 ≠ a) (own : owns a ∧ ∀ x, a ≤ x → x < a + n → owns x) :
+    Heap owns (put heap m.nextblock (a,n)) ((a,n) :: H) stk m' := by
+  have fresh : ∀ {b o k p}, Mem.perm m b o k p → b ≠ m.nextblock := by
+    rintro b o k p hp rfl
+    exact Pos.lt_irrefl _ (Mem.perm_valid_block _ _ _ _ _ hp)
+  constructor
+  · rw [add.next]; exact Pos.lt_trans_succ h.stack
+  · intro b x hb
+    rw [add.next]
+    rcases put_inv hb with ⟨rfl,_⟩ | ⟨_,hb⟩
+    · exact Pos.lt_succ _
+    · exact Pos.lt_trans_succ (h.old _ _ hb)
+  · intro b o k p hs hp
+    by_cases e : b = m.nextblock
+    · subst e; rw [put_self]; rfl
+    · rw [put_other e]; exact h.known _ _ _ _ hs ((add.perms _ _ _ _ e).mp hp)
+  · intro b o k p lo hp
+    by_cases e : b = m.nextblock
+    · subst e; exact h.stack
+    · exact h.low _ _ _ _ lo ((add.perms _ _ _ _ e).mp hp)
+  · intro b o k p hp
+    by_cases e : b = m.nextblock
+    · subst e; exact (add.inside _ _ _ hp).1
+    · exact h.floor _ _ _ _ ((add.perms _ _ _ _ e).mp hp)
+  · intro b x o k p hb hp
+    rcases put_inv hb with ⟨rfl,rfl⟩ | ⟨e,hb⟩
+    · exact (add.inside _ _ _ hp).2
+    · exact h.roof _ _ _ _ _ hb ((add.perms _ _ _ _ e).mp hp)
+  · intro b x hb
+    rcases put_inv hb with ⟨rfl,rfl⟩ | ⟨e,hb⟩
+    · exact .inr ⟨_,_,_,add.begun⟩
+    · exact (h.ended _ _ hb).imp_right fun ⟨o,k,p,hp⟩ => ⟨o,k,p,(add.perms _ _ _ _ e).mpr hp⟩
+  · intro b x o k p hb hp
+    rcases put_inv hb with ⟨rfl,rfl⟩ | ⟨e,hb⟩
+    · exact .head _
+    · exact .tail _ (h.live _ _ _ _ _ hb ((add.perms _ _ _ _ e).mp hp))
+  · intro b b' x x' o o' k k' p p' hb hb' hne hp hp'
+    rcases put_inv hb with ⟨rfl,rfl⟩ | ⟨e,hb⟩ <;> rcases put_inv hb' with ⟨rfl,rfl⟩ | ⟨e',hb'⟩
+    · exact absurd rfl hne
+    · exact Ne.symm (new _ (h.live _ _ _ _ _ hb' ((add.perms _ _ _ _ e').mp hp')))
+    · exact new _ (h.live _ _ _ _ _ hb ((add.perms _ _ _ _ e).mp hp))
+    · exact h.apart _ _ _ _ _ _ _ _ _ _ hb hb' hne ((add.perms _ _ _ _ e).mp hp) ((add.perms _ _ _ _ e').mp hp')
+  · intro b x hb
+    rcases put_inv hb with ⟨rfl,rfl⟩ | ⟨e,hb⟩
+    · exact own
+    · exact h.owned _ _ hb
+
+/-- Nothing is left of a block after `free`. -/
+theorem Heap.finished {owns heap H stk m m' b a n} (h : Heap owns heap H stk m) (drop : Dropped m m' b n)
+    (hb : heap b = some (a,n)) : ∀ o k p, ¬ Mem.perm m' b o k p := by
+  intro o k p hp
+  have := drop.gone _ _ _ hp
+  have := h.floor _ _ _ _ (drop.fewer _ _ _ hp)
+  have := h.roof _ _ _ _ _ hb (drop.fewer _ _ _ hp)
+  dsimp only at this
+  omega
+
+theorem Heap.dropped {owns heap H stk m m' b a n} (h : Heap owns heap H stk m) (drop : Dropped m m' b n)
+    (hb : heap b = some (a,n)) (use : ∃ o k p, Mem.perm m b o k p) :
+    Heap owns (put heap b (a,0)) (H.filter (·.1 ≠ a)) stk m' := by
+  have none := h.finished drop hb
+  have stay : ∀ {b' x o k p}, b' ≠ b → heap b' = some x → Mem.perm m' b' o k p → x ∈ H.filter (·.1 ≠ a) := by
+    intro b' x o k p e hx hp
+    obtain ⟨_,_,_,hu⟩ := use
+    refine List.mem_filter.mpr ⟨h.live _ _ _ _ _ hx (drop.perm hp),decide_eq_true ?_⟩
+    exact h.apart _ _ _ _ _ _ _ _ _ _ hx hb e (drop.perm hp) hu
+  constructor
+  · rw [drop.next]; exact h.stack
+  · intro b' x hx
+    rw [drop.next]
+    rcases put_inv hx with ⟨rfl,_⟩ | ⟨_,hx⟩
+    · exact h.old _ _ hb
+    · exact h.old _ _ hx
+  · intro b' o k p hs hp
+    by_cases e : b' = b
+    · subst e; rw [put_self]; rfl
+    · rw [put_other e]; exact h.known _ _ _ _ hs (drop.perm hp)
+  · exact fun b' o k p lo hp => h.low _ _ _ _ lo (drop.perm hp)
+  · exact fun b' o k p hp => h.floor _ _ _ _ (drop.perm hp)
+  · intro b' x o k p hx hp
+    rcases put_inv hx with ⟨rfl,rfl⟩ | ⟨e,hx⟩
+    · exact (none _ _ _ hp).elim
+    · exact h.roof _ _ _ _ _ hx (drop.perm hp)
+  · intro b' x hx
+    rcases put_inv hx with ⟨rfl,rfl⟩ | ⟨e,hx⟩
+    · exact .inl rfl
+    · exact (h.ended _ _ hx).imp_right fun ⟨o,k,p,hp⟩ => ⟨o,k,p,(drop.perms _ _ _ _ e).mpr hp⟩
+  · intro b' x o k p hx hp
+    rcases put_inv hx with ⟨rfl,rfl⟩ | ⟨e,hx⟩
+    · exact (none _ _ _ hp).elim
+    · exact stay e hx hp
+  · intro b₁ b₂ x x' o o' k k' p p' hx hx' hne hp hp'
+    rcases put_inv hx with ⟨rfl,rfl⟩ | ⟨e,hx⟩
+    · exact (none _ _ _ hp).elim
+    rcases put_inv hx' with ⟨rfl,rfl⟩ | ⟨e',hx'⟩
+    · exact (none _ _ _ hp').elim
+    exact h.apart _ _ _ _ _ _ _ _ _ _ hx hx' hne (drop.perm hp) (drop.perm hp')
+  · intro b' x hx
+    rcases put_inv hx with ⟨rfl,rfl⟩ | ⟨e,hx⟩
+    · refine ⟨(h.owned _ _ hb).1,fun x lo hi => ?_⟩
+      dsimp only at lo hi
+      omega
+    · exact h.owned _ _ hx
+
+theorem Env.Room.put {E : Env} {heap : Places} (h : E.Room heap) {b a n} (new : Pos.lt E.w.stk b)
+    (range : 0 < a ∧ a + n < 2^64) (apart : a + n ≤ E.w.top - E.w.depth ∨ E.w.top + 8 ≤ a)
+    (constant : ∀ f ∈ E.table, ∀ x ∈ f.texts, ∀ i < x.2.length, E.bias + x.1 + i < a ∨ a + n ≤ E.bias + x.1 + i) :
+    E.Room (put heap b (a,n)) := by
+  constructor
+  · intro b' x hx
+    rcases put_inv hx with ⟨rfl,_⟩ | ⟨_,hx⟩
+    · exact new
+    · exact h.new _ _ hx
+  · intro b' a' n' hx
+    rcases put_inv hx with ⟨_,e⟩ | ⟨_,hx⟩
+    · cases e; exact range
+    · exact h.range _ _ _ hx
+  · intro b' a' n' hx
+    rcases put_inv hx with ⟨_,e⟩ | ⟨_,hx⟩
+    · cases e; exact apart
+    · exact h.apart _ _ _ hx
+  · intro f hf x hx i hi b' a' n' hp
+    rcases put_inv hp with ⟨_,e⟩ | ⟨_,hp⟩
+    · cases e; exact constant f hf x hx i hi
+    · exact h.constant f hf x hx i hi _ _ _ hp
 
 end LCC.Binary.Calls
