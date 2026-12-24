@@ -121,6 +121,25 @@ private def body (s : String) : String :=
 -- The tree of an initializer has another type for the field than C2C.
 #guard unsupported "struct S{unsigned a:3; unsigned b:4;}; int main(void){struct S s={1,2}; return s.b;}"
 
+/-! Unary plus on narrow types, which C2C leaves out. -/
+#guard expanded "int printf(const char *, ...);
+  long g(long x, double y){ return x + (long)y; }
+  int f(unsigned char *p, short s, _Bool b){
+    long l = +*p; double d = +p[1]; int a[3] = {1, 2, 3};
+    l += +*p; l += (long)+s; d *= +b;
+    if (+b) l++;
+    switch (+*p) { case 200: l += 5; break; default: l = 0; }
+    l += a[+b] + *(a + +b) + (+*p > 100) + (+s < 0) + g(+*p, +p[1]) + (+*p << 2) + -+s + ~+*p + !+b + (d > 3 ? +*p : 1);
+    printf(\"%d %d %d %ld %.1f\\n\", +*p, +s, +b, l, d);
+    return +s;
+  }
+  int main(void){ unsigned char c[2] = {200, 7}; int r = f(c, -3, 1); unsigned short u = 65535; long l = +u; l += +(unsigned char)(l + 5);
+    printf(\"%ld\\n\", l); return +c[0] + r + (int)(l >> 12); }"
+  == some (213, "200 -3 1 1418 7.0\n65539\n")
+-- The range of an unsigned value matters. It is known for objects and casts.
+#guard unsupported "unsigned char f(void){ return 200; } int main(void){ return +f(); }"
+#guard expanded "char f(void){ return 100; } int main(void){ return +f(); }" == some (100, "")
+
 /-- The theorem for one file, as a source proof would use it. -/
 example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace} {q' q : Asm.program}
     {fuel : Nat} (h : Execution opts name text c)
