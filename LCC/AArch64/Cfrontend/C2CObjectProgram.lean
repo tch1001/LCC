@@ -158,7 +158,7 @@ def checkUnit (st : C2C.State) (p : C.program) (os : List Object) (tp : Csyntax.
   | _, _ => false
 
 theorem checkUnit_behaviors [ExternalCalls] {st : C2C.State} {p : C.program} {os : List Object}
-    {tp : Csyntax.program} (h : checkUnit st p os tp) {X : Model} (hX : Agrees X) {f : C.fundef}
+    {tp : Csyntax.program} (h : checkUnit st p os tp) {X : Model} {calm : Calm} (hX : AgreesAs X calm) {f : C.fundef}
     (hf : mains p = [f]) {I : Start} (hI : startOf p os (interned st.atoms p) = some I) {n : Nat}
     {r : Int32 × Trace} (run : runLinkedMain X n I f = some r) :
     ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates r.2 r.1 := by
@@ -208,7 +208,7 @@ theorem objectUnit_behaviors [ExternalCalls] {st : C2C.State} {p : C.program}
     every execution in Csem, in any evaluation order. Two unordered calls
     with events have no typed result, since C does not fix their order. -/
 theorem linkedUnit_behaviors [ExternalCalls] {st : C2C.State} {p : C.program} {tp : Csyntax.program}
-    (h : linkedUnit st p tp) {X : Model} (hX : Agrees X) {t : Trace} {r : Int32}
+    (h : linkedUnit st p tp) {X : Model} {calm : Calm} (hX : AgreesAs X calm) {t : Trace} {r : Int32}
     (run : Behaves X p t r) :
     ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates t r := by
   obtain ⟨n, run⟩ := (Behaves.atoms .default (interned_distinct st.atoms p)).mp run

@@ -13,11 +13,11 @@ namespace LCC.AArch64.Integration.Source
 
 open LCC.Integration.Source (Returns)
 open LCC.Cparser Cparser.CSemantics
-open Cfrontend.C2CProof.Objects (Agrees Plain baseAtom)
+open Cfrontend.C2CProof.Objects (Plain baseAtom)
 
 variable [abi : ABI] {opts : FrontendHook.Options} {argv : List String} {fuel : Nat} {N : Int}
   {env : Preprocess.Env} {name source candidate : String} {c : Capture}
-  {q q' : Asm.Program} {t : Trace} {r : Int32} {temps : Bool} {α β : Type}
+  {q q' : Asm.Program} {t : Trace} {r : Int32} {temps late : Bool} {α β : Type}
 
 /-- Read and check the text, then compile the captured unit. The budget is
     for the evaluation of the source, which gives the result. -/
@@ -47,27 +47,27 @@ def compile (opts : FrontendHook.Options) (argv : List String) (fuel : Nat) (N :
 
 /-- The same for a unit that calls functions with the meaning `X`. The
     result has the events of these calls. With `temps`, functions of the
-    unit can return structures. -/
+    unit can return structures. Without `late`, `X` need not be local. -/
 def compileWith (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
-    (fuel : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
-    Option (Capture × Asm.Program × Int32 × Trace) :=
-  through (linked X temps) (compileLinked opts argv name · N temps) opts fuel env name source candidate
+    (fuel : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false)
+    (late : Bool := true) : Option (Capture × Asm.Program × Int32 × Trace) :=
+  through (linked X temps) (compileLinked opts argv name · N temps late) opts fuel env name source candidate
 
 /-- The same for a unit with calls like `printf("%d", x)`. The result has the
     code with an import for each kind of such a call, and the unit's code. -/
 def compileCalls (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
-    (fuel : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
-    Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
-  through (linked X temps) (compileWide (Pipeline.expanded (pipeline opts argv) · N) opts name · temps)
+    (fuel : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false)
+    (late : Bool := true) : Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
+  through (linked X temps) (compileWide (Pipeline.expanded (pipeline opts argv) · N) opts name · temps late)
     opts fuel env name source candidate
 
 /-- The same for programs without a static bound of the stack, such as
     recursive ones. A run of the Mach form, with at most this number of
     steps, must show that `N` bytes are enough. -/
 def compileRun (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
-    (fuel steps : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
-    Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
-  through (linked X temps) (Integration.compileRun X opts argv name · steps N temps)
+    (fuel steps : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false)
+    (late : Bool := true) : Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
+  through (linked X temps) (Integration.compileRun X opts argv name · steps N temps late)
     opts fuel env name source candidate
 
 theorem scan_linked (X Y : Objects.Model) :
@@ -79,21 +79,22 @@ theorem scan_linked (X Y : Objects.Model) :
 /-- `compileCalls` without a run of the program. The checks do not depend on
     the external functions. -/
 def translate (opts : FrontendHook.Options) (argv : List String) (N : Int) (env : Preprocess.Env)
-    (name source candidate : String) (temps : Bool := false) : Option (Capture × Asm.Program × Asm.Program) := do
+    (name source candidate : String) (temps : Bool := false) (late : Bool := true) :
+    Option (Capture × Asm.Program × Asm.Program) := do
   let c ← scan (linked .none temps) opts env name source candidate
-  return (c, ← compileWide (Pipeline.expanded (pipeline opts argv) · N) opts name c temps)
+  return (c, ← compileWide (Pipeline.expanded (pipeline opts argv) · N) opts name c temps late)
 
 /-- The compiler up to the assembly before expansion. It needs no bound for
     the stack and accepts every builtin function. -/
 def compileAsm (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
-    (fuel : Nat) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
-    Option (Capture × Asm.Program × Int32 × Trace) :=
-  through (linked X temps) (Integration.compileAsm opts argv name · temps) opts fuel env name source candidate
+    (fuel : Nat) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false)
+    (late : Bool := true) : Option (Capture × Asm.Program × Int32 × Trace) :=
+  through (linked X temps) (Integration.compileAsm opts argv name · temps late) opts fuel env name source candidate
 
 def compileCallsAsm (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
-    (fuel : Nat) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
-    Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
-  through (linked X temps) (compileWide (Pipeline.compile (pipeline opts argv)) opts name · temps)
+    (fuel : Nat) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false)
+    (late : Bool := true) : Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
+  through (linked X temps) (compileWide (Pipeline.compile (pipeline opts argv)) opts name · temps late)
     opts fuel env name source candidate
 
 /-- What the driver does with an accepted text: it reads the transcript, and
@@ -136,8 +137,8 @@ theorem compile_correct
 /-- The same for a unit that calls external functions, if the semantics of
     external calls gives them the meaning `X`, as `Library.calls` does for
     the functions of a library of models. -/
-theorem compileWith_correct {X : Objects.Model} (hX : Agrees X)
-    (h : compileWith X opts argv fuel N env name source candidate temps = some (c, q, r, t)) :
+theorem compileWith_correct {X : Objects.Model} (hX : Serves X late)
+    (h : compileWith X opts argv fuel N env name source candidate temps late = some (c, q, r, t)) :
     Returns (linked X temps) env name source (r, t) ∧ Compiled opts argv name candidate c N q ∧
       Levels (pipeline opts argv) (Pipeline.source c.tr) N (.Terminates t r) q := by
   obtain ⟨h, compiled⟩ := through_iff.mp h
@@ -148,8 +149,8 @@ theorem compileWith_correct {X : Objects.Model} (hX : Agrees X)
 /-- The same for calls like `printf("%d", x)`. The theorem on behaviors is
     about `q'`, the code with an import for each kind of such a call; `q`, the
     code that is printed, is `q'` with the declared names. -/
-theorem compileCalls_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X)
-    (h : compileCalls X opts argv fuel N env name source candidate temps = some (c, (q', q), r, t)) :
+theorem compileCalls_correct {X : Objects.Model} (hX : Serves X late) (hP : Plain X)
+    (h : compileCalls X opts argv fuel N env name source candidate temps late = some (c, (q', q), r, t)) :
     Returns (linked X temps) env name source (r, t) ∧ Compiled opts argv name candidate c N q ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
       Levels (pipeline opts argv) (wideSource c.tr) N (.Terminates t r) q' := by
@@ -161,8 +162,8 @@ theorem compileCalls_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X)
 
 /-- The same with a run that finds the stack. `q` is what the driver prints,
     but the driver does not say that `N` bytes are enough. -/
-theorem compileRun_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X) {steps : Nat}
-    (h : compileRun X opts argv fuel steps N env name source candidate temps = some (c, (q', q), r, t)) :
+theorem compileRun_correct {X : Objects.Model} (hX : Serves X late) (hP : Plain X) {steps : Nat}
+    (h : compileRun X opts argv fuel steps N env name source candidate temps late = some (c, (q', q), r, t)) :
     Returns (linked X temps) env name source (r, t) ∧
       (∃ warnings, Pipeline.parse (pipeline opts argv) name candidate =
         .ok (Pipeline.source c.tr, warnings)) ∧
@@ -177,8 +178,8 @@ theorem compileRun_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X) {s
 /-- The same up to the assembly before expansion. For a program whose stack
     has no static bound, `AsmLevels.expanded` adds the expanded program, with
     the premise that the stack is large enough. -/
-theorem compileAsm_correct {X : Objects.Model} (hX : Agrees X)
-    (h : compileAsm X opts argv fuel env name source candidate temps = some (c, q, r, t)) :
+theorem compileAsm_correct {X : Objects.Model} (hX : Serves X late)
+    (h : compileAsm X opts argv fuel env name source candidate temps late = some (c, q, r, t)) :
     Returns (linked X temps) env name source (r, t) ∧
       (∃ warnings, Pipeline.parse (pipeline opts argv) name candidate =
         .ok (Pipeline.source c.tr, warnings)) ∧
@@ -188,8 +189,8 @@ theorem compileAsm_correct {X : Objects.Model} (hX : Agrees X)
   exact ⟨input.sourceReturn, input.execution.parse,
     compileAsm_levels input.execution hX (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) compiled⟩
 
-theorem compileCallsAsm_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X)
-    (h : compileCallsAsm X opts argv fuel env name source candidate temps = some (c, (q', q), r, t)) :
+theorem compileCallsAsm_correct {X : Objects.Model} (hX : Serves X late) (hP : Plain X)
+    (h : compileCallsAsm X opts argv fuel env name source candidate temps late = some (c, (q', q), r, t)) :
     Returns (linked X temps) env name source (r, t) ∧
       (∃ warnings, Pipeline.parse (pipeline opts argv) name candidate =
         .ok (Pipeline.source c.tr, warnings)) ∧
@@ -205,8 +206,8 @@ theorem compileCallsAsm_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain 
     call external functions with any meaning `X`. If it then ends with the
     events `t` and the exit value `r`, so does the expanded program, and it
     has no other behavior. -/
-theorem translate_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X)
-    (h : translate opts argv N env name source candidate temps = some (c, q', q))
+theorem translate_correct {X : Objects.Model} (hX : Serves X late) (hP : Plain X)
+    (h : translate opts argv N env name source candidate temps late = some (c, q', q))
     (run : Returns (linked X temps) env name source (r, t)) :
     Compiled opts argv name candidate c N q ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
@@ -226,13 +227,13 @@ theorem translate_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X)
 
 omit [ExternalCalls] in
 theorem compileConsole_correct
-    (h : compileCalls console.model opts argv fuel N env name source candidate temps = some (c, (q', q), r, t)) :
+    (h : compileCalls console.model opts argv fuel N env name source candidate temps late = some (c, (q', q), r, t)) :
     letI := console.calls
     Returns (linked console.model temps) env name source (r, t) ∧ Compiled opts argv name candidate c N q ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
       Levels (pipeline opts argv) (wideSource c.tr) N (.Terminates t r) q' :=
   letI := console.calls
-  compileCalls_correct agrees_console plain_console_builtins h
+  compileCalls_correct (serves agrees_console) plain_console_builtins h
 
 /-! ## Behaviors -/
 

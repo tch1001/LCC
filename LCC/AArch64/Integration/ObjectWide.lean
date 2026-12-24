@@ -24,8 +24,8 @@ end LCC.AArch64
 namespace LCC.AArch64.Integration
 
 open Cparser Cfrontend FrontendHook Diagnostics
-open Cparser.CSemantics (Objects.Model Objects.Behaves)
-open C2CProof.Objects (Agrees Honest Plain special special_of_known Variant interned variantsOf widened baseAtom wideUnit wideUnit_behaviors)
+open Cparser.CSemantics (Objects.Model Objects.Behaves Objects.Calm Objects.allocator Objects.heap Objects.heap_other)
+open C2CProof.Objects (Agrees Honest Plain special special_of_known Variant interned variantsOf widened baseAtom wideUnit wideUnit_behaviors AgreesAs)
 
 /-- The translation with the imports `xs`. Their atoms are new ones for the
     name of the declared function. -/
@@ -84,6 +84,19 @@ theorem special_known {name : String} (h : special name = false) (sg : Signature
   | none => rfl
   | some f => rw [special_of_known hf] at h; contradiction
 
+/-- `malloc` and `free` are not among these functions. -/
+theorem plain_heap {X : Objects.Model} (h : Plain X) : Plain (Objects.heap X) := by
+  intro name sg sg' vs m hn hr
+  have hf : ¬ C2CProof.Objects.allocating name := fun ha => by simp [special, ha] at hn
+  rw [C2CProof.Objects.allocating_iff, not_or] at hf
+  simp only [Objects.heap_other hf.1 hf.2]
+  exact h name sg sg' vs m hn hr
+
+theorem plain_allocator {X : Objects.Model} (h : Plain X) : Plain (Objects.allocator X) := by
+  intro name sg sg' vs m hn hr
+  have := plain_heap h name sg sg' vs m hn hr
+  simp only [Objects.allocator, this]
+
 /-- Builtin functions do not matter here. -/
 theorem plain_builtins {L : CSemantics.Objects.Library}
     (h : ∀ name sg sg' as, special name = false → sg.sig_res = sg'.sig_res → L name sg as = L name sg' as) :
@@ -92,7 +105,7 @@ theorem plain_builtins {L : CSemantics.Objects.Library}
   have hc : CSemantics.Objects.builtinNames.contains name = false := by
     unfold special at hn
     simp only [Bool.or_eq_false_iff] at hn
-    exact hn.1
+    exact hn.1.2
   simp only [CSemantics.Objects.Library.builtins, special_known hn, hc]
   exact h name sg sg' as hn hr
 

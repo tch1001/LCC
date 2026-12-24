@@ -195,11 +195,33 @@ def store (K : Composites) (t : Ctypes.type) (i : Item) (v : Val) (m : Mem) : Op
       | _ => none
   | .value _ => none
 
-/-- The value of an operand of type `t`. -/
-def rvalue (K : Composites) (t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) := do
+/-- The bytes before the start of a block from `malloc`. Only `free` writes there. -/
+abbrev margin : Int := size_chunk Mptr
+
+/-- The use of a value of type `t`. After the end of its object C gives a
+    pointer no value, and comparisons have none, so the use conflicts with
+    `free`. The bytes of a structure are read anyway. -/
+def look (t : Ctypes.type) (v : Val) : Option Log :=
+  match access_mode t with
+  | .By_copy | .By_nothing => some []
+  | _ => match v with
+    | .Vundef => none
+    | .Vptr b _ => some [.bytes .read b (-margin) 0]
+    | _ => some []
+
+/-- The value in the object of an operand of type `t`. -/
+def load (K : Composites) (t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) := do
   let (i, m, X) ← r
   let (v, Y) ← fetch K t m i
   return (v, m, X ++ Y)
+
+/-- A value of type `t` for an operator. -/
+def use (t : Ctypes.type) (o : Out Val) : Option (Out Val) :=
+  (look t o.1).map fun Z => (o.1, o.2.1, o.2.2 ++ Z)
+
+/-- The value of an operand of type `t`. -/
+def rvalue (K : Composites) (t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) :=
+  (load K t r).bind (use t)
 
 /-! ## Operators
 
@@ -231,7 +253,8 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
     Option (Out Item) :=
   match op with
   | .Oderef => do
-      let (v, m, X) ← rvalue K t r
+      -- An address is not used before the access to the object there.
+      let (v, m, X) ← load K t r
       return (← pointer v, m, X)
   | .Oaddrof => do
       let (.place b o, m, X) ← r | none
@@ -240,7 +263,7 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
       let (.place b o, m, X) ← r | none
       return (← member K f t b o, m, X)
   | .Oarrow f => do
-      let (.Vptr b o, m, X) ← rvalue K t r | none
+      let (.Vptr b o, m, X) ← load K t r | none
       let .Tpointer t _ := Ctypes.typeconv t | none
       return (← member K f t b o, m, X)
   | op =>
@@ -249,7 +272,8 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
           let (v, m, X) ← rvalue K t r
           return (.value (← Cop.sem_unary_operation u v t m), m, X)
       | .same => do
-          let (v, m, X) ← rvalue K t r
+          -- The operand has an arithmetic type. The value is not used here, as in a comma.
+          let (v, m, X) ← load K t r
           return (.value v, m, X)
       | .step d first => do
           let (i, m, X) ← r
@@ -272,7 +296,7 @@ def evalBinary (K : Composites) (op : C.binary_operator) (s t : Ctypes.type)
     Option (Out Item) :=
   match op with
   | .Oindex => do
-      let (v, m, X) ← rvalue K s l
+      let (v, m, X) ← load K s l
       let (w, m, Y) ← rvalue K t (r m)
       guard (apart X Y)
       return (← pointer (← Cop.sem_binary_operation K.env .Oadd v s w t m), m, X ++ Y)
@@ -284,8 +308,9 @@ def evalBinary (K : Composites) (op : C.binary_operator) (s t : Ctypes.type)
           guard (apart X Y)
           return (.value (← Cop.sem_binary_operation K.env o v s w t m), m, X ++ Y)
       | .comma => do
-          let (_, m, X) ← rvalue K s l
-          let (w, m, Y) ← rvalue K t (r m)
+          -- The first value is dropped, the second one is used outside.
+          let (_, m, X) ← load K s l
+          let (w, m, Y) ← load K t (r m)
           return (.value w, m, settle X ++ Y)
       | .both => do
           let (v, m, X) ← rvalue K s l
@@ -314,9 +339,18 @@ def evalBinary (K : Composites) (op : C.binary_operator) (s t : Ctypes.type)
           return (.value w, m, X ++ R ++ Y ++ Z)
       | .none => none
 
+def isBool : Ctypes.type → Bool
+  | .Tint .IBool _ _ => true
+  | _ => false
+
+/-- An operand of type `s` that is converted to `t`. Only a conversion to
+    `_Bool` uses the value. -/
+def operand (K : Composites) (s t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) :=
+  if isBool t then rvalue K s r else load K s r
+
 /-- The value of an operand of type `s`, converted to `t`. -/
 def converted (K : Composites) (s t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) := do
-  let (v, m, X) ← rvalue K s r
+  let (v, m, X) ← operand K s t r
   return (← Cop.sem_cast v s t m, m, X)
 
 /-- `c ? a : b` of type `u`, with a condition of type `q`. -/
@@ -329,7 +363,7 @@ def evalConditional (K : Composites) (q s t u : Ctypes.type) (c : Option (Out It
 /-- The arguments are a function of the types of the parameters. -/
 def evalCall (K : Composites) (φ : Oracle) (t : Ctypes.type) (f : Option (Out Item))
     (args : Mem → List Ctypes.type → Option (Out (List Val))) : Option (Out Item) := do
-  let (.Vptr b o, m, X) ← rvalue K t f | none
+  let (.Vptr b o, m, X) ← load K t f | none
   guard (o == POfs.zero)
   let .fun_case_f ts r cc := Cop.classify_fun t | none
   let (vs, m, Y) ← args m ts
@@ -441,14 +475,16 @@ end
 
 /-- The value of an expression. -/
 def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
-  rvalue Γ.names.toComposites (← Γ.type e) (eval Γ m e)
+  load Γ.names.toComposites (← Γ.type e) (eval Γ m e)
 
 /-- The value of an expression converted to a type. -/
 def valueAt (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do
   converted Γ.names.toComposites (← Γ.type e) t (eval Γ m e)
 
+/-- The truth value of an expression. -/
 def test (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Bool) := do
-  let (v, m, X) ← value Γ m e
-  return (← Cop.bool_val v (← Γ.type e) m, m, X)
+  let t ← Γ.type e
+  let (v, m, X) ← rvalue Γ.names.toComposites t (eval Γ m e)
+  return (← Cop.bool_val v t m, m, X)
 
 end LCC.AArch64.Cparser.CSemantics.Objects

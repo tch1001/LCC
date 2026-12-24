@@ -77,11 +77,15 @@ theorem test_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u) {
     Computes A x.value k u.right O := by
   replace hv := test_plain hv
   rw [← ok.names] at hv
-  obtain ⟨⟨w, m₂, Y⟩, hw, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨t, ht, hv⟩ := Option.bind_eq_some_iff.mp hv
+  obtain ⟨⟨w, m₂, Y⟩, hw, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨c, hc, hv⟩ := Option.bind_eq_some_iff.mp hv
   cases hv
-  refine value_exits ok hx hu hw fun z v' hz hl hv' => next z v' hz hl ?_
+  obtain ⟨_, _, hl, hY, rfl⟩ := rvalue_iff.mp hw
+  refine value_exits ok hx hu (Option.bind_eq_some_iff.mpr ⟨t, ht, hl⟩) fun z v' hz hl hv' => ?_
+  have next := next z v' hz hl
+  rw [CSemantics.Objects.events_append, events_look hY, List.append_nil] at next
+  refine next ?_
   subst hl
   rw [← calm_bool, tr_ctype ok hx ht]
   obtain ⟨_, h, rfl⟩ := truth_fits hv' t _ hc
@@ -126,6 +130,16 @@ theorem do_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u)
   exact value_exits ok hx hu hv fun z v' hz hl _ =>
     Runs.value (.step_do_2 ..) (by only) (next z hz hl)
 
+omit [ExternalCalls] in
+/-- The use of a value makes no events. -/
+theorem operand_load {K : Composites} {t s : Ctypes.type} {r : Option (Out Item)} {v : Val}
+    (h : operand K t s r = some (v, m₁, Z)) : ∃ Y, load K t r = some (v, m₁, Y) ∧ events Z = events Y := by
+  unfold operand at h
+  split at h
+  · obtain ⟨Y, _, hv, hl, rfl⟩ := rvalue_iff.mp h
+    exact ⟨Y, hv, by rw [events_append, events_look hl, List.append_nil]⟩
+  · exact ⟨_, h, rfl⟩
+
 theorem return_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u)
     (hv : valueAt A.Γ A.R u.left a = some (v, m₁, Z)) (next : Leaves A k v m₁ (O ++ events Z)) :
     Goes A (.Sreturn (some x.value)) k u.right O := by
@@ -135,6 +149,8 @@ theorem return_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u)
   obtain ⟨⟨w, m₂, Y⟩, hw, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨w', hc, hv⟩ := Option.bind_eq_some_iff.mp hv
   cases hv
+  obtain ⟨Y, hw, he⟩ := operand_load hw
+  rw [he] at next
   refine Runs.of_statement (.step_return_1 ..) (by only) ?_
   refine value_exits ok hx hu (Option.bind_eq_some_iff.mpr ⟨t, ht, hw⟩) fun z v' hz hl hv' => ?_
   subst hl

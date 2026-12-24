@@ -4,6 +4,7 @@
   A typed run without external functions has no events. Only the model of
   an external function can put an event into a log.
 -/
+import LCC.AArch64.Cparser.ObjectLocal
 import LCC.AArch64.Cfrontend.C2CObjectReach
 import LCC.AArch64.Cparser.ObjectLink
 
@@ -83,16 +84,29 @@ theorem store_quiet {t : Ctypes.type} {i : Item} {v : Val} {m : Mem} : Quiet (st
     · exact .none
   · exact .none
 
-theorem rvalue_quiet {t : Ctypes.type} {r : Option (Out Item)} (h : Quiet r) : Quiet (rvalue K t r) :=
+theorem load_quiet {t : Ctypes.type} {r : Option (Out Item)} (h : Quiet r) : Quiet (load K t r) :=
   .bind h fun _ _ _ _ => .fixed fun _ hf => by
     have := fetch_quiet hf
     calm
+
+theorem rvalue_quiet {t : Ctypes.type} {r : Option (Out Item)} (h : Quiet r) : Quiet (rvalue K t r) :=
+  .bind (load_quiet h) fun v m X _ => by
+    rw [use_bind]
+    exact .fixed fun _ hf => by
+      have := events_look hf
+      calm
+
+theorem operand_quiet {s t : Ctypes.type} {r : Option (Out Item)} (h : Quiet r) : Quiet (operand K s t r) := by
+  unfold operand
+  split
+  · exact rvalue_quiet h
+  · exact load_quiet h
 
 theorem evalUnary_quiet {op : C.unary_operator} {t : Ctypes.type} {r : Option (Out Item)} (h : Quiet r) :
     Quiet (evalUnary K op t r) := by
   unfold evalUnary
   split
-  · exact .bind (rvalue_quiet h) fun _ _ _ _ => .fixed fun _ _ => by calm
+  · exact .bind (load_quiet h) fun _ _ _ _ => .fixed fun _ _ => by calm
   · refine .bind h fun i _ _ _ => ?_
     cases i <;> dsimp only <;> calm
   · refine .bind h fun i _ _ _ => ?_
@@ -100,7 +114,7 @@ theorem evalUnary_quiet {op : C.unary_operator} {t : Ctypes.type} {r : Option (O
     · exact .fixed fun _ _ => by calm
     · exact .none
     · exact .none
-  · refine .bind (rvalue_quiet h) fun v _ _ _ => ?_
+  · refine .bind (load_quiet h) fun v _ _ _ => ?_
     cases v with
     | Vptr b o =>
       dsimp only
@@ -110,7 +124,7 @@ theorem evalUnary_quiet {op : C.unary_operator} {t : Ctypes.type} {r : Option (O
     | _ => exact .none
   · split
     · exact .bind (rvalue_quiet h) fun _ _ _ _ => .fixed fun _ _ => by calm
-    · exact .bind (rvalue_quiet h) fun _ _ _ _ => by dsimp only; calm
+    · exact .bind (load_quiet h) fun _ _ _ _ => by dsimp only; calm
     · refine .bind h fun i _ _ _ =>
         .fixed fun _ hf => .fixed fun _ _ => .bind store_quiet fun _ _ _ _ => .fixed fun _ _ => ?_
       have := fetch_quiet hf
@@ -126,12 +140,12 @@ theorem evalBinary_quiet {op : C.binary_operator} {s t : Ctypes.type} {u : Optio
     Quiet (evalBinary K op s t u l r) := by
   unfold evalBinary
   split
-  · exact .bind (rvalue_quiet h) fun _ _ _ _ => .bind (rvalue_quiet (k _)) fun _ _ _ _ =>
+  · exact .bind (load_quiet h) fun _ _ _ _ => .bind (rvalue_quiet (k _)) fun _ _ _ _ =>
       .fixed fun _ _ => .fixed fun _ _ => .fixed fun _ _ => by calm
   · split
     · exact .bind (rvalue_quiet h) fun _ _ _ _ => .bind (rvalue_quiet (k _)) fun _ _ _ _ =>
         .fixed fun _ _ => .fixed fun _ _ => by calm
-    · exact .bind (rvalue_quiet h) fun _ _ _ _ => .bind (rvalue_quiet (k _)) fun _ _ _ _ => by
+    · exact .bind (load_quiet h) fun _ _ _ _ => .bind (load_quiet (k _)) fun _ _ _ _ => by
         dsimp only; calm
     · refine .bind (rvalue_quiet h) fun _ _ _ hX => .fixed fun b _ => ?_
       cases b
@@ -152,7 +166,7 @@ theorem evalBinary_quiet {op : C.binary_operator} {s t : Ctypes.type} {u : Optio
 
 theorem converted_quiet {s t : Ctypes.type} {r : Option (Out Item)} (h : Quiet r) :
     Quiet (converted K s t r) :=
-  .bind (rvalue_quiet h) fun _ _ _ _ => .fixed fun _ _ => by calm
+  .bind (operand_quiet h) fun _ _ _ _ => .fixed fun _ _ => by calm
 
 theorem evalConditional_quiet {q s t u : Ctypes.type} {c : Option (Out Item)}
     {a b : Mem → Option (Out Item)} (h : Quiet c) (ha : ∀ m, Quiet (a m)) (hb : ∀ m, Quiet (b m)) :
@@ -170,7 +184,7 @@ theorem evalCall_quiet (hφ : QuietOracle φ) {t : Ctypes.type} {f : Option (Out
     {args : Mem → List Ctypes.type → Option (Out (List Val))} (h : Quiet f)
     (ha : ∀ m ts, Quiet (args m ts)) : Quiet (evalCall K φ t f args) := by
   unfold evalCall
-  refine .bind (rvalue_quiet h) fun v _ _ _ => ?_
+  refine .bind (load_quiet h) fun v _ _ _ => ?_
   cases v with
   | Vptr b o =>
     refine .fixed fun _ _ => ?_
@@ -221,14 +235,14 @@ theorem evalArgs_quiet (hφ : QuietOracle Γ.call) : ∀ es ts m, Quiet (evalArg
 end
 
 theorem value_quiet (hφ : QuietOracle Γ.call) (e : C.exp) (m : Mem) : Quiet (value Γ m e) :=
-  .fixed fun _ _ => rvalue_quiet (eval_quiet hφ e m)
+  .fixed fun _ _ => load_quiet (eval_quiet hφ e m)
 
 theorem valueAt_quiet (hφ : QuietOracle Γ.call) (t : Ctypes.type) (e : C.exp) (m : Mem) :
     Quiet (valueAt Γ t m e) :=
   .fixed fun _ _ => converted_quiet (eval_quiet hφ e m)
 
 theorem test_quiet (hφ : QuietOracle Γ.call) (e : C.exp) (m : Mem) : Quiet (test Γ m e) :=
-  .bind (value_quiet hφ e m) fun _ _ _ _ => .fixed fun _ _ => .fixed fun _ _ => by calm
+  .fixed fun _ _ => .bind (rvalue_quiet (eval_quiet hφ e m)) fun _ _ _ _ => .fixed fun _ _ => by calm
 
 /-! ## Statements -/
 

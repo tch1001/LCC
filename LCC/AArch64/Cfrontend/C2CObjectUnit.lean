@@ -460,7 +460,7 @@ theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
 
 /-- **A checked program has exactly the typed result and the typed events
     in Csem, for all evaluation orders.** -/
-theorem fits_behaviors [ExternalCalls] {X : Model} (hX : Agrees X) (hP : Suits T X) (h : fits T os f I tp)
+theorem fits_behaviors [ExternalCalls] {X : Model} {calm : Calm} (hX : AgreesAs X calm) (hP : Suits T X) (h : fits T os f I tp)
     (hp : place I.names os = some (gs, I.layout, I.mem)) (hC : I.code = calleeAt (gs.zip os))
     (hN : T.names = I.names) (hT : ∀ {a b i}, T.atom a = some i → T.atom b = some i → a = b)
     {n : Nat} {r : Int32 × Trace} (run : runLinkedMain X n I f = some r) :

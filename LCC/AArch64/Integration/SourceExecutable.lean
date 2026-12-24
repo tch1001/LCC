@@ -151,7 +151,7 @@ theorem expand_exact {o : Pipeline.Options} {s : Pipeline.Source} (ho : o.abi = 
     obtain ⟨_, size, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨_, le, h⟩ := Option.bind_eq_some_iff.mp h
-    exact free (Stack.need_fits agrees_device ho hb (guarded le)).2 (guarded size) h
+    exact free (Stack.need_fits (serves (late := true) agrees_device) ho hb (guarded le)).2 (guarded size) h
   | assumed =>
     obtain ⟨_, size, h⟩ := Option.bind_eq_some_iff.mp h
     exact free (fits rfl) (guarded size) h
@@ -173,7 +173,7 @@ theorem build_correct (built : build opts argv name N how temps c = some f)
   obtain ⟨_, ok, built⟩ := Option.bind_eq_some_iff.mp built
   obtain ⟨q, expanded, linked⟩ := Option.bind_eq_some_iff.mp built
   obtain ⟨i, services, stubs, loads, written, start⟩ := link_inv linked
-  have csem := linked_csem input.execution agrees_device (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
+  have csem := linked_csem input.execution (serves agrees_device) (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
   exact ⟨Elf.started_exists start, fun s started symbols b => process_exact (expand_exact rfl expanded fits csem) out
     services loads stubs written started symbols b⟩
 

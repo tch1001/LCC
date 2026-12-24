@@ -17,53 +17,70 @@ set_option linter.unusedSectionVars false
 namespace LCC.AArch64.Mem
 open LCC.Mem
 
-/-- Two memories with the same blocks and permissions, and the same contents
-    of the bytes in `F`. -/
+open Cparser.CSemantics.Objects (margin)
+
+/-- A block that is not allocated has no permissions. -/
+theorem noaccess {m : Mem} {b : Block} (h : ¬ valid_block m b) : PMap.get b m.mem_access = fun _ _ => none := by
+  funext o k; exact m.nextblock_noaccess b o k h
+
+/-- Two memories with the same number of blocks that agree on the bytes in `F`: they have the same
+    permissions there, and the same contents where there is a permission. If `F` has the header of a
+    block (before its start), then the whole block has the same permissions. -/
 structure Agree (F : Block → Int → Prop) (m m' : Mem) : Prop where
   next : m'.nextblock = m.nextblock
-  access : ∀ b, PMap.get b m'.mem_access = PMap.get b m.mem_access
-  contents : ∀ b o, valid_block m b → F b o →
+  byte : ∀ b o, F b o → PMap.get b m'.mem_access o = PMap.get b m.mem_access o
+  block : ∀ b, F b (-margin) → PMap.get b m'.mem_access = PMap.get b m.mem_access
+  contents : ∀ b o, perm m b o .Max .Nonempty → F b o →
     ZMap.get o (PMap.get b m'.mem_contents) = ZMap.get o (PMap.get b m.mem_contents)
 
 namespace Agree
 variable {F G : Block → Int → Prop} {m m' : Mem}
 
-theorem refl (F : Block → Int → Prop) (m : Mem) : Agree F m m := ⟨rfl, fun _ => rfl, fun _ _ _ _ => rfl⟩
+theorem refl (F : Block → Int → Prop) (m : Mem) : Agree F m m :=
+  ⟨rfl, fun _ _ _ => rfl, fun _ _ => rfl, fun _ _ _ _ => rfl⟩
+
+theorem perm_iff (h : Agree F m m') {b : Block} {o : Int} (hF : F b o) {k : PermKind} {p : Permission} :
+    perm m' b o k p ↔ perm m b o k p := by unfold perm; rw [h.byte b o hF]
 
 theorem symm (h : Agree F m m') : Agree F m' m :=
-  ⟨h.next.symm, fun b => (h.access b).symm, fun b o hv hf =>
-    (h.contents b o (by unfold valid_block at *; rwa [← h.next]) hf).symm⟩
-
-theorem mono (h : Agree F m m') (hs : ∀ b o, valid_block m b → G b o → F b o) : Agree G m m' :=
-  ⟨h.next, h.access, fun b o hv hg => h.contents b o hv (hs b o hv hg)⟩
-
-theorem perm_iff (h : Agree F m m') {b : Block} {o : Int} {k : PermKind} {p : Permission} :
-    perm m' b o k p ↔ perm m b o k p := by unfold perm; rw [h.access]
-
-theorem range_iff (h : Agree F m m') {b : Block} {lo hi : Int} {k : PermKind} {p : Permission} :
-    range_perm m' b lo hi k p ↔ range_perm m b lo hi k p :=
-  forall_congr' fun _ => imp_congr_right fun _ => h.perm_iff
+  ⟨h.next.symm, fun b o hf => (h.byte b o hf).symm, fun b hf => (h.block b hf).symm, fun b o hv hf =>
+    (h.contents b o ((h.perm_iff hf).mp hv) hf).symm⟩
 
 theorem valid_iff (h : Agree F m m') {b : Block} : valid_block m' b ↔ valid_block m b := by
   unfold valid_block; rw [h.next]
 
-theorem pointer (h : Agree F m m') : valid_pointer m' = valid_pointer m := by
-  funext b o; unfold valid_pointer; exact decide_eq_decide.mpr h.perm_iff
+/-- Only the allocated blocks matter. -/
+theorem mono (h : Agree F m m') (hs : ∀ b o, valid_block m b → G b o → F b o) : Agree G m m' where
+  next := h.next
+  byte b o hg := by
+    by_cases hv : valid_block m b
+    · exact h.byte b o (hs b o hv hg)
+    · rw [noaccess hv, noaccess (mt h.valid_iff.mp hv)]
+  block b hg := by
+    by_cases hv : valid_block m b
+    · exact h.block b (hs b _ hv hg)
+    · rw [noaccess hv, noaccess (mt h.valid_iff.mp hv)]
+  contents b o hv hg := h.contents b o hv (hs b o (perm_valid_block _ _ _ _ _ hv) hg)
 
-theorem getN (h : Agree F m m') {b : Block} (hv : valid_block m b) {n : Nat} {o : Int}
-    (hF : ∀ i, o ≤ i → i < o + n → F b i) :
+theorem range_iff (h : Agree F m m') {b : Block} {lo hi : Int} (hF : ∀ i, lo ≤ i → i < hi → F b i)
+    {k : PermKind} {p : Permission} : range_perm m' b lo hi k p ↔ range_perm m b lo hi k p :=
+  forall_congr' fun i => ⟨fun g h' => (h.perm_iff (hF i h'.1 h'.2)).mp (g h'),
+    fun g h' => (h.perm_iff (hF i h'.1 h'.2)).mpr (g h')⟩
+
+theorem getN (h : Agree F m m') {b : Block} {n : Nat} {o : Int} {k : PermKind} {p : Permission}
+    (hv : range_perm m b o (o + n) k p) (hF : ∀ i, o ≤ i → i < o + n → F b i) :
     Mem.getN n o (PMap.get b m'.mem_contents) = Mem.getN n o (PMap.get b m.mem_contents) :=
-  getN_exten _ _ n o fun i hi => h.contents b i hv (hF i hi.1 hi.2)
+  getN_exten _ _ n o fun i hi => h.contents b i (perm_max _ _ _ _ _ (perm_implies _ _ _ _ _ _ (hv i hi) (.perm_any_N _)))
+    (hF i hi.1 hi.2)
 
 theorem load (h : Agree F m m') {c : MemoryChunk} {b : Block} {o : Int}
     (hF : ∀ i, o ≤ i → i < o + size_chunk c → F b i) : Mem.load c m' b o = Mem.load c m b o := by
   unfold Mem.load
   have ha : valid_access m' c b o .Readable ↔ valid_access m c b o .Readable :=
-    and_congr_left' h.range_iff
+    and_congr_left' (h.range_iff hF)
   by_cases hv : valid_access m c b o .Readable
   · rw [if_pos hv, if_pos (ha.mpr hv), h.getN
-      (valid_access_valid_block m c b o (valid_access_implies _ _ _ _ _ _ hv (by constructor)))
-      (fun i h₁ h₂ => hF i h₁ (by rw [size_chunk_conv]; exact h₂))]
+      (by rw [← size_chunk_conv]; exact hv.1) (fun i h₁ h₂ => hF i h₁ (by rw [size_chunk_conv]; exact h₂))]
   · rw [if_neg hv, if_neg (mt ha.mp hv)]
 
 theorem loadv (h : Agree F m m') {c : MemoryChunk} {b : Block} {o : Ptrofs}
@@ -75,13 +92,12 @@ theorem loadbytes (h : Agree F m m') {b : Block} {o n : Int}
     (hF : ∀ i, o ≤ i → i < o + n → F b i) : Mem.loadbytes m' b o n = Mem.loadbytes m b o n := by
   unfold Mem.loadbytes
   by_cases hr : range_perm m b o (o + n) .Cur .Readable
-  · rw [if_pos hr, if_pos (h.range_iff.mpr hr)]
+  · rw [if_pos hr, if_pos ((h.range_iff hF).mpr hr)]
     by_cases hn : 0 < n
-    · rw [h.getN (perm_valid_block m b o _ _ (hr o (by omega)))
-        (fun i h₁ h₂ => hF i h₁ (by omega))]
+    · rw [h.getN (by rwa [show ((n.toNat : Nat) : Int) = n by omega]) (fun i h₁ h₂ => hF i h₁ (by omega))]
     · have : n.toNat = 0 := by omega
       rw [this]; rfl
-  · rw [if_neg hr, if_neg (mt h.range_iff.mp hr)]
+  · rw [if_neg hr, if_neg (mt (h.range_iff hF).mp hr)]
 
 end Agree
 /-- `m'` is `m` with the bytes `vs` at an address. -/
@@ -128,6 +144,66 @@ theorem mono (h : Frame n V m m₁) (hs : ∀ b o, Pos.lt b n → V b o → W b 
 
 end Frame
 
+/-- What a computation with `free` leaves of the blocks before `n`. A block whose header (at `h`)
+    is not in `W` keeps its permissions, and so does every byte outside of `W`. -/
+structure Rest (h : Int) (n : Block) (W : Block → Int → Prop) (m m' : Mem) : Prop where
+  next : Pos.le m.nextblock m'.nextblock
+  block : ∀ b, Pos.lt b n → ¬ W b h → PMap.get b m'.mem_access = PMap.get b m.mem_access
+  byte : ∀ b o, Pos.lt b n → ¬ W b o → PMap.get b m'.mem_access o = PMap.get b m.mem_access o
+  less : ∀ b o k p, Pos.lt b n → perm m' b o k p → perm m b o k p
+  contents : ∀ b o, Pos.lt b n → ¬ W b o →
+    ZMap.get o (PMap.get b m'.mem_contents) = ZMap.get o (PMap.get b m.mem_contents)
+
+namespace Rest
+variable {h : Int} {n : Block} {V W : Block → Int → Prop} {m m₁ m₂ : Mem}
+
+theorem refl : Rest h n W m m :=
+  ⟨Pos.le_refl _, fun _ _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ h => h, fun _ _ _ _ => rfl⟩
+
+theorem trans (a : Rest h n V m m₁) (c : Rest h n W m₁ m₂) : Rest h n (fun b o => V b o ∨ W b o) m m₂ where
+  next := Pos.le_trans a.next c.next
+  block b hb hn := (c.block b hb fun hw => hn (.inr hw)).trans (a.block b hb fun hv => hn (.inl hv))
+  byte b o hb hn := (c.byte b o hb fun hw => hn (.inr hw)).trans (a.byte b o hb fun hv => hn (.inl hv))
+  less b o k p hb hp := a.less b o k p hb (c.less b o k p hb hp)
+  contents b o hb hn :=
+    (c.contents b o hb fun hw => hn (.inr hw)).trans (a.contents b o hb fun hv => hn (.inl hv))
+
+theorem mono (a : Rest h n V m m₁) (hs : ∀ b o, Pos.lt b n → V b o → W b o) : Rest h n W m m₁ :=
+  ⟨a.next, fun b hb hn => a.block b hb fun hv => hn (hs b h hb hv),
+    fun b o hb hn => a.byte b o hb fun hv => hn (hs b o hb hv), a.less,
+    fun b o hb hn => a.contents b o hb fun hv => hn (hs b o hb hv)⟩
+
+end Rest
+
+/-- The bytes that a computation does not write are as before. For a block that it does not free, this
+    includes all permissions. -/
+theorem Rest.agree {F W : Block → Int → Prop} {m m' : Mem} (r : Rest (-margin) m.nextblock W m m')
+    (hn : m'.nextblock = m.nextblock) (hF : ∀ b o, F b o → ¬ W b o) : Agree F m m' where
+  next := hn
+  byte b o h := by
+    by_cases hv : valid_block m b
+    · exact r.byte b o hv (hF b o h)
+    · rw [noaccess hv, noaccess (by unfold valid_block at *; rwa [hn])]
+  block b h := by
+    by_cases hv : valid_block m b
+    · exact r.block b hv (hF b _ h)
+    · rw [noaccess hv, noaccess (by unfold valid_block at *; rwa [hn])]
+  contents b o hp h := r.contents b o (perm_valid_block _ _ _ _ _ hp) (hF b o h)
+
+theorem Frame.rest {h : Int} {n : Block} {W : Block → Int → Prop} {m m' : Mem} (f : Frame n W m m') :
+    Rest h n W m m' :=
+  ⟨f.next, fun b hb _ => f.access b hb, fun b o hb _ => by rw [f.access b hb],
+    fun b o k p hb hp => by unfold perm at *; rwa [← f.access b hb], f.contents⟩
+
+/-- The old blocks have the same permissions. -/
+def Same (m m' : Mem) : Prop := ∀ b, valid_block m b → PMap.get b m'.mem_access = PMap.get b m.mem_access
+
+theorem Same.of_access {m m' : Mem} (h : m'.mem_access = m.mem_access) : Same m m' := fun _ _ => by rw [h]
+
+theorem Rest.frame {h : Int} {n : Block} {W : Block → Int → Prop} {m m' : Mem} (r : Rest h n W m m')
+    (hs : Same m m') (hn : Pos.le n m.nextblock) : Frame n W m m' :=
+  ⟨r.next, fun b hb => hs b (Pos.lt_le_trans hb hn), r.contents⟩
+
 /-- The blocks that are new in `m'` have no permissions. -/
 def Dead (m m' : Mem) : Prop := ∀ b, ¬ valid_block m b → PMap.get b m'.mem_access = fun _ _ => none
 
@@ -137,11 +213,27 @@ theorem Dead.refl (m : Mem) : Dead m m := fun b h => by
 theorem Dead.of_access {m m' : Mem} (h : m'.mem_access = m.mem_access) : Dead m m' := fun b hb => by
   rw [h]; exact Dead.refl m b hb
 
-theorem Dead.trans {W : Block → Int → Prop} {m m₁ m₂ : Mem} (h : Dead m m₁) (k : Dead m₁ m₂)
-    (f : Frame m₁.nextblock W m₁ m₂) : Dead m m₂ := fun b hb => by
+theorem Dead.trans' {m m₁ m₂ : Mem} (h : Dead m m₁) (k : Dead m₁ m₂) (f : Same m₁ m₂) : Dead m m₂ := fun b hb => by
   by_cases hv : valid_block m₁ b
-  · rw [f.access b hv]; exact h b hb
+  · rw [f b hv]; exact h b hb
   · exact k b hv
+
+theorem Dead.trans_rest {h : Int} {W : Block → Int → Prop} {m m₁ m₂ : Mem} (d : Dead m m₁) (k : Dead m₁ m₂)
+    (r : Rest h m₁.nextblock W m₁ m₂) : Dead m m₂ := fun b hb => by
+  by_cases hv : valid_block m₁ b
+  · funext o k
+    cases hp : PMap.get b m₂.mem_access o k with
+    | none => rfl
+    | some p =>
+      have := r.less b o k p hv (by unfold perm; rw [hp]; exact .perm_refl p)
+      unfold perm at this; rw [d b hb] at this; exact this.elim
+  · exact k b hv
+
+theorem Dead.trans {W : Block → Int → Prop} {m m₁ m₂ : Mem} (h : Dead m m₁) (k : Dead m₁ m₂)
+    (f : Frame m₁.nextblock W m₁ m₂) : Dead m m₂ := h.trans' k f.access
+
+theorem Same.trans {m m₁ m₂ : Mem} (h : Same m m₁) (k : Same m₁ m₂) (hn : Pos.le m.nextblock m₁.nextblock) :
+    Same m m₂ := fun b hb => (k b (Pos.lt_le_trans hb hn)).trans (h b hb)
 
 theorem Dead.perm {m m' : Mem} (h : Dead m m') {b : Block} (hb : ¬ valid_block m b) {o : Int}
     {k : PermKind} {p : Permission} : ¬ perm m' b o k p := by
@@ -183,13 +275,13 @@ theorem inside {vs : List Memval} {o i : Int} {c c' : ZMap.t Memval}
         setN_outside vs _ (i + 1) i (.inl (by omega)), ZMap.gss, ZMap.gss]
     · exact ih (by omega) (by simp at h₂; omega)
 
-/-- Equal writes make the memories equal in the bytes written. -/
-theorem same (h : Put b o vs m m₁) (h' : Put b o vs m' m₁') (hs : Agree F m m')
-    (hW : ∀ c i, W c i → F c i ∨ (c = b ∧ o ≤ i ∧ i < o + vs.length)) : Agree W m₁ m₁' where
+/-- The same write keeps two memories in agreement. -/
+theorem same (h : Put b o vs m m₁) (h' : Put b o vs m' m₁') (hs : Agree F m m') : Agree F m₁ m₁' where
   next := by rw [h.next, h'.next, hs.next]
-  access c := by rw [h.access, h'.access, hs.access]
-  contents c i hc hw := by
-    have hc : valid_block m c := by unfold valid_block at *; rwa [← h.next]
+  byte c i hc := by rw [h.access, h'.access, hs.byte c i hc]
+  block c hc := by rw [h.access, h'.access, hs.block c hc]
+  contents c i hc hF := by
+    have hc : perm m c i .Max .Nonempty := by unfold perm at *; rwa [← h.access]
     rw [h.get, h'.get]
     split
     · rename_i he; subst he
@@ -197,33 +289,34 @@ theorem same (h : Put b o vs m m₁) (h' : Put b o vs m' m₁') (hs : Agree F m 
       · exact inside hr.1 hr.2
       · have ho : i < o ∨ i ≥ o + vs.length := by omega
         rw [setN_outside vs _ o i ho, setN_outside vs _ o i ho]
-        rcases hW c i hw with hF | ⟨_, hF⟩
-        · exact hs.contents c i hc hF
-        · exact absurd hF hr
-    · rename_i hne
-      rcases hW c i hw with hF | ⟨he, _⟩
-      · exact hs.contents c i hc hF
-      · exact absurd he hne
+        exact hs.contents c i hc hF
+    · exact hs.contents c i hc hF
 
 end Put
 
 namespace Agree
-variable {F W : Block → Int → Prop} {m m' m₁ : Mem}
+variable {F : Block → Int → Prop} {m m' m₁ : Mem}
 
 theorem store (hs : Agree F m m') {c : MemoryChunk} {b : Block} {o : Int} {v : Val}
-    (h : Mem.store c m b o v = some m₁) : ∃ m₁', Mem.store c m' b o v = some m₁' := by
+    (h : Mem.store c m b o v = some m₁) (hF : ∀ i, o ≤ i → i < o + size_chunk c → F b i) :
+    ∃ m₁', Mem.store c m' b o v = some m₁' ∧ Agree F m₁ m₁' := by
+  have h₀ := h
   unfold Mem.store at h
   split at h
   · rename_i ha
-    exact ⟨_, if_pos ⟨hs.range_iff.mpr ha.1, ha.2⟩⟩
+    have h' : Mem.store c m' b o v = some _ := if_pos ⟨(hs.range_iff hF).mpr ha.1, ha.2⟩
+    exact ⟨_, h', (store_put h₀).same (store_put h') hs⟩
   · contradiction
 
 theorem storebytes (hs : Agree F m m') {b : Block} {o : Int} {vs : List Memval}
-    (h : Mem.storebytes m b o vs = some m₁) : ∃ m₁', Mem.storebytes m' b o vs = some m₁' := by
+    (h : Mem.storebytes m b o vs = some m₁) (hF : ∀ i, o ≤ i → i < o + vs.length → F b i) :
+    ∃ m₁', Mem.storebytes m' b o vs = some m₁' ∧ Agree F m₁ m₁' := by
+  have h₀ := h
   unfold Mem.storebytes at h
   split at h
   · rename_i ha
-    exact ⟨_, if_pos (hs.range_iff.mpr ha)⟩
+    have h' : Mem.storebytes m' b o vs = some _ := if_pos ((hs.range_iff hF).mpr ha)
+    exact ⟨_, h', (storebytes_put h₀).same (storebytes_put h') hs⟩
   · contradiction
 
 end Agree
@@ -231,9 +324,11 @@ end LCC.AArch64.Mem
 
 namespace LCC.AArch64.Cparser.CSemantics.Objects
 open LCC.Mem (valid_pointer valid_block)
-open LCC.AArch64.Mem (Agree Frame)
+open LCC.AArch64.Mem (Agree Frame Rest Same)
 
-/-! ## Operators see only the permissions -/
+/-! ## Operators see only the permissions
+
+Most of them do not even look at these (`cast_free`, `stepped_free`, `binary_seen`). -/
 
 section
 variable {m m' : Mem} (h : valid_pointer m' = valid_pointer m)
@@ -268,6 +363,83 @@ theorem stepped_same (K : Composites) (d : Cop.incr_or_decr) (v : Val) (t : Ctyp
   simp only [stepped, incrdecr_same h, cast_same h]
 
 end
+
+theorem pointer_seen {b : Block} {m m' : Mem} (h : PMap.get b m'.mem_access = PMap.get b m.mem_access) (o : Int) :
+    valid_pointer m' b o = valid_pointer m b o :=
+  decide_eq_decide.mpr (by unfold Mem.perm; rw [h])
+
+theorem weak_seen {b : Block} {m m' : Mem} (h : PMap.get b m'.mem_access = PMap.get b m.mem_access) (o : Int) :
+    Mem.weak_valid_pointer m' b o = Mem.weak_valid_pointer m b o := by
+  unfold Mem.weak_valid_pointer; rw [pointer_seen h, pointer_seen h]
+
+/-- Only a conversion to `_Bool` depends on the memory. -/
+theorem cast_free {s t : Ctypes.type} (h : isBool t = false) (v : Val) (m m' : Mem) :
+    Cop.sem_cast v s t m' = Cop.sem_cast v s t m := by
+  have : Cop.classify_cast s t ≠ .cast_case_i2bool ∧ Cop.classify_cast s t ≠ .cast_case_l2bool := by
+    unfold Cop.classify_cast
+    split <;> (try split) <;> (try split) <;> simp_all [isBool]
+  unfold Cop.sem_cast
+  split <;> first | rfl | (rename_i h; exact absurd h this.1) | (rename_i h; exact absurd h this.2)
+
+/-- A pointer becomes a truth value only if it is valid. -/
+theorem cast_seen {v : Val} {m m' : Mem}
+    (h : ∀ b o, v = .Vptr b o → PMap.get b m'.mem_access = PMap.get b m.mem_access) (s t : Ctypes.type) :
+    Cop.sem_cast v s t m' = Cop.sem_cast v s t m := by
+  cases v with
+  | Vptr b o => unfold Cop.sem_cast; dsimp only; rw [weak_seen (h b o rfl)]
+  | _ => rfl
+
+theorem bool_seen {v : Val} {m m' : Mem}
+    (h : ∀ b o, v = .Vptr b o → PMap.get b m'.mem_access = PMap.get b m.mem_access) (t : Ctypes.type) :
+    Cop.bool_val v t m' = Cop.bool_val v t m := by
+  cases v with
+  | Vptr b o => unfold Cop.bool_val; dsimp only; rw [weak_seen (h b o rfl)]
+  | _ => rfl
+
+theorem binarith_free (i : Ctypes.signedness → Int32 → Int32 → Option Val)
+    (l : Ctypes.signedness → Int64 → Int64 → Option Val) (f : Float → Float → Option Val)
+    (g : Float32' → Float32' → Option Val) (v : Val) (s : Ctypes.type) (w : Val) (t : Ctypes.type) (m m' : Mem) :
+    Cop.sem_binarith i l f g v s w t m' = Cop.sem_binarith i l f g v s w t m := by
+  have hb : isBool (Cop.binarith_type (Cop.classify_binarith s t)) = false := by
+    cases Cop.classify_binarith s t <;> rfl
+  simp only [Cop.sem_binarith, cast_free hb _ m m']
+
+theorem add_free (ce : Ctypes.composite_env) (v : Val) (s : Ctypes.type) (w : Val) (t : Ctypes.type) (m m' : Mem) :
+    Cop.sem_add ce v s w t m' = Cop.sem_add ce v s w t m := by
+  simp only [Cop.sem_add, binarith_free _ _ _ _ v s w t m m']
+
+theorem sub_free (ce : Ctypes.composite_env) (v : Val) (s : Ctypes.type) (w : Val) (t : Ctypes.type) (m m' : Mem) :
+    Cop.sem_sub ce v s w t m' = Cop.sem_sub ce v s w t m := by
+  simp only [Cop.sem_sub, binarith_free _ _ _ _ v s w t m m']
+
+/-- One more or one less: the result is converted from an integer type if the object is a `_Bool`,
+    so no pointer is tested. -/
+theorem stepped_free {K : Composites} (d : Cop.incr_or_decr) (v : Val) (t : Ctypes.type) (m m' : Mem) :
+    stepped K d v t m' = stepped K d v t m := by
+  have h : Cop.sem_incrdecr K.env d v t m' = Cop.sem_incrdecr K.env d v t m := by
+    cases d <;> simp only [Cop.sem_incrdecr, add_free _ _ _ _ _ m m', sub_free _ _ _ _ _ m m']
+  unfold stepped
+  rw [h]
+  congr 1; funext w
+  cases hb : isBool t with
+  | false => exact cast_free hb ..
+  | true =>
+    unfold isBool at hb
+    split at hb
+    · cases w <;> rfl
+    · cases hb
+
+/-- A comparison only looks at the blocks of its operands. -/
+theorem cmp_ptr_seen {v w : Val} {m m' : Mem}
+    (hv : ∀ b o, v = .Vptr b o → PMap.get b m'.mem_access = PMap.get b m.mem_access)
+    (hw : ∀ b o, w = .Vptr b o → PMap.get b m'.mem_access = PMap.get b m.mem_access) (c : Comparison) :
+    Cop.cmp_ptr m' c v w = Cop.cmp_ptr m c v w := by
+  unfold Cop.cmp_ptr Val.cmplu_bool Val.cmpu_bool Val.weak_valid_ptr
+  cases v <;> cases w <;> first
+    | rfl
+    | simp only [pointer_seen (hv _ _ rfl), pointer_seen (hw _ _ rfl)]
+    | simp only [pointer_seen (hv _ _ rfl)]
+    | simp only [pointer_seen (hw _ _ rfl)]
 
 /-! ## The bytes of a log -/
 
@@ -379,80 +551,120 @@ theorem apart_bytes {X Y : Log} (h : apart X Y) {b : Block} {o : Int} :
 
 /-! ## Local computations -/
 
-/-- The bytes that agree after a computation with the log `X`. -/
-abbrev grow (F : Block → Int → Prop) (X : Log) (b : Block) (o : Int) : Prop := F b o ∨ Writes X b o
+/-- What a computation does with permissions: old blocks have the `same` ones, new blocks are
+    `dead` at the end. This is so for all functions but `malloc` and `free`. -/
+structure Calm where
+  same : Bool := true
+  dead : Bool := true
 
 /-- `c` continues a computation with the log `X`. Its own log includes `X`. It changes old blocks
-    only where it writes, its new blocks are dead at the end, and it does the same in every memory
-    that agrees on what it reads. -/
-def After {α : Type} (X : Log) (c : Mem → Option (Out α)) : Prop :=
+    only where it writes, and it does the same in every memory that agrees on the bytes in its log.
+    That memory may have other permissions elsewhere, for example after a `free`.
+    With `calm.same` it changes no permissions of old blocks, otherwise `free` writes to the header
+    of a block. With `calm.dead` its new blocks are dead at the end, otherwise some may be from `malloc`. -/
+def After {α : Type} (X : Log) (c : Mem → Option (Out α)) (calm : Calm := {}) : Prop :=
   ∀ m a m₁ L, c m = some (a, m₁, L) →
     (∀ b o, Reads X b o → Reads L b o) ∧ (∀ b o, Writes X b o → Writes L b o) ∧
-    (∀ n, Pos.le n m.nextblock → Frame n (Writes L) m m₁) ∧ Mem.Dead m m₁ ∧
-    ∀ F m', Agree F m m' → (∀ b o, Reads L b o → F b o) → (∀ b o, Writes X b o → F b o) →
-      ∃ m₁', c m' = some (a, m₁', L) ∧ Agree (grow F L) m₁ m₁'
+    (∀ n, Pos.le n m.nextblock → Rest (-margin) n (Writes L) m m₁) ∧
+    (calm.same = true → Same m m₁) ∧ (calm.dead = true → Mem.Dead m m₁) ∧
+    ∀ F m', Agree F m m' → (∀ b o, Reads L b o ∨ Writes L b o → F b o) →
+      ∃ m₁', c m' = some (a, m₁', L) ∧ Agree F m₁ m₁'
 
 /-- A computation of its own. -/
-abbrev Local {α : Type} (c : Mem → Option (Out α)) : Prop := After [] c
+abbrev Local {α : Type} (c : Mem → Option (Out α)) (calm : Calm := {}) : Prop := After [] c calm
 
-variable {α β γ : Type} {X Y : Log}
+variable {α β γ : Type} {X Y : Log} {calm : Calm}
 
-theorem After.none : After X (fun _ => (Option.none : Option (Out α))) := fun _ _ _ _ h => nomatch h
+theorem After.frame {c : Mem → Option (Out α)} (hc : After X c) {m m₁ : Mem} {a : α} {L : Log}
+    (h : c m = some (a, m₁, L)) {n : Block} (hn : Pos.le n m.nextblock) : Frame n (Writes L) m m₁ :=
+  let ⟨_, _, f, s, _⟩ := hc m a m₁ L h
+  (f n hn).frame (s rfl) hn
 
-/-- The end of a computation, where the log may be written in another form. -/
-theorem After.done {a : α} {L : Log} (hr : ∀ b o, Reads L b o ↔ Reads X b o)
-    (hw : ∀ b o, Writes L b o ↔ Writes X b o) : After X (fun m => some (a, m, L)) := by
+theorem After.dead {c : Mem → Option (Out α)} (hc : After X c) {m m₁ : Mem} {a : α} {L : Log}
+    (h : c m = some (a, m₁, L)) : Mem.Dead m m₁ := (hc m a m₁ L h).2.2.2.2.1 rfl
+
+/-- The weaker property. -/
+theorem After.weaken {c : Mem → Option (Out α)} (hc : After X c) : After X c calm := fun m a m₁ L h =>
+  let ⟨r, w, f, s, d, e⟩ := hc m a m₁ L h
+  ⟨r, w, f, fun _ => s rfl, fun _ => d rfl, e⟩
+
+/-- New blocks are the same in both memories. -/
+theorem After.fresh {c : Mem → Option (Out α)} (hc : Local c calm) {m m₁ : Mem} {a : α} {L : Log}
+    (h : c m = some (a, m₁, L)) {F : Block → Int → Prop} {m' : Mem} (hs : Agree F m m')
+    (hF : ∀ b o, Reads L b o ∨ Writes L b o → F b o) :
+    ∃ m₁', c m' = some (a, m₁', L) ∧ Agree (fun b o => F b o ∨ ¬ valid_block m b) m₁ m₁' :=
+  (hc m a m₁ L h).2.2.2.2.2 _ m' (hs.mono fun _ _ hv h => h.resolve_right fun h => h hv)
+    fun b o h => .inl (hF b o h)
+
+theorem After.none : After X (fun _ => (Option.none : Option (Out α))) calm := fun _ _ _ _ h => nomatch h
+
+/-- The end of a computation, where the log may be written in another form and have more reads. -/
+theorem After.done {a : α} {L : Log} (hr : ∀ b o, Reads X b o → Reads L b o)
+    (hw : ∀ b o, Writes L b o ↔ Writes X b o) : After X (fun m => some (a, m, L)) calm := by
   intro m a' m₁ L' h
   cases h
-  refine ⟨fun b o => (hr b o).mpr, fun b o => (hw b o).mpr, fun _ _ => .refl, .refl m, ?_⟩
-  exact fun F m' hs _ hX => ⟨m', rfl, hs.mono fun b o _ h => h.elim id fun h => hX b o ((hw b o).mp h)⟩
+  exact ⟨hr, fun b o => (hw b o).mpr, fun _ _ => .refl, fun _ _ _ => rfl, fun _ => .refl m,
+    fun F m' hs _ => ⟨m', rfl, hs⟩⟩
 
-theorem After.pure {a : α} : After X (fun m => some (a, m, X)) := .done (fun _ _ => .rfl) fun _ _ => .rfl
+theorem After.congr {c c' : Mem → Option (Out α)} (h : After X c calm) (e : c = c') : After X c' calm := e ▸ h
 
-/-- Run `c`, then go on with its result. -/
-theorem After.bind {c : Mem → Option (Out α)} (hc : Local c) {k : Out α → Option (Out β)}
-    (hk : ∀ a Y, After (X ++ Y) (fun m => k (a, m, Y))) : After X (fun m => (c m).bind k) := by
+theorem After.pure {a : α} : After X (fun m => some (a, m, X)) calm := .done (fun _ _ => id) fun _ _ => .rfl
+
+/-- Run `c`, then go on with a result of `c`. -/
+theorem After.bindOf {c : Mem → Option (Out α)} (hc : Local c calm) {k : Out α → Option (Out β)}
+    (hk : ∀ a Y, (∃ m m₁, c m = some (a, m₁, Y)) → After (X ++ Y) (fun m => k (a, m, Y)) calm) :
+    After X (fun m => (c m).bind k) calm := by
   intro m b m₂ L h
   obtain ⟨⟨a, m₁, Y⟩, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨-, -, f₁, d₁, s₁⟩ := hc m a m₁ Y h₁
-  obtain ⟨r₂, w₂, f₂, d₂, s₂⟩ := hk a Y m₁ b m₂ L h₂
-  have hX : ∀ b o, Writes X b o → Writes L b o := fun b o h => w₂ b o (Writes.append.mpr (.inl h))
+  obtain ⟨-, -, f₁, p₁, d₁, s₁⟩ := hc m a m₁ Y h₁
+  obtain ⟨r₂, w₂, f₂, p₂, d₂, s₂⟩ := hk a Y ⟨m, m₁, h₁⟩ m₁ b m₂ L h₂
   have hY : ∀ b o, Writes Y b o → Writes L b o := fun b o h => w₂ b o (Writes.append.mpr (.inr h))
-  refine ⟨fun b o h => r₂ b o (Reads.append.mpr (.inl h)), hX, fun n hn => ?_, d₁.trans d₂ (f₂ _ (Pos.le_refl _)),
-    fun F m' hs hr hw => ?_⟩
+  have hn := (f₁ _ (Pos.le_refl _)).next
+  refine ⟨fun b o h => r₂ b o (Reads.append.mpr (.inl h)), fun b o h => w₂ b o (Writes.append.mpr (.inl h)),
+    fun n hn => ?_, fun h => (p₁ h).trans (p₂ h) hn, fun h => (d₁ h).trans_rest (d₂ h) (f₂ _ (Pos.le_refl _)),
+    fun F m' hs hF => ?_⟩
   · have hn₁ := Pos.le_trans hn (f₁ n hn).next
     exact ((f₁ n hn).trans (f₂ n hn₁)).mono fun b o _ h => h.elim (hY b o) id
-  · obtain ⟨m₁', e₁, hs₁⟩ := s₁ F m' hs (fun b o h => hr b o (r₂ b o (Reads.append.mpr (.inr h))))
-      (fun b o h => absurd h Writes.nil)
-    obtain ⟨m₂', e₂, hs₂⟩ := s₂ _ m₁' hs₁ (fun b o h => .inl (hr b o h)) fun b o h =>
-      (Writes.append.mp h).elim (fun h => .inl (hw b o h)) .inr
-    refine ⟨m₂', Option.bind_eq_some_iff.mpr ⟨_, e₁, e₂⟩, hs₂.mono fun b o _ h => ?_⟩
-    exact h.elim (fun h => .inl (.inl h)) .inr
+  · obtain ⟨m₁', e₁, hs₁⟩ := s₁ F m' hs fun b o h =>
+      hF b o (h.imp (fun h => r₂ b o (Reads.append.mpr (.inr h))) (hY b o))
+    obtain ⟨m₂', e₂, hs₂⟩ := s₂ F m₁' hs₁ hF
+    exact ⟨m₂', Option.bind_eq_some_iff.mpr ⟨_, e₁, e₂⟩, hs₂⟩
 
-/-- A step that only depends on the permissions. -/
-theorem After.step {f : Mem → Option α} (hf : ∀ m m', valid_pointer m' = valid_pointer m → f m' = f m)
-    {k : α → Mem → Option (Out β)} (hk : ∀ a, After X (k a)) :
-    After X (fun m => (f m).bind fun a => k a m) := by
+theorem After.bind {c : Mem → Option (Out α)} (hc : Local c calm) {k : Out α → Option (Out β)}
+    (hk : ∀ a Y, After (X ++ Y) (fun m => k (a, m, Y)) calm) : After X (fun m => (c m).bind k) calm :=
+  .bindOf hc fun a Y _ => hk a Y
+
+/-- The blocks whose headers are in the log have the same permissions. -/
+def Seen (X : Log) (m m' : Mem) : Prop :=
+  ∀ b, Reads X b (-margin) → PMap.get b m'.mem_access = PMap.get b m.mem_access
+
+/-- A step that only depends on the permissions of blocks that the log has. -/
+theorem After.stepOf {f : Mem → Option α} (hf : ∀ m m', Seen X m m' → f m' = f m)
+    {k : α → Mem → Option (Out β)} (hk : ∀ a, (∃ m, f m = some a) → After X (k a) calm) :
+    After X (fun m => (f m).bind fun a => k a m) calm := by
   intro m b m₁ L h
   obtain ⟨a, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨r, w, fr, d, s⟩ := hk a m b m₁ L h₂
-  refine ⟨r, w, fr, d, fun F m' hs hr hw => ?_⟩
-  obtain ⟨m₁', e, hs₁⟩ := s F m' hs hr hw
-  exact ⟨m₁', Option.bind_eq_some_iff.mpr ⟨a, (hf m m' hs.pointer).trans h₁, e⟩, hs₁⟩
+  obtain ⟨r, w, fr, p, d, s⟩ := hk a ⟨m, h₁⟩ m b m₁ L h₂
+  refine ⟨r, w, fr, p, d, fun F m' hs hF => ?_⟩
+  obtain ⟨m₁', e, hs₁⟩ := s F m' hs hF
+  exact ⟨m₁', Option.bind_eq_some_iff.mpr ⟨a, (hf m m' fun b h => hs.block b (hF b _ (.inl (r b _ h)))).trans h₁, e⟩, hs₁⟩
+
+theorem After.step {f : Mem → Option α} (hf : ∀ m m', Seen X m m' → f m' = f m)
+    {k : α → Mem → Option (Out β)} (hk : ∀ a, After X (k a) calm) :
+    After X (fun m => (f m).bind fun a => k a m) calm := .stepOf hf fun a _ => hk a
 
 /-- A step that does not depend on the memory. -/
 theorem After.fixed {r : Option α} {k : α → Mem → Option (Out β)}
-    (hk : ∀ a, r = some a → After X (k a)) : After X (fun m => r.bind fun a => k a m) := by
+    (hk : ∀ a, r = some a → After X (k a) calm) : After X (fun m => r.bind fun a => k a m) calm := by
   cases r with
   | none => exact .none
   | some a => exact hk a rfl
 
-theorem After.mono {c : Mem → Option (Out α)} (h : After X c) (hr : ∀ b o, Reads Y b o → Reads X b o)
-    (hw : ∀ b o, Writes Y b o ↔ Writes X b o) : After Y c := by
+theorem After.mono {c : Mem → Option (Out α)} (h : After X c calm) (hr : ∀ b o, Reads Y b o → Reads X b o)
+    (hw : ∀ b o, Writes Y b o ↔ Writes X b o) : After Y c calm := by
   intro m a m₁ L e
-  obtain ⟨r, w, f, d, s⟩ := h m a m₁ L e
-  exact ⟨fun b o h => r b o (hr b o h), fun b o h => w b o ((hw b o).mp h), f, d, fun F m' hs hL hY =>
-    s F m' hs hL fun b o h => hY b o ((hw b o).mpr h)⟩
+  obtain ⟨r, w, f, p, d, s⟩ := h m a m₁ L e
+  exact ⟨fun b o h => r b o (hr b o h), fun b o h => w b o ((hw b o).mp h), f, p, d, s⟩
 
 /-! ## Loads and stores -/
 
@@ -464,13 +676,13 @@ theorem carrier_same {F : Block → Int → Prop} {m m' : Mem} (hs : Agree F m m
     carrier m' b o sz = carrier m b o sz := by
   unfold carrier; rw [hs.loadv hF]
 
-/-- Read an object, then go on. -/
-theorem After.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem → Option (Out β)}
-    (hk : ∀ v Y, After (X ++ Y) (k (v, Y))) :
-    After X (fun m => (fetch K t m i).bind fun r => k r m) := by
+/-- Read an object, then go on with a value that it can have. -/
+theorem After.fetchOf {t : Ctypes.type} {i : Item} {k : Val × Log → Mem → Option (Out β)}
+    (hk : ∀ v Y, (∃ m, fetch K t m i = some (v, Y)) → After (X ++ Y) (k (v, Y)) calm) :
+    After X (fun m => (fetch K t m i).bind fun r => k r m) calm := by
   intro m b m₁ L h
   obtain ⟨⟨v, Y⟩, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨r, w, f, d, s⟩ := hk v Y m b m₁ L h₂
+  obtain ⟨r, w, f, p, d, s⟩ := hk v Y ⟨m, h₁⟩ m b m₁ L h₂
   have hY : ∀ b o, ¬ Writes Y b o ∧ (Reads Y b o → Reads L b o) := by
     refine fun b o => ⟨?_, fun h => r b o (Reads.append.mpr (.inr h))⟩
     unfold Objects.fetch at h₁
@@ -488,9 +700,8 @@ theorem After.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem → Opt
       · cases h₁; exact Writes.of_read
       · contradiction
   refine ⟨fun b o h => r b o (Reads.append.mpr (.inl h)), fun b o h =>
-    w b o (Writes.append.mpr (.inl h)), f, d, fun F m' hs hr hw => ?_⟩
-  obtain ⟨m₁', e, hs₁⟩ := s F m' hs hr fun b o h => (Writes.append.mp h).elim (hw b o) fun h =>
-    absurd h (hY b o).1
+    w b o (Writes.append.mpr (.inl h)), f, p, d, fun F m' hs hF => ?_⟩
+  obtain ⟨m₁', e, hs₁⟩ := s F m' hs hF
   refine ⟨m₁', Option.bind_eq_some_iff.mpr ⟨_, ?_, e⟩, hs₁⟩
   rw [← h₁]
   unfold Objects.fetch at h₁ ⊢
@@ -499,20 +710,296 @@ theorem After.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem → Opt
   · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
     obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
     cases h₁
-    rw [carrier_same hs fun i h₁ h₂ => hr _ i ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩))]
+    rw [carrier_same hs fun i h₁ h₂ => hF _ i (.inl ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩)))]
   · split at h₁
     · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       cases h₁
-      rw [hs.loadv fun i h₁ h₂ => hr _ i ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩))]
+      rw [hs.loadv fun i h₁ h₂ => hF _ i (.inl ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩)))]
     · rfl
     · rfl
     · contradiction
 
-theorem rvalue_local {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r) :
-    Local (fun m => rvalue K t (r m)) :=
+theorem After.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem → Option (Out β)}
+    (hk : ∀ v Y, After (X ++ Y) (k (v, Y)) calm) :
+    After X (fun m => (fetch K t m i).bind fun r => k r m) calm := .fetchOf fun v Y _ => hk v Y
+
+/-- The use of a value only reads. -/
+theorem look_reads {t : Ctypes.type} {v : Val} {Z : Log} (h : look t v = some Z) :
+    ∀ a ∈ Z, ∃ b, v = .Vptr b (match v with | .Vptr _ o => o | _ => POfs.zero) ∧ a = .bytes .read b (-margin) 0 := by
+  unfold look at h
+  split at h
+  · cases h; exact nofun
+  · cases h; exact nofun
+  · split at h
+    · contradiction
+    · cases h; intro a ha; exact ⟨_, rfl, List.mem_singleton.mp ha⟩
+    · cases h; exact nofun
+
+theorem Writes.of_look {t : Ctypes.type} {v : Val} {Z : Log} (h : look t v = some Z) {b : Block} {o : Int} :
+    ¬ Writes Z b o := by
+  rintro ⟨k, _, _, hk, ha, _⟩
+  obtain ⟨_, _, h⟩ := look_reads h _ ha
+  cases h; exact hk rfl
+
+theorem use_bind (t : Ctypes.type) (v : Val) (X : Log) (m : Mem) :
+    use t (v, m, X) = (look t v).bind fun Z => some (v, m, X ++ Z) := Option.map_eq_bind ..
+
+theorem load_value (t : Ctypes.type) (v : Val) (m : Mem) (X : Log) :
+    load K t (some (.value v, m, X)) = some (v, m, X) := congrArg (fun X => some (v, m, X)) (List.append_nil X)
+
+theorem rvalue_value (t : Ctypes.type) (v : Val) (m : Mem) (X : Log) :
+    rvalue K t (some (.value v, m, X)) = (look t v).bind fun Z => some (v, m, X ++ Z) := by
+  rw [rvalue, load_value, Option.bind_some, use_bind]
+
+theorem load_iff {t : Ctypes.type} {r : Option (Out Item)} {v : Val} {m : Mem} {X : Log} :
+    load K t r = some (v, m, X) ↔ ∃ i Y Z, r = some (i, m, Y) ∧ fetch K t m i = some (v, Z) ∧ X = Y ++ Z := by
+  constructor
+  · intro h
+    obtain ⟨⟨i, _, Y⟩, h₁, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨_, Z⟩, h₂, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h; exact ⟨i, Y, Z, h₁, h₂, rfl⟩
+  · rintro ⟨i, Y, Z, rfl, h₂, rfl⟩
+    simp only [load, Option.bind_eq_bind, Option.bind_some, h₂]; rfl
+
+theorem rvalue_iff {t : Ctypes.type} {r : Option (Out Item)} {v : Val} {m : Mem} {X : Log} :
+    rvalue K t r = some (v, m, X) ↔ ∃ Y Z, load K t r = some (v, m, Y) ∧ look t v = some Z ∧ X = Y ++ Z := by
+  constructor
+  · intro h
+    obtain ⟨⟨_, _, Y⟩, h₁, h⟩ := Option.bind_eq_some_iff.mp h
+    rw [use_bind] at h
+    obtain ⟨Z, h₂, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h; exact ⟨Y, Z, h₁, h₂, rfl⟩
+  · rintro ⟨Y, Z, h₁, h₂, rfl⟩
+    exact Option.bind_eq_some_iff.mpr ⟨_, h₁, by rw [use_bind, h₂]; rfl⟩
+
+/-- Structures and nothing are used without a look. -/
+theorem use_copy {t : Ctypes.type} (h : Ctypes.access_mode t = .By_copy) (o : Out Val) : use t o = some o := by
+  obtain ⟨v, m, X⟩ := o
+  have : look t v = some [] := by unfold look; rw [h]
+  rw [use_bind, this, Option.bind_some, List.append_nil]
+
+theorem rvalue_copy {t : Ctypes.type} (h : Ctypes.access_mode t = .By_copy) (r : Option (Out Item)) :
+    rvalue K t r = load K t r := by
+  unfold rvalue
+  cases load K t r with
+  | none => rfl
+  | some o => exact use_copy h o
+
+theorem events_look {t : Ctypes.type} {v : Val} {Z : Log} (h : look t v = some Z) : events Z = [] :=
+  List.filterMap_eq_nil_iff.mpr fun a ha => by
+    obtain ⟨_, _, rfl⟩ := look_reads h a ha; rfl
+
+theorem After.use {t : Ctypes.type} {v : Val} : After X (fun m => Objects.use t (v, m, X)) calm := by
+  simp only [use_bind]
+  exact After.fixed fun Z hZ => .done (fun _ _ h => Reads.append.mpr (.inl h)) fun _ _ => by
+    simp [Writes.append, Writes.of_look hZ]
+
+theorem load_local {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r calm) :
+    Local (fun m => load K t (r m)) calm :=
   After.bind h fun _ _ => After.fetch fun _ _ => .done (by simp [Reads.append]) (by simp [Writes.append])
+
+theorem rvalue_local {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r calm) :
+    Local (fun m => rvalue K t (r m)) calm :=
+  After.bind (load_local h) fun _ _ => After.use
+
+/-- The log `X` has the use of `v`. -/
+def Looked (t : Ctypes.type) (v : Val) (X : Log) : Prop :=
+  ∃ Z, look t v = some Z ∧ ∀ b o, Reads Z b o → Reads X b o
+
+theorem Looked.left {t : Ctypes.type} {v : Val} (h : Looked t v X) (Y : Log) : Looked t v (X ++ Y) :=
+  let ⟨Z, hZ, hr⟩ := h; ⟨Z, hZ, fun b o h => Reads.append.mpr (.inl (hr b o h))⟩
+
+theorem Looked.right {t : Ctypes.type} {v : Val} (h : Looked t v Y) (X : Log) : Looked t v (X ++ Y) :=
+  let ⟨Z, hZ, hr⟩ := h; ⟨Z, hZ, fun b o h => Reads.append.mpr (.inr (hr b o h))⟩
+
+theorem rvalue_looked {t : Ctypes.type} {r : Option (Out Item)} {v : Val} {m : Mem}
+    (h : rvalue K t r = some (v, m, X)) : Looked t v X := by
+  obtain ⟨Y, Z, -, hZ, rfl⟩ := rvalue_iff.mp h
+  exact ⟨Z, hZ, fun b o h => Reads.append.mpr (.inr h)⟩
+
+/-- `void` and structures, for which no operator has a meaning. -/
+theorem plain_type (t : Ctypes.type) : (Ctypes.access_mode t ≠ .By_copy ∧ Ctypes.access_mode t ≠ .By_nothing) ∨
+    t = .Tvoid ∨ (∃ i a, t = .Tstruct i a) ∨ ∃ i a, t = .Tunion i a := by
+  unfold Ctypes.access_mode; split <;> simp
+
+theorem Looked.seen {t : Ctypes.type} {v : Val} (h : Looked t v X) {m m' : Mem} (hs : Seen X m m')
+    (ht : Ctypes.access_mode t ≠ .By_copy ∧ Ctypes.access_mode t ≠ .By_nothing) :
+    ∀ b o, v = .Vptr b o → PMap.get b m'.mem_access = PMap.get b m.mem_access := by
+  rintro b o rfl
+  obtain ⟨Z, hZ, hr⟩ := h
+  unfold look at hZ
+  split at hZ
+  · exact absurd ‹_› ht.1
+  · exact absurd ‹_› ht.2
+  · cases hZ
+    exact hs b (hr _ _ ⟨_, _, .head _, Int.le_refl _, by decide⟩)
+
+theorem cast_looked {s t : Ctypes.type} {v : Val} (h : Looked s v X) {m m' : Mem} (hs : Seen X m m') :
+    Cop.sem_cast v s t m' = Cop.sem_cast v s t m := by
+  rcases plain_type s with hs' | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+  · exact cast_seen (h.seen hs hs') ..
+  all_goals cases t with
+    | Tfloat z => cases z <;> rfl
+    | _ => rfl
+
+theorem bool_looked {t : Ctypes.type} {v : Val} (h : Looked t v X) {m m' : Mem} (hs : Seen X m m') :
+    Cop.bool_val v t m' = Cop.bool_val v t m := by
+  rcases plain_type t with ht | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+  · exact bool_seen (h.seen hs ht) _
+  all_goals rfl
+
+theorem unary_looked {t : Ctypes.type} {v : Val} (h : Looked t v X) (op : Cop.unary_operation) {m m' : Mem}
+    (hs : Seen X m m') : Cop.sem_unary_operation op v t m' = Cop.sem_unary_operation op v t m := by
+  cases op <;> simp only [Cop.sem_unary_operation, Cop.sem_notbool, bool_looked h hs]
+
+theorem cmp_looked {s t : Ctypes.type} {v w : Val} (hv : Looked s v X) (hw : Looked t w X) (c : Comparison)
+    {m m' : Mem} (hs : Seen X m m') : Cop.sem_cmp c v s w t m' = Cop.sem_cmp c v s w t m := by
+  have nothing : Cop.classify_cmp s t = .cmp_default → Cop.sem_cmp c v s w t m' = Cop.sem_cmp c v s w t m := by
+    intro h; unfold Cop.sem_cmp; rw [h]; exact binarith_free ..
+  rcases plain_type s with h₁ | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+  · rcases plain_type t with h₂ | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+    · have hv := hv.seen hs h₁
+      have hw := hw.seen hs h₂
+      have hn : ∀ {n : Ptrofs}, ∀ b o, Vptrofs n = .Vptr b o →
+          PMap.get b m'.mem_access = PMap.get b m.mem_access := fun _ _ h => by cases h
+      unfold Cop.sem_cmp
+      split
+      · exact cmp_ptr_seen hv hw c
+      · split
+        · exact cmp_ptr_seen hv hn c
+        · rw [cmp_ptr_seen hv hw c]
+        · rfl
+      · split
+        · exact cmp_ptr_seen hn hw c
+        · rw [cmp_ptr_seen hv hw c]
+        · rfl
+      · split
+        · exact cmp_ptr_seen hv hn c
+        · rw [cmp_ptr_seen hv hw c]
+        · rfl
+      · split
+        · exact cmp_ptr_seen hn hw c
+        · rw [cmp_ptr_seen hv hw c]
+        · rfl
+      · exact binarith_free ..
+    all_goals
+      refine nothing ?_
+      unfold Cop.classify_cmp
+      split <;> first | rfl | (rename_i h; cases h)
+  all_goals exact nothing rfl
+
+theorem binary_looked {ce : Ctypes.composite_env} {op : Cop.binary_operation} {s t : Ctypes.type} {v w : Val}
+    (hv : Looked s v X) (hw : Looked t w X) {m m' : Mem} (hs : Seen X m m') :
+    Cop.sem_binary_operation ce op v s w t m' = Cop.sem_binary_operation ce op v s w t m := by
+  cases op <;> simp only [Cop.sem_binary_operation, add_free _ _ _ _ _ m m', sub_free _ _ _ _ _ m m',
+    Cop.sem_mul, Cop.sem_div, Cop.sem_mod, Cop.sem_and, Cop.sem_or, Cop.sem_xor,
+    binarith_free _ _ _ _ _ _ _ _ m m', cmp_looked hv hw _ hs]
+
+/-- The operators of compound assignments do not look at the memory. -/
+theorem update_free {op : C.binary_operator} {q : Cop.binary_operation} (h : Scalars.binary op = .update q)
+    (ce : Ctypes.composite_env) (v : Val) (s : Ctypes.type) (w : Val) (t : Ctypes.type) (m m' : Mem) :
+    Cop.sem_binary_operation ce q v s w t m' = Cop.sem_binary_operation ce q v s w t m := by
+  cases op <;> cases h <;> simp only [Cop.sem_binary_operation, add_free _ _ _ _ _ m m', sub_free _ _ _ _ _ m m',
+    Cop.sem_mul, Cop.sem_div, Cop.sem_mod, Cop.sem_and, Cop.sem_or, Cop.sem_xor, binarith_free _ _ _ _ _ _ _ _ m m']
+
+theorem binarith_plain {i : Ctypes.signedness → Int32 → Int32 → Option Val}
+    {l : Ctypes.signedness → Int64 → Int64 → Option Val} {f : Float → Float → Option Val}
+    {g : Float32' → Float32' → Option Val} {v : Val} {s : Ctypes.type} {w : Val} {t : Ctypes.type} {m : Mem}
+    {b : Block} {o : Ptrofs} (hi : ∀ sg x y, i sg x y ≠ some (.Vptr b o)) (hl : ∀ sg x y, l sg x y ≠ some (.Vptr b o))
+    (hf : ∀ x y, f x y ≠ some (.Vptr b o)) (hg : ∀ x y, g x y ≠ some (.Vptr b o)) :
+    Cop.sem_binarith i l f g v s w t m ≠ some (.Vptr b o) := by
+  intro h
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+  split at h
+  · exact hi _ _ _ h
+  · exact hl _ _ _ h
+  · exact hf _ _ h
+  · exact hg _ _ h
+  · cases h
+
+theorem pointer_type {t u : Ctypes.type} {a : Ctypes.attr} (h : Ctypes.typeconv t = .Tpointer u a) :
+    Ctypes.access_mode t ≠ .By_copy ∧ Ctypes.access_mode t ≠ .By_nothing := by
+  rcases plain_type t with ht | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+  · exact ht
+  all_goals cases h
+
+/-- If a compound assignment to an object without a pointer gives a pointer, then it has the block of
+    the right operand. -/
+theorem update_pointer {op : C.binary_operator} {q : Cop.binary_operation} (h : Scalars.binary op = .update q)
+    {ce : Ctypes.composite_env} {v : Val} {s : Ctypes.type} {w : Val} {t : Ctypes.type} {m : Mem} {b : Block}
+    {o : Ptrofs} (hv : ∀ b o, v ≠ .Vptr b o)
+    (he : Cop.sem_binary_operation ce q v s w t m = some (.Vptr b o)) :
+    (∃ p, w = .Vptr b p) ∧ Ctypes.access_mode t ≠ .By_copy ∧ Ctypes.access_mode t ≠ .By_nothing := by
+  have shift : ∀ {i l}, Cop.sem_shift i l v s w t ≠ some (.Vptr b o) := by
+    intro i l h
+    unfold Cop.sem_shift at h
+    split at h <;> (try split at h) <;> (try split at h) <;> cases h
+  cases op <;> cases h <;> simp only [Cop.sem_binary_operation] at he
+  all_goals first
+    | exact absurd he shift
+    | (refine absurd he (binarith_plain ?_ ?_ nofun nofun) <;>
+        (intro sg x y h; cases sg <;> (dsimp only at h; split at h <;> cases h)))
+    | exact absurd he (binarith_plain nofun nofun nofun nofun)
+    | skip
+  · unfold Cop.sem_add at he
+    split at he
+    · unfold Cop.sem_add_ptr_int at he
+      split at he <;> (try split at he) <;> cases he
+      exact absurd rfl (hv _ _)
+    · unfold Cop.sem_add_ptr_long at he
+      split at he <;> (try split at he) <;> cases he
+      exact absurd rfl (hv _ _)
+    · rename_i hc
+      refine ⟨?_, by
+        unfold Cop.classify_add at hc
+        split at hc <;> first | (cases hc; done) | (rename_i h; exact pointer_type h)⟩
+      unfold Cop.sem_add_ptr_int at he
+      split at he <;> (try split at he) <;> cases he
+      exact ⟨_, rfl⟩
+    · rename_i hc
+      refine ⟨?_, by
+        unfold Cop.classify_add at hc
+        split at hc <;> first | (cases hc; done) | (rename_i h; exact pointer_type h)⟩
+      unfold Cop.sem_add_ptr_long at he
+      split at he <;> (try split at he) <;> cases he
+      exact ⟨_, rfl⟩
+    · exact absurd he (binarith_plain nofun nofun nofun nofun)
+  · unfold Cop.sem_sub at he
+    split at he
+    · split at he <;> (try split at he) <;> cases he
+      exact absurd rfl (hv _ _)
+    · split at he <;> (try split at he) <;> cases he
+      exact absurd rfl (hv _ _)
+    · split at he
+      · split at he
+        · dsimp only at he; split at he <;> cases he
+        · cases he
+      · cases he
+    · exact absurd he (binarith_plain nofun nofun nofun nofun)
+
+/-- A `_Bool` object has no pointer. -/
+theorem fetch_bool {t : Ctypes.type} (ht : isBool t = true) {m : Mem} {i : Item} (hi : ∀ x, i ≠ .value x)
+    {v : Val} {Y : Log} (h : fetch K t m i = some (v, Y)) : ∀ b o, v ≠ .Vptr b o := by
+  rintro b o rfl
+  cases i with
+  | value x => exact hi x rfl
+  | bits =>
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+  | place c q =>
+    unfold isBool at ht
+    split at ht
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, hl, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      have hl := Mem.load_type _ _ _ _ _ (Mem.loadv_load _ _ _ _ _ hl)
+      simp [Val.has_type, type_of_chunk, LCC.Archi.ptr64] at hl
+    · cases ht
 
 /-- A store changes contents only. -/
 theorem assign_keeps {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} {m m₁ : Mem} {Z : Log}
@@ -541,7 +1028,7 @@ theorem writes_span {b c : Block} {o : Ptrofs} {n i : Int} (h : b = c ∧ POfs.u
     i < POfs.unsigned o + n) : Writes (span .pending b o n) c i := Writes.span.mpr h
 
 theorem assign_local {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
-    Local (assign K t b o v) := by
+    Local (assign K t b o v) calm := by
   intro m a m₁ L h
   have nil : ∀ {P : Prop} c i, (Reads [] c i → P) ∧ (Writes [] c i → P) := by
     intro P c i; constructor <;> (intro h; first | exact absurd h Reads.nil | exact absurd h Writes.nil)
@@ -559,15 +1046,13 @@ theorem assign_local {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
       have hp := Mem.store_put hm
       have hl : ((encode_val chunk v).length : Int) = size_chunk chunk := by
         rw [encode_val_length, size_chunk_conv]
-      refine ⟨fun n _ => hp.frame fun i h₁ h₂ => writes_span ⟨rfl, h₁, by rwa [hl] at h₂⟩,
-        .of_access hp.access, fun F m' hs _ _ => ?_⟩
-      obtain ⟨m₁', hm'⟩ := hs.store hm
-      refine ⟨m₁', ?_, hp.same (Mem.store_put hm') hs fun c i hw => hw.imp id fun hw => ?_⟩
-      · rw [hv]
-        simp only [Mem.storev, if_pos hlt, hm']
-        rfl
-      · obtain ⟨rfl, h₁, h₂⟩ := Writes.span.mp hw
-        exact ⟨rfl, h₁, by rwa [hl]⟩
+      refine ⟨fun n _ => Mem.Frame.rest <| hp.frame fun i h₁ h₂ => writes_span ⟨rfl, h₁, by rwa [hl] at h₂⟩,
+        fun _ => .of_access hp.access, fun _ => .of_access hp.access, fun F m' hs hF => ?_⟩
+      obtain ⟨m₁', hm', hs₁⟩ := hs.store hm fun i h₁ h₂ => hF _ i (.inr (writes_span ⟨rfl, h₁, h₂⟩))
+      refine ⟨m₁', ?_, hs₁⟩
+      rw [hv]
+      simp only [Mem.storev, if_pos hlt, hm']
+      rfl
     · contradiction
   · split at h
     · rename_i c q
@@ -577,27 +1062,24 @@ theorem assign_local {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
       cases h
       have hp := Mem.storebytes_put hm
       have hl := Mem.loadbytes_length _ _ _ _ _ hb
-      refine ⟨fun n _ => hp.frame fun i h₁ h₂ => Writes.append.mpr (.inr (writes_span ⟨rfl, h₁,
-        by omega⟩)), .of_access hp.access, fun F m' hs hr _ => ?_⟩
-      obtain ⟨m₁', hm'⟩ := hs.storebytes hm
+      refine ⟨fun n _ => Mem.Frame.rest <| hp.frame fun i h₁ h₂ => Writes.append.mpr (.inr (writes_span ⟨rfl, h₁,
+        by omega⟩)), fun _ => .of_access hp.access, fun _ => .of_access hp.access, fun F m' hs hF => ?_⟩
+      obtain ⟨m₁', hm', hs₁⟩ := hs.storebytes hm fun i h₁ h₂ =>
+        hF _ i (.inr (Writes.append.mpr (.inr (writes_span ⟨rfl, h₁, by omega⟩))))
       have hb' : Mem.loadbytes m' c (POfs.unsigned q) (K.size t) = some vs := by
-        rw [hs.loadbytes fun i h₁ h₂ => hr _ i (Reads.append.mpr (.inl (Reads.span.mpr ⟨rfl, h₁, h₂⟩)))]
+        rw [hs.loadbytes fun i h₁ h₂ => hF _ i (.inl (Reads.append.mpr (.inl (Reads.span.mpr ⟨rfl, h₁, h₂⟩))))]
         exact hb
-      refine ⟨m₁', ?_, hp.same (Mem.storebytes_put hm') hs fun c i hw => hw.imp id fun hw => ?_⟩
-      · dsimp only
-        rw [hv, hb']
-        simp only [Option.bind_eq_bind, Option.bind_some, hm']
-        rfl
-      · rcases Writes.append.mp hw with hw | hw
-        · exact absurd hw Writes.of_read
-        · obtain ⟨rfl, h₁, h₂⟩ := Writes.span.mp hw
-          exact ⟨rfl, h₁, by omega⟩
+      refine ⟨m₁', ?_, hs₁⟩
+      dsimp only
+      rw [hv, hb']
+      simp only [Option.bind_eq_bind, Option.bind_some, hm']
+      rfl
     · contradiction
   · contradiction
 
 /-- The log of a finished computation, up to its order and settled effects. -/
 macro "logs" : tactic => `(tactic| exact .done
-  (by intro b o; constructor <;> first | exact id | (simp only [Reads.append, Reads.settle, List.nil_append]; grind))
+  (by intro b o; first | exact id | (simp only [Reads.append, Reads.settle, List.nil_append]; grind))
   (by intro b o; constructor <;> first | exact id | (simp only [Writes.append, Writes.settle, List.nil_append]; grind)))
 
 /-- A store changes contents only. -/
@@ -619,7 +1101,7 @@ theorem store_keeps {t : Ctypes.type} {i : Item} {v w : Val} {m m₁ : Mem} {Z :
     · contradiction
   · contradiction
 
-theorem store_local {t : Ctypes.type} {i : Item} {v : Val} : Local (store K t i v) := by
+theorem store_local {t : Ctypes.type} {i : Item} {v : Val} : Local (store K t i v) calm := by
   cases i with
   | value => exact .none
   | place b o => exact After.bind assign_local fun _ _ => by logs
@@ -647,29 +1129,32 @@ theorem store_local {t : Ctypes.type} {i : Item} {v : Val} : Local (store K t i 
       have hl : ((encode_val (Cop.chunk_for_carrier sz) c).length : Int) =
           size_chunk (Cop.chunk_for_carrier sz) := by
         rw [encode_val_length, size_chunk_conv]
-      refine ⟨fun n _ => hp.frame fun i h₁ h₂ => Writes.append.mpr (.inr (writes_span ⟨rfl, h₁,
-        by rwa [hl] at h₂⟩)), .of_access hp.access, fun F m' hs hr _ => ?_⟩
-      obtain ⟨m₁', hm'⟩ := hs.store hm
-      refine ⟨m₁', ?_, hp.same (Mem.store_put hm') hs fun c i hw => hw.imp id fun hw => ?_⟩
+      refine ⟨fun n _ => Mem.Frame.rest <| hp.frame fun i h₁ h₂ => Writes.append.mpr (.inr (writes_span ⟨rfl, h₁,
+        by rwa [hl] at h₂⟩)), fun _ => .of_access hp.access, fun _ => .of_access hp.access, fun F m' hs hF => ?_⟩
+      obtain ⟨m₁', hm', hs₁⟩ := hs.store hm fun i h₁ h₂ =>
+        hF _ i (.inr (Writes.append.mpr (.inr (writes_span ⟨rfl, h₁, h₂⟩))))
+      refine ⟨m₁', ?_, hs₁⟩
       · refine Option.bind_eq_some_iff.mpr ⟨_, hf, Option.bind_eq_some_iff.mpr ⟨n, ?_,
           Option.bind_eq_some_iff.mpr ⟨m₁', ?_, rfl⟩⟩⟩
         · rw [carrier_same hs fun i h₁ h₂ =>
-            hr _ i (Reads.append.mpr (.inl (Reads.span.mpr ⟨rfl, h₁, h₂⟩)))]
+            hF _ i (.inl (Reads.append.mpr (.inl (Reads.span.mpr ⟨rfl, h₁, h₂⟩))))]
           exact hn
         · simp only [hc, Mem.storev, if_pos hle, hm']
-      · rcases Writes.append.mp hw with hw | hw
-        · exact absurd hw Writes.of_read
-        · obtain ⟨rfl, h₁, h₂⟩ := Writes.span.mp hw
-          exact ⟨rfl, h₁, by rwa [hl]⟩
     | _ => exact .none
 
 /-! ## Operators -/
 
+/-- An operator goes on with a value whose use is in the log. -/
+theorem After.operand {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r calm)
+    {k : Out Val → Option (Out β)} (hk : ∀ v Y, Looked t v Y → After (X ++ Y) (fun m => k (v, m, Y)) calm) :
+    After X (fun m => (rvalue K t (r m)).bind k) calm :=
+  .bindOf (rvalue_local h) fun v Y ⟨_, _, h⟩ => hk v Y (rvalue_looked h)
+
 theorem evalUnary_local {op : C.unary_operator} {t : Ctypes.type} {r : Mem → Option (Out Item)}
-    (h : Local r) : Local (fun m => evalUnary K op t (r m)) := by
+    (h : Local r calm) : Local (fun m => evalUnary K op t (r m)) calm := by
   unfold evalUnary
   split
-  · exact After.bind (rvalue_local h) fun _ _ => After.fixed fun _ _ => by logs
+  · exact After.bind (load_local h) fun _ _ => After.fixed fun _ _ => by logs
   · refine After.bind h fun i _ => ?_
     cases i with
     | place => logs
@@ -678,7 +1163,7 @@ theorem evalUnary_local {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     cases i with
     | place => exact After.fixed fun _ _ => by logs
     | _ => exact .none
-  · refine After.bind (rvalue_local h) fun v _ => ?_
+  · refine After.bind (load_local h) fun v _ => ?_
     cases v with
     | Vptr b o =>
       dsimp only
@@ -687,72 +1172,98 @@ theorem evalUnary_local {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
       · exact .none
     | _ => exact .none
   · split
-    · exact After.bind (rvalue_local h) fun _ _ => After.step (fun _ _ => (unary_same · ..)) fun _ => by logs
-    · exact After.bind (rvalue_local h) fun _ _ => by logs
+    · exact After.operand h fun _ _ hv => After.step (fun _ _ hs => unary_looked (hv.right _) _ hs) fun _ => by logs
+    · exact After.bind (load_local h) fun _ _ => by logs
     · refine After.bind h fun i _ => ?_
-      refine After.fetch fun _ _ => After.step (fun _ _ => (stepped_same · ..)) fun _ => ?_
+      refine After.fetch fun _ _ => After.step (fun _ _ _ => stepped_free ..) fun _ => ?_
       exact After.bind store_local fun _ _ => After.fixed fun _ _ => by logs
     · exact .none
 
-theorem evalSecond_local {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r) :
-    After X (fun m => evalSecond K t X (r m)) := by
+theorem evalSecond_local {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r calm) :
+    After X (fun m => evalSecond K t X (r m)) calm := by
   unfold evalSecond
-  exact After.bind (rvalue_local h) fun _ _ => After.step (fun _ _ => (bool_same · ..)) fun _ => by logs
+  exact After.operand h fun _ _ hv => After.step (fun _ _ hs => bool_looked (hv.right _) hs) fun _ => by logs
 
 theorem evalBinary_local {op : C.binary_operator} {s t : Ctypes.type} {u : Option Ctypes.type}
-    {l r : Mem → Option (Out Item)} (h : Local l) (k : Local r) :
-    Local (fun m => evalBinary K op s t u (l m) r) := by
+    {l r : Mem → Option (Out Item)} (h : Local l calm) (k : Local r calm) :
+    Local (fun m => evalBinary K op s t u (l m) r) calm := by
   unfold evalBinary
   split
-  · refine After.bind (rvalue_local h) fun _ _ => After.bind (rvalue_local k) fun _ _ => ?_
-    refine After.fixed fun _ _ => After.step (fun _ _ => (binary_same · ..)) fun _ => ?_
+  · refine After.bind (load_local h) fun _ _ => After.bind (rvalue_local k) fun _ _ => ?_
+    refine After.fixed fun _ _ => After.step (fun _ _ _ => add_free ..) fun _ => ?_
     exact After.fixed fun _ _ => by logs
   · split
-    · refine After.bind (rvalue_local h) fun _ _ => After.bind (rvalue_local k) fun _ _ => ?_
-      exact After.fixed fun _ _ => After.step (fun _ _ => (binary_same · ..)) fun _ => by logs
-    · refine After.bind (rvalue_local h) fun _ _ => After.bind (rvalue_local k) fun _ _ => ?_
+    all_goals rename_i hop
+    · refine After.operand h fun _ _ hv => After.operand k fun _ _ hw => ?_
+      exact After.fixed fun _ _ => After.step (fun _ _ hs => binary_looked ((hv.right _).left _) (hw.right _) hs)
+        fun _ => by logs
+    · refine After.bind (load_local h) fun _ _ => After.bind (load_local k) fun _ _ => ?_
       logs
-    · refine After.bind (rvalue_local h) fun _ _ => After.step (fun _ _ => (bool_same · ..)) fun b => ?_
+    · refine After.operand h fun _ _ hv => After.step (fun _ _ hs => bool_looked (hv.right _) hs) fun b => ?_
       cases b
       · logs
       · exact evalSecond_local k
-    · refine After.bind (rvalue_local h) fun _ _ => After.step (fun _ _ => (bool_same · ..)) fun b => ?_
+    · refine After.operand h fun _ _ hv => After.step (fun _ _ hs => bool_looked (hv.right _) hs) fun b => ?_
       cases b
       · exact evalSecond_local k
       · logs
     · refine After.bind h fun i _ => ?_
-      refine After.bind (rvalue_local k) fun _ _ => After.fixed fun _ _ => ?_
-      refine After.step (fun _ _ => (cast_same · ..)) fun _ => ?_
+      refine After.operand k fun _ _ hv => After.fixed fun _ _ => ?_
+      refine After.step (fun _ _ hs => cast_looked (hv.right _) hs) fun _ => ?_
       exact After.bind store_local fun _ _ => After.fixed fun _ _ => by logs
     · refine After.bind h fun i _ => ?_
-      refine After.bind (rvalue_local k) fun _ Y => After.fetch fun _ R => After.fixed fun _ _ => ?_
-      refine After.step (fun _ _ => (binary_same · ..)) fun _ => After.fixed fun _ _ => ?_
-      refine After.step (fun _ _ => (cast_same · ..)) fun _ => ?_
-      exact After.bind store_local fun _ _ => After.fixed fun _ _ => by logs
+      refine After.operand k fun _ Y hv => After.fetchOf fun _ R hR => After.fixed fun _ _ => ?_
+      refine After.stepOf (fun _ _ _ => update_free hop ..) fun w ⟨_, hw⟩ => After.fixed fun _ _ => ?_
+      by_cases hi : ∃ x, i = .value x
+      · obtain ⟨x, rfl⟩ := hi
+        refine (After.none (X := _)).congr ?_
+        funext m
+        exact (Option.bind_eq_none_iff.mpr fun _ _ => rfl).symm
+      · refine After.step (fun m m' hs => ?_) fun _ =>
+          After.bind store_local fun _ _ => After.fixed fun _ _ => by logs
+        cases hb : isBool s with
+        | false => exact cast_free hb ..
+        | true =>
+          refine cast_seen (fun b o e => ?_) ..
+          subst e
+          obtain ⟨_, hR⟩ := hR
+          obtain ⟨⟨p, rfl⟩, ht⟩ := update_pointer hop (fetch_bool hb (fun x hx => hi ⟨x, hx⟩) hR) hw
+          exact ((hv.right _).left _).seen hs ht _ _ rfl
     · exact .none
 
-theorem converted_local {s t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r) :
-    Local (fun m => converted K s t (r m)) := by
-  unfold converted
-  exact After.bind (rvalue_local h) fun _ _ => After.step (fun _ _ => (cast_same · ..)) fun _ => by logs
+theorem operand_local {s t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r calm) :
+    Local (fun m => operand K s t (r m)) calm := by
+  unfold operand
+  split
+  · exact rvalue_local h
+  · exact load_local h
+
+theorem converted_local {s t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Local r calm) :
+    Local (fun m => converted K s t (r m)) calm := by
+  unfold converted operand
+  split
+  · exact After.operand h fun _ _ hv => After.step (fun _ _ hs => cast_looked (hv.right _) hs) fun _ => by logs
+  · rename_i ht
+    exact After.bind (load_local h) fun _ _ =>
+      After.step (fun _ _ _ => cast_free (by simpa using ht) ..) fun _ => by logs
 
 theorem evalConditional_local {q s t u : Ctypes.type} {c a b : Mem → Option (Out Item)}
-    (h : Local c) (ha : Local a) (hb : Local b) :
-    Local (fun m => evalConditional K q s t u (c m) a b) := by
+    (h : Local c calm) (ha : Local a calm) (hb : Local b calm) :
+    Local (fun m => evalConditional K q s t u (c m) a b) calm := by
   unfold evalConditional
-  refine After.bind (rvalue_local h) fun _ _ => After.step (fun _ _ => (bool_same · ..)) fun b => ?_
+  refine After.operand h fun _ _ hv => After.step (fun _ _ hs => bool_looked (hv.right _) hs) fun b => ?_
   cases b
   · exact After.bind (converted_local hb) fun _ _ => by logs
   · exact After.bind (converted_local ha) fun _ _ => by logs
 
 /-- The functions that an oracle runs are local. -/
-def LocalOracle (φ : Oracle) : Prop := ∀ b t vs, Local (φ b t vs)
+def LocalOracle (φ : Oracle) (calm : Calm := {}) : Prop := ∀ b t vs, Local (φ b t vs) calm
 
-theorem evalCall_local {φ : Oracle} (hφ : LocalOracle φ) {t : Ctypes.type}
+theorem evalCall_local {φ : Oracle} (hφ : LocalOracle φ calm) {t : Ctypes.type}
     {f : Mem → Option (Out Item)} {args : Mem → List Ctypes.type → Option (Out (List Val))}
-    (h : Local f) (ha : ∀ ts, Local (args · ts)) : Local (fun m => evalCall K φ t (f m) args) := by
+    (h : Local f calm) (ha : ∀ ts, Local (args · ts) calm) : Local (fun m => evalCall K φ t (f m) args) calm := by
   unfold evalCall
-  refine After.bind (rvalue_local h) fun v _ => ?_
+  refine After.bind (load_local h) fun v _ => ?_
   cases v with
   | Vptr b o =>
     refine After.fixed fun _ _ => ?_
@@ -763,7 +1274,7 @@ theorem evalCall_local {φ : Oracle} (hφ : LocalOracle φ) {t : Ctypes.type}
   | _ => exact .none
 
 theorem evalMore_local {r : Mem → Option (Out Val)} {rs : Mem → Option (Out (List Val))}
-    (h : Local r) (k : Local rs) : Local (fun m => evalMore (r m) rs) := by
+    (h : Local r calm) (k : Local rs calm) : Local (fun m => evalMore (r m) rs) calm := by
   unfold evalMore
   exact After.bind h fun _ _ => After.bind k fun _ _ => After.fixed fun _ _ => by logs
 
@@ -772,11 +1283,11 @@ theorem evalMore_local {r : Mem → Option (Out Val)} {rs : Mem → Option (Out 
 variable {Γ : Ctx}
 
 mutual
-theorem eval_local (hφ : LocalOracle Γ.call) : ∀ e, Local (eval Γ · e)
+theorem eval_local (hφ : LocalOracle Γ.call calm) : ∀ e, Local (eval Γ · e) calm
   | .mk d ty => by
       cases d with
       | EConst c =>
-        cases c <;> simp only [eval] <;> first | exact .done (fun _ _ => .rfl) (fun _ _ => .rfl) | exact After.fixed fun _ _ => by logs
+        cases c <;> simp only [eval] <;> first | exact .done (fun _ _ => id) (fun _ _ => .rfl) | exact After.fixed fun _ _ => by logs
       | ESizeof t => simp only [eval]; exact After.fixed fun _ _ => by logs
       | EAlignof t => simp only [eval]; exact After.fixed fun _ _ => by logs
       | EVar id => simp only [eval]; exact After.fixed fun _ _ => by logs
@@ -800,8 +1311,8 @@ theorem eval_local (hφ : LocalOracle Γ.call) : ∀ e, Local (eval Γ · e)
         exact After.fixed fun _ _ => After.fixed fun us _ =>
           evalCall_local hφ (eval_local hφ f) fun ts => evalArgs_local hφ args (ts ++ us)
 
-theorem evalArgs_local (hφ : LocalOracle Γ.call) : ∀ es ts, Local (evalArgs Γ · es ts)
-  | [], [] => by simp only [evalArgs]; exact .done (fun _ _ => .rfl) fun _ _ => .rfl
+theorem evalArgs_local (hφ : LocalOracle Γ.call calm) : ∀ es ts, Local (evalArgs Γ · es ts) calm
+  | [], [] => by simp only [evalArgs]; exact .done (fun _ _ => id) fun _ _ => .rfl
   | a :: as, t :: ts => by
       simp only [evalArgs]
       exact After.fixed fun _ _ =>
@@ -810,16 +1321,16 @@ theorem evalArgs_local (hφ : LocalOracle Γ.call) : ∀ es ts, Local (evalArgs 
   | _ :: _, [] => by simp only [evalArgs]; exact .none
 end
 
-theorem value_local (hφ : LocalOracle Γ.call) (e : C.exp) : Local (value Γ · e) :=
-  After.fixed fun _ _ => rvalue_local (eval_local hφ e)
+theorem value_local (hφ : LocalOracle Γ.call calm) (e : C.exp) : Local (value Γ · e) calm :=
+  After.fixed fun _ _ => load_local (eval_local hφ e)
 
-theorem valueAt_local (hφ : LocalOracle Γ.call) (t : Ctypes.type) (e : C.exp) :
-    Local (valueAt Γ t · e) :=
+theorem valueAt_local (hφ : LocalOracle Γ.call calm) (t : Ctypes.type) (e : C.exp) :
+    Local (valueAt Γ t · e) calm :=
   After.fixed fun _ _ => converted_local (eval_local hφ e)
 
-theorem test_local (hφ : LocalOracle Γ.call) (e : C.exp) : Local (test Γ · e) :=
-  After.bind (value_local hφ e) fun _ _ => After.fixed fun _ _ =>
-    After.step (fun _ _ => (bool_same · ..)) fun _ => by logs
+theorem test_local (hφ : LocalOracle Γ.call calm) (e : C.exp) : Local (test Γ · e) calm :=
+  After.fixed fun _ _ => After.operand (eval_local hφ e) fun _ _ hv =>
+    After.step (fun _ _ hs => bool_looked (hv.right _) hs) fun _ => by logs
 
 /-! ## Statements
 
@@ -827,44 +1338,43 @@ Inner lifetimes change memory without an access in the log. The driver's
 output has none (`nested`), and only for such statements the rules are local. -/
 
 /-- Counting earlier accesses does not matter for what a computation does. -/
-theorem after_local {c : Mem → Option (Out α)} (h : Local c) (X : Log) :
-    After X (fun m => after X (c m)) := by
+theorem after_local {c : Mem → Option (Out α)} (h : Local c calm) (X : Log) :
+    After X (fun m => after X (c m)) calm := by
   unfold after
   exact After.bind h fun _ _ => by logs
 
-theorem After.after {c : Mem → Option (Out α)} (h : After Y c) (X : Log) :
-    After (X ++ Y) (fun m => Objects.after X (c m)) := by
+theorem After.after {c : Mem → Option (Out α)} (h : After Y c calm) (X : Log) :
+    After (X ++ Y) (fun m => Objects.after X (c m)) calm := by
   intro m a m₁ L e
   obtain ⟨⟨a, m₁, Z⟩, h₁, h₂⟩ := Option.bind_eq_some_iff.mp e
   cases h₂
-  obtain ⟨r, w, f, d, s⟩ := h m a m₁ Z h₁
+  obtain ⟨r, w, f, p, d, s⟩ := h m a m₁ Z h₁
   simp only [Reads.append, Writes.append]
   refine ⟨fun b o h => h.imp_right (r b o), fun b o h => h.imp_right (w b o), fun n hn =>
-    (f n hn).mono fun b o _ h => Writes.append.mpr (.inr h), d, fun F m' hs hr hw => ?_⟩
-  obtain ⟨m₁', e, hs₁⟩ := s F m' hs (fun b o h => hr b o (.inr h)) fun b o h => hw b o (.inr h)
-  exact ⟨m₁', Option.bind_eq_some_iff.mpr ⟨_, e, rfl⟩, hs₁.mono fun b o _ h => h.elim .inl fun h =>
-    (Writes.append.mp h).elim (fun h => .inl (hw b o (.inl h))) .inr⟩
+    (f n hn).mono fun b o _ h => Writes.append.mpr (.inr h), p, d, fun F m' hs hF => ?_⟩
+  obtain ⟨m₁', e, hs₁⟩ := s F m' hs fun b o h => hF b o (h.imp .inr .inr)
+  exact ⟨m₁', Option.bind_eq_some_iff.mpr ⟨_, e, rfl⟩, hs₁⟩
 
-theorem andThen_local {c : Mem → Option (Out Flow)} {k : Mem → Option (Out Flow)} (h : Local c)
-    (hk : Local k) : Local (fun m => (c m).bind fun r => andThen r k) := by
+theorem andThen_local {c : Mem → Option (Out Flow)} {k : Mem → Option (Out Flow)} (h : Local c calm)
+    (hk : Local k calm) : Local (fun m => (c m).bind fun r => andThen r k) calm := by
   refine After.bind h fun o X => ?_
   cases o with
   | normal => exact (after_local hk X).mono (by simp) (by simp)
   | _ => simp only [andThen]; logs
 
-theorem again_local {c : Mem → Option (Out Flow)} {k : Mem → Option (Out Flow)} (h : Local c)
-    (hk : Local k) : Local (fun m => (c m).bind fun r => again r k) := by
+theorem again_local {c : Mem → Option (Out Flow)} {k : Mem → Option (Out Flow)} (h : Local c calm)
+    (hk : Local k calm) : Local (fun m => (c m).bind fun r => again r k) calm := by
   refine After.bind h fun o X => ?_
   cases o with
   | normal | continued => exact (after_local hk X).mono (by simp) (by simp)
   | _ => simp only [again]; logs
 
 theorem loop_local {head : Mem → Option (Out Bool)} {body : Mem → Option (Out Flow)}
-    {next : Mem → Option (Out Unit)} (h : Local head) (b : Local body) (k : Local next) :
-    ∀ n, Local (loop head body next n)
+    {next : Mem → Option (Out Unit)} (h : Local head calm) (b : Local body calm) (k : Local next calm) :
+    ∀ n, Local (loop head body next n) calm
   | 0 => .none
   | n+1 => by
-      change Local fun m => (head m).bind _
+      change Local (fun m => (head m).bind _) calm
       refine After.bind h fun x X => ?_
       cases x with
       | false => logs
@@ -873,15 +1383,15 @@ theorem loop_local {head : Mem → Option (Out Bool)} {body : Mem → Option (Ou
         refine again_local b (After.bind k fun _ Y => ?_)
         exact (after_local (loop_local h b k n) Y).mono (by simp) (by simp)
 
-theorem perform_local (hφ : LocalOracle Γ.call) : ∀ es, Local (perform Γ es)
-  | [] => .done (fun _ _ => .rfl) fun _ _ => .rfl
+theorem perform_local (hφ : LocalOracle Γ.call calm) : ∀ es, Local (perform Γ es) calm
+  | [] => .done (fun _ _ => id) fun _ _ => .rfl
   | e :: es => After.bind (value_local hφ e) fun _ X =>
       (after_local (perform_local hφ es) X).mono (by simp) (by simp)
 
-theorem action_local (hφ : LocalOracle Γ.call) (s : C.stmt) : Local (action Γ · s) := by
+theorem action_local (hφ : LocalOracle Γ.call calm) (s : C.stmt) : Local (action Γ · s) calm := by
   unfold action
   split
-  · exact .done (fun _ _ => .rfl) fun _ _ => .rfl
+  · exact .done (fun _ _ => id) fun _ _ => .rfl
   · exact perform_local hφ _
   · exact .none
 

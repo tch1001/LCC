@@ -68,7 +68,7 @@ theorem translateAny_correct (h : translateAny opts argv N env name source candi
   obtain ⟨⟨f', G'⟩, compiled, built⟩ := Option.bind_eq_some_iff.mp built
   obtain ⟨_, start, eq⟩ := Option.bind_eq_some_iff.mp built
   cases eq
-  have csem := letI := device.calls; linked_csem input.execution agrees_device (unitBehaves_iff.mpr ⟨_, input.typed⟩) (guarded ok)
+  have csem := letI := device.calls; linked_csem input.execution (serves agrees_device) (unitBehaves_iff.mpr ⟨_, input.typed⟩) (guarded ok)
   refine ⟨Elf.started_exists (guarded start), fun s started symbols b hb possible => ?_⟩
   cases e : Pipeline.withOracles (pipeline opts argv) (whole c.tr) (fun syms p => anyStack syms N p) <;> rw [e] at compiled <;> cases compiled
   refine Pipeline.withOracles_inv e fun _ _ _ _ _ compiled => ?_
