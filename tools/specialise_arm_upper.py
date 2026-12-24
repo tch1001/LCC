@@ -167,6 +167,8 @@ MODULES = {
     "Builtins": {"source": "LCC/Common/Builtins.lean"},
     "Events": {
         "source": "LCC/Common/Events.lean",
+        "imports": ["LCC.ARM.Event"],
+        "drop": ["Eventval", "Event", "Trace"],
         "regexes": OFFSETS,
         "edits": [
             ("        unfold Vptrofs\n        split <;> constructor\n", "        exact .inject_int _\n"),

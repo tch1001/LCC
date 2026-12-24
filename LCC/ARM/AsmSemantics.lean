@@ -2,28 +2,10 @@
    External calls are an explicit relation on the ARM symbol environment,
    arguments, traces, result and memory. -/
 import LCC.ARM.AsmEval
+import LCC.ARM.Event
 import LCC.ARM.Globalenvs
 
 namespace LCC.ARM
-
-inductive Eventval : Type where
-  | EVint (i : Int32)
-  | EVlong (i : Int64)
-  | EVfloat (f : Float)
-  | EVsingle (f : Float32')
-  | EVptr_global (id : Ident) (ofs : Ptrofs)
-  deriving DecidableEq, Repr
-
-/-- `Events.event`. -/
-inductive Event : Type where
-  | Event_syscall (name : String) (args : List Eventval) (result : Eventval)
-  | Event_vload (chunk : MemoryChunk) (id : Ident) (ofs : Ptrofs) (result : Eventval)
-  | Event_vstore (chunk : MemoryChunk) (id : Ident) (ofs : Ptrofs) (value : Eventval)
-  | Event_annot (text : String) (args : List Eventval)
-  deriving DecidableEq, Repr
-
-/-- `Events.trace`. -/
-abbrev Trace := List Event
 
 structure Senv where
   symbols : Symbols
