@@ -119,7 +119,7 @@ end
 
 theorem recolor_value (m : Mem) (e : C.exp) : value Γ' m e = value Γ m e := by
   simp only [value, hΓ.type, recolor_eval hr hΓ]
-  cases Γ.type e <;> simp [recolor_rvalue hr hΓ.names.comps]
+  cases Γ.type e <;> simp [recolor_load hr hΓ.names.comps]
 
 theorem recolor_valueAt (t : Ctypes.type) (m : Mem) (e : C.exp) :
     valueAt Γ' (recolor σ t) m e = valueAt Γ t m e := by
@@ -127,8 +127,8 @@ theorem recolor_valueAt (t : Ctypes.type) (m : Mem) (e : C.exp) :
   cases Γ.type e <;> simp [recolor_converted hr hΓ.names.comps]
 
 theorem recolor_test (m : Mem) (e : C.exp) : test Γ' m e = test Γ m e := by
-  simp only [test, hΓ.type, recolor_value hr hΓ]
-  cases Γ.type e <;> simp [recolor_bool]
+  simp only [test, hΓ.type, recolor_eval hr hΓ]
+  cases Γ.type e <;> simp [recolor_rvalue hr hΓ.names.comps, recolor_bool]
 
 /-! ## Statements -/
 

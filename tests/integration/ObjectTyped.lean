@@ -132,8 +132,12 @@ private def body (s : String) : String := "int main(void){ " ++ s ++ " }"
 
 /-! Forms that a check rejects. -/
 
-#guard unsupported (body "volatile int v=1; return v;")
-#guard unsupported (body "struct { int a:3; } x; x.a=1; return x.a;")
+-- An access to a volatile global is an event in CompCert C, and other ones are not.
+#guard unsupported ("volatile int g=1; " ++ body "return g;")
+#guard returns (body "volatile int v=1; return v;") == some 1
+-- A store into a bit-field reads its carrier, which must have a value.
+#guard undefined (body "struct { int a:3; } x; x.a=1; return x.a;")
+#guard returns ("struct { int a:3; } x; " ++ body "x.a=1; return x.a;") == some 1
 #guard (returns (include_str "../c/09_arrays.c") 2).isNone
 #guard (returns (include_str "../c/09_arrays.c") 512 64).isNone
 

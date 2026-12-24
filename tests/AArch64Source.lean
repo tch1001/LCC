@@ -38,11 +38,17 @@
   "translated N, or a fault, margin G" says that the process may end early with
   an access to one of the G bytes below its stack.
 
+  If the text declares `malloc` or `free` without a definition, their code comes
+  with the loader, and Source.compileHeapExecutable or
+  Source.translateHeapExecutable write the file. The verdict ends in ", with
+  malloc": the process may end early where the arena of one gigabyte has no room.
+
   The checked preprocessor gets the headers of tests/preprocess/include, of
   CCOMP_INCLUDE and of the directories given with -I; gcc provides the
   transcript that it checks.
 -/
 import LCC.AArch64.Integration.SourceExecutable
+import LCC.AArch64.Integration.SourceHeapExecutable
 import LCC.AArch64.Integration.SourceOverflow
 import LCC.Driver.Preprocess
 
@@ -275,16 +281,18 @@ def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess
 
 def megabyte : Nat := 1048576
 
-/-- A file to which `Source.compileExecutable_correct` applies. -/
-structure File [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
+/-- A file to which `Source.compileExecutable_correct` applies, or
+    `Source.compileHeapExecutable_correct` with `heap`. -/
+structure File [ABI] (opts : FrontendHook.Options) (temps heap : Bool) (env : Preprocess.Env) (name source candidate : String) where
   stack : Nat
   how : Source.Enough
   capture : Capture
   file : ByteArray
   output : List Int32
   status : Int32
-  equation : Source.compileExecutable opts [] budget stack how env name source candidate temps =
-    some (capture, file, output, status)
+  equation : match heap with
+    | false => Source.compileExecutable opts [] budget stack how env name source candidate temps = some (capture, file, output, status)
+    | true => Source.compileHeapExecutable opts [] budget stack how env name source candidate temps = some (capture, file, output, status)
 
 /-- The first way to know that the stack is enough. -/
 def attempt {α : Type} [ABI] (opts : FrontendHook.Options) (c : Capture) (file : Nat → Source.Enough → Option α) :
@@ -292,64 +300,97 @@ def attempt {α : Type} [ABI] (opts : FrontendHook.Options) (c : Capture) (file 
   file (stackSize opts (Source.whole c.tr)).toNat .bound <|> file (8 * megabyte) (.run steps) <|>
     file (8 * megabyte) .assumed
 
-/-- Why `Source.build` gives no file. -/
-def missing [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (c : Capture) : String :=
-  if linkedPasses opts name c temps (Source.whole c.tr).program then
+/-- The meaning of the external functions, and the compiler for them. -/
+def functions (heap : Bool) : LCC.AArch64.Cparser.CSemantics.Objects.Model := if heap then Source.deviceHeap else device.model
+
+def build [ABI] (heap : Bool) := if heap then Source.buildHeap else Source.build
+
+/-- Does the unit need the code of `malloc` or `free`? -/
+def allocates (c : Capture) : Bool := c.tr.csyntax.prog_defs.any fun
+  | (_, .Gfun (.External .EF_malloc ..)) | (_, .Gfun (.External .EF_free ..)) => true
+  | _ => false
+
+/-- Why `build` gives no file. -/
+def missing [ABI] (opts : FrontendHook.Options) (temps heap : Bool) (name : String) (c : Capture) : String :=
+  if linkedPasses opts name c temps (Source.whole c.tr).program (late := !heap) then
     match Source.expand (pipeline opts []) (Source.whole c.tr) (8 * megabyte) .assumed with
     | none => "expansion"
     | some q =>
       let missing := (Machine.externals (LCC.Genv.globalenv q)).filterMap fun
         | (_, .EF_external name _) => if name == "putchar" || name == "exit" then none else some name
+        | (_, .EF_malloc) => if heap then none else some "malloc"
+        | (_, .EF_free) => if heap then none else some "free"
         | _ => some "a builtin function"
       if missing != [] then "functions without code: " ++ ", ".intercalate missing
-      else match Machine.load q (Pipeline.symbols (pipeline opts []) (Source.whole c.tr)).alignment Machine.Elf.codeStart (8 * megabyte) Machine.stub with
+      else match Machine.load q (Pipeline.symbols (pipeline opts []) (Source.whole c.tr)).alignment Machine.Elf.codeStart (8 * megabyte)
+          (if heap then Machine.heapStub else Machine.stub) with
         | none => "loader"
-        | some i => match Machine.Elf.write i with
+        | some i => match Machine.Elf.write i heap with
           | none => "ELF writer"
           | some f => if Machine.Elf.startable f (8 * megabyte) then "builtin functions" else "address space"
   else rejected opts temps name c
 
-def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
-    (name source candidate : String) : Except String (File opts temps env name source candidate) :=
-  match h : Source.read (Source.linked device.model temps) opts budget env name source candidate with
+def executable [ABI] (opts : FrontendHook.Options) (temps heap : Bool) (env : Preprocess.Env)
+    (name source candidate : String) : Except String (File opts temps heap env name source candidate) :=
+  match h : Source.read (Source.linked (functions heap) temps) opts budget env name source candidate with
   | some (c, r, t) =>
     match h' : outcome r t with
     | some (output, status) =>
-      let file (N : Nat) (how : Source.Enough) : Option (File opts temps env name source candidate) :=
-        match h'' : Source.build opts [] name N how temps c with
+      let file (N : Nat) (how : Source.Enough) : Option (File opts temps heap env name source candidate) :=
+        match h'' : build heap opts [] name N how temps c with
         | some f => some ⟨N, how, c, f, output, status, by
-            have := (Source.through_iff (stage := Source.build opts [] name N how temps)).mpr ⟨h, h''⟩
-            simp [Source.compileExecutable, this, h']⟩
+            have := (Source.through_iff (stage := build heap opts [] name N how temps)).mpr ⟨h, h''⟩
+            cases heap
+            · simp only [functions, build, Bool.false_eq_true, if_false] at this
+              simp [Source.compileExecutable, this, h']
+            · simp only [functions, build, if_true] at this
+              simp [Source.compileHeapExecutable, this, h']⟩
         | none => none
       match attempt opts c file with
       | some x => .ok x
-      | none => .error (missing opts temps name c)
+      | none => .error (missing opts temps heap name c)
     | none => .error "events"
-  | none => .error (reason (Source.linked device.model temps) temps opts env name source candidate)
+  | none => .error (reason (Source.linked (functions heap) temps) temps opts env name source candidate)
 
-/-- A file to which `Source.translateExecutable_correct` applies, as its stack
-    has a static bound, or `Source.translateAny_correct`, for a stack of any
-    size. -/
+/-- How a text becomes a file without a run. -/
+inductive Route where
+  /-- `Source.translateExecutable_correct`: the stack has a static bound. -/
+  | bound
+  /-- `Source.translateAny_correct`, for a stack of any size. -/
+  | any (margin : Nat)
+  /-- `Source.translateHeapExecutable_correct`, with `malloc` and `free`. -/
+  | heap (how : Source.Enough)
+
 structure Static [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
   stack : Nat
-  margin : Option Nat
+  route : Route
   capture : Capture
   file : ByteArray
-  equation : match margin with
-    | none => Source.translateExecutable opts [] stack .bound env name source candidate temps = some (capture, file)
-    | some G => Source.translateAny opts [] stack env name source candidate temps = some (capture, file, G)
+  equation : match route with
+    | .bound => Source.translateExecutable opts [] stack .bound env name source candidate temps = some (capture, file)
+    | .any G => Source.translateAny opts [] stack env name source candidate temps = some (capture, file, G)
+    | .heap how => Source.translateHeapExecutable opts [] stack how env name source candidate temps = some (capture, file)
 
 def translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
     (name source candidate : String) : Except String (Static opts temps env name source candidate) :=
   match h : Source.scan (Source.linked .none temps) opts env name source candidate with
   | some c =>
     let N := (stackSize opts (Source.whole c.tr)).toNat
+    if allocates c then
+      let file (N : Nat) (how : Source.Enough) : Option (Static opts temps env name source candidate) :=
+        match h' : Source.buildHeap opts [] name N how temps c with
+        | some f => some ⟨N, .heap how, c, f, by simp [Source.translateHeapExecutable, h, h']⟩
+        | none => none
+      match file N .bound <|> file (8 * megabyte) .assumed with
+      | some x => .ok x
+      | none => .error (missing opts temps true name c)
+    else
     match h' : Source.build opts [] name N .bound temps c with
-    | some f => .ok ⟨N, none, c, f, by simp [Source.translateExecutable, h, h']⟩
+    | some f => .ok ⟨N, .bound, c, f, by simp [Source.translateExecutable, h, h']⟩
     | none =>
     match h' : Source.buildAny opts [] name (8 * megabyte) temps c with
-    | some (f, G) => .ok ⟨8 * megabyte, some G, c, f, by simp [Source.translateAny, h, h']⟩
-    | none => .error (missing opts temps name c)
+    | some (f, G) => .ok ⟨8 * megabyte, .any G, c, f, by simp [Source.translateAny, h, h']⟩
+    | none => .error (missing opts temps false name c)
   | none => .error (reason (Source.linked .none temps) temps opts env name source candidate)
 
 /-- `Source.translate_correct` applies. -/
@@ -458,9 +499,10 @@ def main (args : List String) : IO UInt32 := do
     if static then
       let write {temps} (x : Static opts temps env path source candidate) : IO UInt32 := do
         IO.FS.writeBinFile out x.file
-        match x.margin with
-        | none => accept s!"translated {x.stack}" 0 .empty
-        | some G => accept s!"translated {x.stack}, or a fault, margin {G}" 0 .empty
+        match x.route with
+        | .bound => accept s!"translated {x.stack}" 0 .empty
+        | .any G => accept s!"translated {x.stack}, or a fault, margin {G}" 0 .empty
+        | .heap how => accept s!"translated {x.stack}{premise how}, with malloc" 0 .empty
       match translated opts false env path source candidate with
       | .ok x => write x
       | .error _ =>
@@ -468,16 +510,17 @@ def main (args : List String) : IO UInt32 := do
       | .ok x => write x
       | .error why => refuse why
     else
-      let write {temps} (x : File opts temps env path source candidate) : IO UInt32 := do
+      let write {temps heap} (x : File opts temps heap env path source candidate) : IO UInt32 := do
         IO.FS.writeBinFile out x.file
-        accept s!"executable {x.stack}{premise x.how}" x.status
+        accept s!"executable {x.stack}{premise x.how}{if heap then ", with malloc" else ""}" x.status
           (x.output.foldl (fun a n => a.push (.ofNat n.toNat)) .empty)
-      match executable opts false env path source candidate with
-      | .ok x => write x
-      | .error _ =>
-      match executable opts true env path source candidate with
-      | .ok x => write x
-      | .error why => refuse why
+      let ways := [(false, false), (true, false), (false, true), (true, true)]
+      let mut why := []
+      for (temps, heap) in ways do
+        match executable opts temps heap env path source candidate with
+        | .ok x => return ← write x
+        | .error e => why := why ++ [e]
+      refuse (why[1]?.getD "")
   else if static then
     let done {temps} (x : Translated opts temps env path source candidate) : IO UInt32 :=
       accept s!"translated {x.stack}" 0 .empty

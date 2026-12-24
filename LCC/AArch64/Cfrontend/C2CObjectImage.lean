@@ -102,8 +102,7 @@ theorem setUp_sized {N : Names} {Λ : Layout} : ∀ (os : List Object) {m m' : M
       obtain ⟨⟨_, m₁, X⟩, he, h⟩ := Option.bind_eq_some_iff.mp h
       refine setUp_sized os h ?_
       have hφ : LocalOracle (Ctx.mk N Λ (fun _ _ _ _ => none) []).call := fun _ _ _ => .none
-      obtain ⟨_, _, hf, _⟩ := perform_local hφ es _ _ _ _ he
-      have hf := hf _ (Pos.le_refl _)
+      have hf := (perform_local hφ es).frame he (Pos.le_refl _)
       exact ⟨Pos.lt_le_trans hs.valid hf.next, (hf.access b hs.valid).trans hs.access⟩
 
 theorem foldlM_sized : ∀ (xs : List (Block × List Memval)) {m m' : Mem},

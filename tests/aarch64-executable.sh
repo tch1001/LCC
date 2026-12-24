@@ -21,13 +21,15 @@
 #   JOBS=<n>         compilations in parallel (default 4)
 #   INCLUDES=<dirs>  more directories for #include
 #   HEAP=<bytes>     memory for malloc, a decimal number (default 2 megabytes)
+#   MALLOC=1         memory from the malloc of the compiler instead, whose
+#                    correctness is part of the theorem
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 export run=${RUN:-$repo/.lake/build/bin/aarch64-source}
 export work=${WORK:-$repo/.lake/aarch64-executable}
 CCOMP="$(realpath "${CCOMP:-$repo/../ccomp}")"
 RUNTIME="$(realpath "${RUNTIME:-$repo/../runtime}")"
-export CCOMP RUNTIME CCOMP_INCLUDE="$RUNTIME/include" LIBRARY=${LIBRARY:-0} STATIC=${STATIC:-0} TIMEOUT=${TIMEOUT:-900}
+export CCOMP RUNTIME CCOMP_INCLUDE="$RUNTIME/include" LIBRARY=${LIBRARY:-0} STATIC=${STATIC:-0} TIMEOUT=${TIMEOUT:-900} HEAP MALLOC INCLUDES
 export include=$repo/tests/aarch64-elf/include
 [ -x "$run" ] || { echo "no $run; run lake build aarch64-source" >&2; exit 2; }
 all=0
@@ -60,7 +62,7 @@ compile() {
   fi
   # shellcheck disable=SC2086
   timeout "$TIMEOUT" "$run" linux "$text" --elf "$work/$name.elf" $static "${options[@]}" \
-    ${HEAP:+-DHEAP=$HEAP} $flags > "$work/$name.out" 2> "$dir/verdict"
+    ${HEAP:+-DHEAP=$HEAP} ${MALLOC:+-DNATIVE_HEAP} $flags > "$work/$name.out" 2> "$dir/verdict"
   status=$?
   verdict=$(tail -n 1 "$dir/verdict")
   case $verdict in
@@ -68,6 +70,7 @@ compile() {
       sed 's/^[a-z]* \([0-9]*\).*/\1/' <<< "$verdict" > "$work/$name.stack"
       [ -n "$static" ] || echo "$status" > "$work/$name.status"
       case $verdict in *margin*) echo "${verdict##*margin }" > "$work/$name.margin" ;; esac
+      case $verdict in *"with malloc"*) touch "$work/$name.heap" ;; esac
       echo "$name: $verdict" ;;
     *) echo "$name: $verdict (status $status)" ;;
   esac

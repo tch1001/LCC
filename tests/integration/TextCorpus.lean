@@ -94,7 +94,7 @@ def main (args : List String) : IO Unit := do
       IO.FS.writeBinFile s!"{dir}/{name}.out" (result out.1 out.2)
       say s!"{name} has a value"
     let value (X : Cparser.CSemantics.Objects.Model) := Source.observe (Source.linked X temps) env path source budget.toNat!
-    let writer := Cparser.CSemantics.Objects.allocator Cparser.CSemantics.Objects.Strings.console.model
+    let writer := Cparser.CSemantics.Objects.heap Cparser.CSemantics.Objects.Strings.console.model
     if !bounded && (Source.translateCodeRaw { flags } env path source candidate temps).isNone then
       if (Source.translateHeap { flags } env path source candidate temps).isSome then
         say s!"{name} accepted with malloc"

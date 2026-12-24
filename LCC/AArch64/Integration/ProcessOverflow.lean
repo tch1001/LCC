@@ -262,7 +262,8 @@ theorem anyLinear_inv (h : anyLinear syms N q = .ok (f, G)) :
   cases h
   exact ⟨written, free, fun mp' h' => by cases stacked.symm.trans h'; exact services⟩
 
-omit abi in
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
 theorem possible_improves {b b' : ProgramBehavior} {w : World} (h : behavior_improves b' b) (possible : possible_behavior w b) :
     possible_behavior w b' := by
   rcases h with rfl | ⟨t, rfl, b₁, rfl⟩

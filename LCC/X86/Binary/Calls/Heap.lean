@@ -159,7 +159,8 @@ theorem Data.added {w m m' mm a n} (h : Data w m mm) (add : Added m m' n) (hp : 
   have only : ∀ {b o k p}, Mem.perm m' b o k p → b ≠ m.nextblock → Mem.perm m b o k p := fun h hb =>
     (add.perms _ _ _ _ hb).mp h
   refine ⟨fun b a' n' hb o k p hq => ?_,fun b a' n' hb i hq => ?_,fun b b' a₁ n₁ a₂ n₂ o o' h1 h2 hne hj' lo lo' hq hq' => ?_,
-    fun b hb o k p hq => ?_,fun hf b hb hs o k p hq => ?_,fun b hb o k hq => ?_,fun b a' n' hb o lo hq => ?_⟩
+    fun b hb o k p hq => ?_,fun hf b hb hs o k p hq => ?_,fun b hb o k hq => ?_,fun b a' n' hb o lo hq => ?_,
+    fun b h1 h2 => ?_⟩
   · by_cases e : b = m.nextblock
     · subst e
       cases hp.symm.trans hb
@@ -196,6 +197,10 @@ theorem Data.added {w m m' mm a n} (h : Data w m mm) (add : Added m m' n) (hp : 
       exact add.header _ (add.inside _ _ _ hq).1 lo
     · rw [add.cells _ _ e]
       exact h.header _ _ _ hb _ lo (only hq e)
+  · rw [add.next] at h2
+    rcases Pos.lt_succ_inv h2 with h2 | rfl
+    · exact h.made b h1 h2
+    · rw [hp]; rfl
 
 theorem Dropped.perm {m m' b n} (h : Dropped m m' b n) {b' o k p} (hp : Mem.perm m' b' o k p) : Mem.perm m b' o k p := by
   by_cases e : b' = b
@@ -212,7 +217,8 @@ theorem Data.dropped {w m m' mm b n} (h : Data w m mm) (d : Dropped m m' b n) : 
     fun _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 h8 => h.single _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 (d.perm h7) (d.perm h8),
     fun b hb o k p hq => h.inert _ hb _ _ _ (d.perm hq),fun hf b hb hs o k p hq => h.rest hf _ hb hs _ _ _ (d.perm hq),
     fun b hb o k hq => h.frozen _ hb _ _ (d.perm hq),
-    fun b a n hb o lo hq => by rw [d.cells]; exact h.header _ _ _ hb _ lo (d.perm hq)⟩
+    fun b a n hb o lo hq => by rw [d.cells]; exact h.header _ _ _ hb _ lo (d.perm hq),
+    fun b h1 h2 => h.made b h1 (d.next ▸ h2)⟩
 
 /-! ## The size of a block that has ended -/
 
@@ -318,7 +324,8 @@ theorem Shrunk.data (h : Shrunk w m p) {mm} (hd : Data w m mm) : Data (w.move p)
     · have := h3 _ _ _ hq
       omega
   refine ⟨fun b a n hp o k q hq => ?_,fun b a n hp i hq => ?_,fun b b' a n a' n' o o' h1 h2 h3 h4 h5 h6 h7 h8 => ?_,
-    hd.inert,fun hf b hb hs o k q hq => ?_,hd.frozen,fun b a n hp o lo hq => ?_⟩
+    hd.inert,fun hf b hb hs o k q hq => ?_,hd.frozen,fun b a n hp o lo hq => ?_,
+    fun b h1 h2 => (h.present b).trans (hd.made b h1 h2)⟩
   · by_cases lo : 0 ≤ o
     · exact hd.bounded _ _ _ (old hp hq (.inl lo)) _ _ _ hq
     · omega

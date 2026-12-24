@@ -68,7 +68,7 @@ def translateHeapImage (opts : Pipeline.Options) (env : Preprocess.Env) (name so
 theorem translateHeapImage_correct
     (h : translateHeapImage opts env name source candidate exe temps = some (i, p'))
     (hL : Honest L) (hP : Plain L.model)
-    (run : Returns (linked (Cparser.CSemantics.Objects.allocator L.model) temps) env name source (r, t)) :
+    (run : Returns (linked (Cparser.CSemantics.Objects.heap L.model) temps) env name source (r, t)) :
     i.exe = exe ∧ ((∃ pcs, Answers (meaning L) i.parts stackDepth pcs t r) ∨
       (∃ t₁ t₂, t = t₁ ++ t₂ ∧ Overflows (meaning L) (marks p') i.program t₁) ∨
       ∃ s, Reached (meaning L) i.program s (marks p') ∧ Misused (Genv.globalenv i.program) s) := by
@@ -96,7 +96,7 @@ def translateHeapImageStatic (opts : Pipeline.Options) (env : Preprocess.Env) (n
 theorem translateHeapImageStatic_correct
     (h : translateHeapImageStatic opts env name source candidate exe temps = some i)
     (hL : Honest L) (hP : Plain L.model)
-    (run : Returns (linked (Cparser.CSemantics.Objects.allocator L.model) temps) env name source (r, t)) :
+    (run : Returns (linked (Cparser.CSemantics.Objects.heap L.model) temps) env name source (r, t)) :
     i.exe = exe ∧ ∃ pcs, Answers (meaning L) i.parts stackDepth pcs t r := by
   simp only [translateHeapImageStatic, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
   obtain ⟨c, p', q', q, h, checked⟩ := h
@@ -125,7 +125,7 @@ def translateHeapImageWith (L : Library) (opts : Pipeline.Options) (env : Prepro
 theorem translateHeapImageWith_correct {fuel depth : Nat}
     (h : translateHeapImageWith L opts env name source candidate exe fuel temps = some (i, depth))
     (hL : Honest L) (hP : Plain L.model)
-    (run : Returns (linked (Cparser.CSemantics.Objects.allocator L.model) temps) env name source (r, t)) :
+    (run : Returns (linked (Cparser.CSemantics.Objects.heap L.model) temps) env name source (r, t)) :
     i.exe = exe ∧ ((∃ pcs, Answers (meaning L) i.parts depth pcs t r) ∨
       ∃ p' t₁ t₂, t = t₁ ++ t₂ ∧ Overflows (meaning L) (marks p') i.program t₁) := by
   simp only [translateHeapImageWith, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h

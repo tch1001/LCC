@@ -111,24 +111,40 @@ theorem inner_sim {σ : C.ident} {b b' : Block} {n : Int} (h : CtxT w Γ Γ') (h
   obtain ⟨m₁', X', hrun, u, hu, -, hl₁, hr₁, hX⟩ := literal_world T hin hq hs h₁
   exact ⟨_, hrun, u, .of hu, hl₁, hr₁, hX, rfl⟩
 
+/-- A call without the value of its result has the type void. -/
+theorem dropped_etyp {N : Names} : ∀ {e : C.exp} {k : Nat}, ends N e →
+    (effect N e (pass N base k e)).etyp = .TVoid []
+  | .mk (.EBinop op a b _) _, k, h => by
+      cases op with
+      | Ocomma =>
+        have h : ends N b = true := h
+        simp only [effect, h, if_true, pass, mk_etyp]
+      | _ => cases h
+  | .mk (.ECall f as) t, k, h => by
+      have h : isResult N (.mk (.ECall f as) t) = true := h
+      simp only [pass, h, if_true, effect_result h]; rfl
+  | .mk (.EConst _) _, _, h | .mk (.EVar _) _, _, h | .mk (.ESizeof _) _, _, h | .mk (.EAlignof _) _, _, h
+  | .mk (.EUnop _ _) _, _, h | .mk (.ECast _ _) _, _, h | .mk (.EConditional _ _ _) _, _, h
+  | .mk (.ECompound _ _) _, _, h => by cases h
+
 mutual
 /-- An expression and its normal form. -/
 theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w Γ Γ' →
     Ready w Γ' base k (temps Γ.names e) → (∃ t, Γ.type e = some t) → Passed base k w Γ Γ' e
   | .mk (.EConst c) t, k, w, Γ, Γ', h, _, _ => by
-      refine ⟨?_, fun h => by simp [isResult] at h⟩
+      refine Passed.of h rfl rfl ?_
       simp only [eval, pass]; exact leaf_simT h _ trivial
   | .mk (.ESizeof _) _, k, w, Γ, Γ', h, _, _ => by
-      refine ⟨?_, fun h => by simp [isResult] at h⟩
+      refine Passed.of h rfl rfl ?_
       simp only [eval, pass]; exact leaf_simT h _ trivial
   | .mk (.EAlignof _) _, k, w, Γ, Γ', h, _, _ => by
-      refine ⟨?_, fun h => by simp [isResult] at h⟩
+      refine Passed.of h rfl rfl ?_
       simp only [eval, pass]; exact leaf_simT h _ trivial
   | .mk (.EVar _) _, k, w, Γ, Γ', h, _, _ => by
-      refine ⟨?_, fun h => by simp [isResult] at h⟩
+      refine Passed.of h rfl rfl ?_
       simp only [eval, pass]; exact leaf_simT h _ trivial
   | .mk (.ECompound t i) ty, k, w, Γ, Γ', h, hR, _ => by
-      refine ⟨?_, fun h => by simp [isResult] at h⟩
+      refine Passed.of h rfl rfl ?_
       simp only [temps] at hR ⊢
       simp only [eval, pass]
       refine Fits.step' fun ct hct => ?_
@@ -169,12 +185,12 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
         (Marks.inl (Y := [mark b]) (.refl _)) (by marks), rfl, rfl, .left hX.settle, .place (hv.toExt.maps h₃)⟩
       rw [h₂]; exact hc
   | .mk (.EUnop op e) _, k, w, Γ, Γ', h, hR, _ => by
-      refine ⟨?_, fun h => by simp [isResult] at h⟩
+      refine Passed.of h rfl rfl ?_
       simp only [temps] at hR ⊢
       simp only [eval, pass, Objects.eval, ← h.names, Ctx.type, pass_etyp]
       exact Fits.step fun t ht => evalUnary_simT op (pass_sim e k w Γ Γ' h hR ⟨t, ht⟩).1
   | .mk (.ECast u e) _, k, w, Γ, Γ', h, hR, _ => by
-      refine ⟨?_, fun h => by simp [isResult] at h⟩
+      refine Passed.of h rfl rfl ?_
       simp only [temps] at hR ⊢
       simp only [eval, pass, Objects.eval, ← h.names, Ctx.type, pass_etyp]
       refine Fits.step fun t ht => Fits.step fun _ _ =>
@@ -182,7 +198,7 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
       exact SimT.done hu hX (.value hv)
   | .mk (.EConditional c a b) u, k, w, Γ, Γ', h, hR, _ => by
-      refine ⟨?_, fun h => by simp [isResult] at h⟩
+      refine Passed.of h rfl rfl ?_
       simp only [temps] at hR ⊢
       simp only [eval, pass, Objects.eval, ← h.names, Ctx.type, pass_etyp]
       refine Fits.step fun s hs => Fits.step fun t ht => Fits.step fun t' ht' => Fits.step fun _ _ => ?_
@@ -197,10 +213,33 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
       · exact fun b hb => snd_sites b (snd_sites b hb)
       · exact fun b hb => snd_sites b (fst_sites b hb)
   | .mk (.EBinop op a b u) t, k, w, Γ, Γ', h, hR, ⟨t', ht'⟩ => by
-      refine ⟨?_, fun h => by simp [isResult] at h⟩
-      simp only [temps] at hR ⊢
       have hb := hR.fst
       have ha := hR.snd
+      have dropped : Dropped base k w Γ Γ' (.mk (.EBinop op a b u) t) ∨
+          ends Γ.names (.mk (.EBinop op a b u) t) = false := by
+        cases op with
+        | Ocomma =>
+          by_cases he : ends Γ.names b = true
+          · refine .inl fun t₀ ht₀ => ⟨.Tvoid, by simp only [effect, he, if_true, pass, Ctx.type, mk_etyp, Names.type], ?_⟩
+            simp only [effect, he, if_true, pass, eval, Objects.eval, temps, ← h.names]
+            simp only [Option.bind_eq_bind, load, Option.bind_assoc]
+            refine Fits.step' fun s hs => Fits.step' fun tb htb => ?_
+            obtain ⟨s', hs', hl⟩ := effect_simT (pass_sim a _ w Γ Γ' h ha ⟨s, hs⟩) hs
+            have hb' : Γ'.type (effect Γ.names b (pass Γ.names base k b)) = some .Tvoid := by
+              simp only [Ctx.type, dropped_etyp he, Names.type]
+            simp only [hs', hb', Option.bind_some]
+            refine comma_drop (r' := fun m => Objects.eval Γ' m (effect Γ.names b (pass Γ.names base k b))) hl (fun w' X hw => ?_) snd_sites fst_sites
+            obtain ⟨t₂, ht₂, hr⟩ := effect_simT (pass_sim b _ w' Γ Γ' (h.mono hw.toExt)
+              (hb.later h hw (Sites.apart h (.inr (Nat.le_refl _)))) ⟨tb, htb⟩) htb
+            rw [hb'] at ht₂; cases ht₂
+            exact hr
+          · exact .inr (by simpa only [ends, Bool.not_eq_true] using he)
+        | _ => exact .inr rfl
+      suffices hs : SimT no (Sites Γ' base k (temps Γ.names (.mk (.EBinop op a b u) t)).length) w ItemRel
+          (eval Γ w.left (.mk (.EBinop op a b u) t))
+          (Objects.eval Γ' w.right (pass Γ.names base k (.mk (.EBinop op a b u) t))) from
+        ⟨hs, fun h => by simp [isResult] at h, dropped.elim id fun he => .same h he hs⟩
+      simp only [temps] at hR ⊢
       have next : ∀ tb, Γ.type b = some tb →
           NextT no (Sites Γ' base (k + (temps Γ.names b).length) (temps Γ.names a).length)
             (Sites Γ' base k (temps Γ.names b).length) w ItemRel (fun m => eval Γ m b)
@@ -218,7 +257,7 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
           simp only [eval]
           refine Fits.step' fun s hs => Fits.step' fun tb htb => ?_
           rw [hp, hta, List.append_nil]
-          exact assignment_simT h hr.2 (fixed_fits h hr.2) rfl ((pass_sim b k w Γ Γ' h hb ⟨tb, htb⟩).2 hr.1) hr.1 hs ht' htb
+          exact assignment_simT h hr.2 (fixed_fits h hr.2) rfl ((pass_sim b k w Γ Γ' h hb ⟨tb, htb⟩).2.1 hr.1) hr.1 hs ht' htb
         by_cases hq : (isResult Γ.names b && (base.late && computed a)) = true
         · simp only [Bool.and_eq_true] at hq
           obtain ⟨hp, hta⟩ := reading_pass (N := Γ.names) (base := base) (k + (temps Γ.names b).length) (computed.reads hq.2.2)
@@ -229,7 +268,7 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
           rw [hp, hta, List.append_nil]
           exact late_simT h (hR.near hq.2.1) (l := fun m => eval Γ m a)
             (sa.weaken (fun _ h => h) fun b ⟨_, _, h₁, h₂, _⟩ => absurd h₂ (by simp; omega)) (computed.reads hq.2.2) rfl
-            (fun w' X hw => (pass_sim b k w' Γ Γ' (h.mono hw.toExt) (hb.later h hw fun _ h => h.elim) ⟨tb, htb⟩).2 hq.1)
+            (fun w' X hw => (pass_sim b k w' Γ Γ' (h.mono hw.toExt) (hb.later h hw fun _ h => h.elim) ⟨tb, htb⟩).2.1 hq.1)
             hq.1 (.inr hq.2) hs ht' htb
         · have : assignment Γ.names base.late a b (pass Γ.names base (k + (temps Γ.names b).length) a)
               (pass Γ.names base k b) u t = .mk (.EBinop .Oassign
@@ -242,7 +281,7 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
           exact plain _
       · simp only [eval]
         refine Fits.step' fun s hs => Fits.step' fun tb htb => ?_
-        obtain ⟨s', hs', hl⟩ := effect_simT h (pass_sim a _ w Γ Γ' h ha ⟨s, hs⟩) hs
+        obtain ⟨s', hs', hl⟩ := effect_simT (pass_sim a _ w Γ Γ' h ha ⟨s, hs⟩) hs
         have hb' : Γ'.type (pass Γ.names base k b) = some tb := by
           simpa only [Ctx.type, ← h.names, pass_etyp] using htb
         simp only [Objects.eval, hs', hb', ← h.names, Option.bind_eq_bind, Option.bind_some]
@@ -294,8 +333,8 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
                 (fun hb => Sites.apart h (.inl (by omega)) σ hb hself)
                 (hself.mono (by omega) (by simp; omega) σ)
             · exact .none
-        exact ⟨hres.sim h, fun _ => hres⟩
-      · refine ⟨?_, fun h => absurd h hr⟩
+        exact ⟨hres.sim h, fun _ => hres, .result hr hres⟩
+      · refine Passed.of h (by simpa only [ends, Bool.not_eq_true] using hr) (by simpa using hr) ?_
         simp only [pass, temps, hr, Bool.false_eq_true, if_false, List.append_nil]
         simp only [eval, Objects.eval, ← h.names, Ctx.type, pass_etyp]
         refine Fits.step fun t ht => ?_
@@ -365,12 +404,12 @@ theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ 
         by_cases hr : (isResult Γ.names e && fixed path) = true
         · simp only [Bool.and_eq_true] at hr
           exact assignment_simT (l := fun m => Objects.eval (Ctx.only Γ b n) m path) h hr.2
-            (part_fits h.names hk hp hr.2) (into_etyp _) ((pass_sim e k w Γ Γ' h hR ⟨tb, htb⟩).2 hr.1) hr.1 hs hs htb
+            (part_fits h.names hk hp hr.2) (into_etyp _) ((pass_sim e k w Γ Γ' h hR ⟨tb, htb⟩).2.1 hr.1) hr.1 hs hs htb
         by_cases hq : (isResult Γ.names e && (base.late && computed path)) = true
         · simp only [Bool.and_eq_true] at hq
           exact late_simT (l := fun m => Objects.eval (Ctx.only Γ b n) m path) h (hR.near hq.2.1)
             (.of (part_sim h hk hp)) (by rw [into_reading]; exact (computed.reads hq.2.2)) (into_etyp _)
-            (fun w' X hw => (pass_sim e k w' Γ Γ' (h.mono hw.toExt) (hR.later h hw fun _ h => h.elim) ⟨tb, htb⟩).2 hq.1)
+            (fun w' X hw => (pass_sim e k w' Γ Γ' (h.mono hw.toExt) (hR.later h hw fun _ h => h.elim) ⟨tb, htb⟩).2.1 hq.1)
             hq.1 (.inr hq.2) hs hs htb
         · have : assignment Γ.names base.late path e (into σ path) (pass Γ.names base k e) path.etyp path.etyp =
               .mk (.EBinop .Oassign (into σ path) (pass Γ.names base k e) path.etyp) path.etyp := by

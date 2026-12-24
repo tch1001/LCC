@@ -117,7 +117,7 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
     exact lift (h.anyV_step good len formed deep (fair checked) form place code next hx choices)
   | constant form code place next => exact lift (h.constant_step good formed form code place next hx choices)
   | compare checked kind low code sp blind next =>
-    exact lift (h.compare_step good formed deep (fair checked) kind low code sp blind next hx choices)
+    exact lift (h.compare_step good formed deep (checked.imp_left fair) kind low code sp blind next hx choices)
   | table lea load add jump temps small entry place whole goals =>
     exact lift (h.table_step good formed hc lea load add jump temps small entry place whole goals hx choices)
   | jump code label next => exact lift (h.jump_step good formed hc code label next hx choices)

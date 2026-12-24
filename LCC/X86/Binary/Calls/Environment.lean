@@ -540,7 +540,7 @@ theorem call_memory {E : Env} (fits : E.w.Fits) {m e} {old mm : Machine.Mem} (hl
     · omega
   refine ⟨⟨fun b o p hp live => ?_,fun o ho => ?_⟩,
     ⟨hd.bounded,fun b a n hpl i live => ?_,hd.single,hd.inert,hd.rest,hd.frozen,
-      fun b a n hpl o lo live => ?_⟩,
+      fun b a n hpl o lo live => ?_,hd.made⟩,
     fun ch j v hj h8 hs hl => ?_,fun a h1 h2 => region a h1 (by omega),fun o h1 _ => cells _ o (.inr h1)⟩
   · have hc := hm.cells _ _ _ hp live
     by_cases hb : b = E.w.stk

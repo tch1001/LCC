@@ -109,6 +109,16 @@ theorem drop (h : Less X (L ++ X')) : ∀ a ∈ X', a ∈ X ∨ Finished X a :=
 
 end Less
 
+/-- More reads of the same bytes. -/
+theorem Less.again {Z : Log} (h : Less X X') (hc : ∀ a ∈ Z, a ∈ X) (he : Objects.events Z = []) : Less X (X' ++ Z) where
+  cover a ha := (List.mem_append.mp ha).elim (h.cover a) fun ha => .inl (hc a ha)
+  events := by rw [events_append, he, List.append_nil, h.events]
+
+/-- Reads that are not there any more. -/
+theorem Less.extra {Z : Log} (h : Less X X') (he : Objects.events Z = []) : Less (X ++ Z) X' where
+  cover a ha := (h.cover a ha).imp (List.mem_append_left _) .inl
+  events := by rw [events_append, he, List.append_nil, h.events]
+
 theorem finished_clash {a c : Access} (h : Finished X a) (ha : ∀ x ∈ X, x.clash c = false) :
     a.clash c = false := by
   obtain ⟨b, lo, hi, rfl, hm⟩ := h
@@ -211,14 +221,19 @@ theorem less_settle (h : Less X (settle L ++ X')) (k : Less Y Y') :
   rw [settle_append, settle_settle] at this
   exact less_left this k
 
-theorem rvalue_ref (h : RefAt L r r') : RefAt L (rvalue K t r) (rvalue K t r') :=
+theorem load_ref (h : RefAt L r r') : RefAt L (load K t r) (load K t r') :=
   h.bind fun _ _ _ _ hX => RefAt.step fun _ => .done (less_left hX (.refl _))
+
+theorem rvalue_ref (h : RefAt L r r') : RefAt L (rvalue K t r) (rvalue K t r') := by
+  refine (load_ref h).bind fun _ _ _ _ hX => ?_
+  simp only [use_bind]
+  exact RefAt.step fun _ => .done (less_left hX (.refl _))
 
 theorem evalUnary_ref {op : C.unary_operator} (h : RefAt L r r') :
     RefAt L (evalUnary K op t r) (evalUnary K op t r') := by
   unfold evalUnary
   split
-  · exact (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
+  · exact (load_ref h).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
   · refine h.bind fun i _ _ _ hX => ?_
     cases i with
     | place => exact .done hX
@@ -227,7 +242,7 @@ theorem evalUnary_ref {op : C.unary_operator} (h : RefAt L r r') :
     cases i with
     | place => exact RefAt.step fun _ => .done hX
     | _ => exact .none
-  · refine (rvalue_ref h).bind fun v _ _ _ hX => ?_
+  · refine (load_ref h).bind fun v _ _ _ hX => ?_
     cases v with
     | Vptr b o =>
       dsimp only
@@ -237,7 +252,7 @@ theorem evalUnary_ref {op : C.unary_operator} (h : RefAt L r r') :
     | _ => exact .none
   · split
     · exact (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
-    · exact (rvalue_ref h).bind fun _ _ _ _ hX => .done hX
+    · exact (load_ref h).bind fun _ _ _ _ hX => .done hX
     · refine h.bind fun i _ X X' hX => ?_
       refine RefAt.step fun ⟨_, _⟩ => RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
       refine RefAt.guard (fun h => apart_less ?_ (fun _ h => .inl h) h) ?_
@@ -245,18 +260,43 @@ theorem evalUnary_ref {op : C.unary_operator} (h : RefAt L r r') :
       · exact .done (less_left (less_left hX (.refl _)) (.refl _))
     · exact .none
 
+theorem operand_ref {s : Ctypes.type} (h : RefAt L r r') :
+    RefAt L (operand K s t r) (operand K s t r') := by
+  unfold operand
+  split
+  · exact rvalue_ref h
+  · exact load_ref h
+
 theorem converted_ref {s : Ctypes.type} (h : RefAt L r r') : RefAt L (converted K s t r) (converted K s t r') :=
-  (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
+  (operand_ref h).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
 
 /-- Operands that are used for their values only. -/
 abbrev RefNext (K : Composites) (t : Ctypes.type) (r r' : Mem → Option (Out Item)) : Prop :=
-  ∀ m, Ref (rvalue K t (r m)) (rvalue K t (r' m))
+  ∀ m, Ref (load K t (r m)) (load K t (r' m))
+
+theorem used_ref {r r' : Option (Out Item)} (h : Ref (load K t r) (load K t r')) :
+    Ref (rvalue K t r) (rvalue K t r') := by
+  refine RefAt.bind h fun _ _ _ _ hX => ?_
+  simp only [use_bind]
+  exact RefAt.step fun _ => .done (less_left hX (.refl _))
+
+theorem converted_none (s t : Ctypes.type) : converted K s t none = none := by
+  unfold converted operand; split <;> rfl
+
+theorem converted_next {s t : Ctypes.type} {r r' : Option (Out Item)}
+    (h : Ref (load K s r) (load K s r')) : Ref (converted K s t r) (converted K s t r') := by
+  refine RefAt.bind (L := []) (r := operand K s t r) (r' := operand K s t r') ?_ fun _ _ _ _ hX =>
+    RefAt.step fun _ => .done hX
+  unfold operand
+  split
+  · exact used_ref h
+  · exact h
 
 theorem evalSecond_ref {q q' : Mem → Option (Out Item)} (hX : Less X (settle L ++ X')) (h : RefNext K t q q')
     (m : Mem) : RefAt L (evalSecond K t X (q m)) (evalSecond K t X' (q' m)) := by
   intro a m₂ Z e
   obtain ⟨⟨v, m₁, Y⟩, e₁, e₂⟩ := Option.bind_eq_some_iff.mp e
-  obtain ⟨Y', e₁', hY⟩ := h m _ _ _ e₁
+  obtain ⟨Y', e₁', hY⟩ := used_ref (h m) _ _ _ e₁
   obtain ⟨b, e₃, e₂⟩ := Option.bind_eq_some_iff.mp e₂
   cases e₂
   exact ⟨_, Option.bind_eq_some_iff.mpr ⟨_, e₁', Option.bind_eq_some_iff.mpr ⟨_, e₃, rfl⟩⟩,
@@ -283,14 +323,14 @@ theorem evalBinary_ref {op : C.binary_operator} {s : Ctypes.type} {u : Option Ct
     RefAt L (evalBinary K op s t u r q) (evalBinary K op s t u r' q') := by
   unfold evalBinary
   split
-  · refine (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.next (k _) fun _ _ _ _ hY => ?_
+  · refine (load_ref h).bind fun _ _ _ _ hX => RefAt.next (used_ref (k _)) fun _ _ _ _ hY => ?_
     refine RefAt.guard (apart_less hX.drop hY.cover) ?_
     exact RefAt.step fun _ => RefAt.step fun _ => .done (less_left hX hY)
   · split
-    · refine (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.next (k _) fun _ _ _ _ hY => ?_
+    · refine (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.next (used_ref (k _)) fun _ _ _ _ hY => ?_
       refine RefAt.guard (apart_less hX.drop hY.cover) ?_
       exact RefAt.step fun _ => .done (less_left hX hY)
-    · refine (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.next (k _) fun _ _ _ _ hY => ?_
+    · refine (load_ref h).bind fun _ _ _ _ hX => RefAt.next (k _) fun _ _ _ _ hY => ?_
       exact .done (less_settle hX hY)
     · refine (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.step fun b => ?_
       cases b
@@ -301,13 +341,13 @@ theorem evalBinary_ref {op : C.binary_operator} {s : Ctypes.type} {u : Option Ct
       · exact evalSecond_ref hX k _
       · have := less_settle hX (.refl []); simp only [List.append_nil] at this; exact .done this
     · refine h.bind fun i _ _ _ hX => ?_
-      refine RefAt.next (k _) fun _ _ _ _ hY => ?_
+      refine RefAt.next (used_ref (k _)) fun _ _ _ _ hY => ?_
       refine RefAt.guard (apart_less hX.drop hY.cover) ?_
       refine RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
       exact RefAt.guard (apart_less (less_effects hX hY) fun _ h => .inl h)
         (.done (less_left (less_left hX hY) (.refl _)))
     · refine h.bind fun i _ _ _ hX => ?_
-      refine RefAt.next (k _) fun _ _ _ _ hY => RefAt.step fun ⟨_, R⟩ => ?_
+      refine RefAt.next (used_ref (k _)) fun _ _ _ _ hY => RefAt.step fun ⟨_, R⟩ => ?_
       refine RefAt.guard (apart_less (less_left hX (.refl R)).drop hY.cover) ?_
       refine RefAt.step fun _ => RefAt.step fun _ => RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
       exact RefAt.guard (apart_less (less_effects hX hY) fun _ h => .inl h)
@@ -319,18 +359,15 @@ theorem evalConditional_ref {q s t' u : Ctypes.type} {a a' b b' : Mem → Option
     RefAt L (evalConditional K q s t' u r a b) (evalConditional K q s t' u r' a' b') := by
   unfold evalConditional
   refine (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.step fun c => ?_
-  have key : ∀ {s : Ctypes.type} {a a' : Option (Out Item)}, Ref (rvalue K s a) (rvalue K s a') →
-      Ref (converted K s u a) (converted K s u a') := fun h =>
-    h.bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
   cases c
-  · exact RefAt.next (key (hb _)) fun _ _ _ _ hY => .done (less_settle hX hY)
-  · exact RefAt.next (key (ha _)) fun _ _ _ _ hY => .done (less_settle hX hY)
+  · exact RefAt.next (converted_next (hb _)) fun _ _ _ _ hY => .done (less_settle hX hY)
+  · exact RefAt.next (converted_next (ha _)) fun _ _ _ _ hY => .done (less_settle hX hY)
 
 theorem evalCall_ref {φ : Oracle} {as as' : Mem → List Ctypes.type → Option (Out (List Val))}
     (h : RefAt L r r') (ha : ∀ m ts, Ref (as m ts) (as' m ts)) :
     RefAt L (evalCall K φ t r as) (evalCall K φ t r' as') := by
   unfold evalCall
-  refine (rvalue_ref h).bind fun v _ _ _ hX => ?_
+  refine (load_ref h).bind fun v _ _ _ hX => ?_
   cases v with
   | Vptr b o =>
     refine RefAt.guard id ?_

@@ -36,29 +36,37 @@ theorem unitBehaves_iff {temps : Bool} {X : Objects.Model} {p : C.program} {t : 
 
 variable {opts : FrontendHook.Options} {name text : String} {c : Capture}
 
-/-- As `objectPasses`, for units with functions that return structures. -/
-def resultPasses (opts : FrontendHook.Options) (name : String) (c : Capture) : Bool :=
+/-- As `objectPasses`, for units with functions that return structures.
+    `late` is for units with `a[i] = f()`, whose external functions have to be local. -/
+def resultPasses (opts : FrontendHook.Options) (name : String) (c : Capture) (late : Bool := true) : Bool :=
   match Diag.run ((AArch64.Cparser.Elab.elab_file c.parsed).run (elabInput opts.flags name))
       (DiagState.reset { opts.diagnostics with messages := #[] }) with
   | .error _ => false
-  | .ok (_, d) => checkResultTransforms opts.flags initialEnvironment.1 c.tr.elabState c.typed d (late := true)
+  | .ok (_, d) => checkResultTransforms opts.flags initialEnvironment.1 c.tr.elabState c.typed d (late := late)
 
 /-- The check of the driver's transformations for one of the two semantics. -/
-def unitPasses (temps : Bool) (opts : FrontendHook.Options) (name : String) (c : Capture) : Bool :=
+def unitPasses (temps : Bool) (opts : FrontendHook.Options) (name : String) (c : Capture) (late : Bool := true) : Bool :=
   match temps with
-  | true => resultPasses opts name c
+  | true => resultPasses opts name c late
   | false => objectPasses opts name c
 
 /-- The events and the result of the elaborated unit are those of the unit
     given to C2C, whose semantics is always `Objects`. -/
-theorem Execution.unit_linked (h : Execution opts name text c) {temps : Bool}
-    (passes : unitPasses temps opts name c) {X : Objects.Model} (hX : X.Natural) (hl : X.Local) {t : Trace} {r : Int32}
-    (run : UnitBehaves temps X c.typed t r) : Objects.Behaves X c.tr.cAst t r := by
+theorem Execution.unit_runs (h : Execution opts name text c) {temps late : Bool}
+    (passes : unitPasses temps opts name c late) {X : Objects.Model} (hX : X.Natural) (hl : late = true → X.Local)
+    {t : Trace} {r : Int32} (run : UnitBehaves temps X c.typed t r) : Objects.Behaves X c.tr.cAst t r := by
   cases temps with
   | false => exact h.object_linked passes hX run
   | true =>
       obtain ⟨_, _, _, _, _, _, helab, _, _, transform, _⟩ := h
       simp only [unitPasses, resultPasses, helab] at passes
-      exact transformWithDebug_results_local_behaves transform passes hX hl run
+      cases late with
+      | true => exact transformWithDebug_results_local_behaves transform passes hX (hl rfl) run
+      | false => exact transformWithDebug_results_behaves transform passes hX run
+
+theorem Execution.unit_linked (h : Execution opts name text c) {temps : Bool}
+    (passes : unitPasses temps opts name c) {X : Objects.Model} (hX : X.Natural) (hl : X.Local) {t : Trace} {r : Int32}
+    (run : UnitBehaves temps X c.typed t r) : Objects.Behaves X c.tr.cAst t r :=
+  h.unit_runs passes hX (fun _ => hl) run
 
 end LCC.AArch64.Integration

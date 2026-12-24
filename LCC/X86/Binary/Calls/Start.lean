@@ -57,6 +57,8 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
     | none => ∀ g ∈ T, ∀ c ∈ g.pool, x.addr < c.1 ∨ c.1 + c.2.length ≤ x.addr
   /-- Machine instructions of a function are in its body. -/
   inside : ∀ f ∈ T, ∀ l ∈ f.lines, ∀ n ∈ l.emits, n < f.body.length
+  /-- No function is at the null address. -/
+  ground : ∀ f ∈ T, 0 < f.addr ∧ 2 ≤ f.body.length
 
 /-- What the machine provides at the first instruction of main. All other
     registers, all flags and all other memory are arbitrary. `depth` bytes
@@ -264,7 +266,7 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
       obtain ⟨v,hv,hb',_⟩ := placed_inv (a := x.1) (n := x.2) hp
       exact absurd hb' (hb v hv)
   constructor
-  · refine ⟨entry.room,limit,entry.high,?_,?_,?_,?_,?_⟩
+  · refine ⟨entry.room,limit,entry.high,?_,?_,?_,?_,?_,?_,?_,?_⟩
     · change (placed V bias b).or (heap b) = _
       rw [none_of fun v hv e => Pos.lt_irrefl _ (e ▸ new v hv), self]
       rfl
@@ -292,6 +294,32 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
       show ¬ (decide (v.block = b) && v.shared) = true
       rw [decide_eq_false fun e => Pos.lt_irrefl _ (e ▸ new v hv)]
       exact Bool.false_ne_true
+    · intro b' a he
+      obtain ⟨f,hf,_,rfl⟩ := entries_inv he
+      have := h.ground f hf
+      have := entry.range f hf (f.addr,f.body) (.head _)
+      dsimp only at this
+      omega
+    · intro b₁ b₂ a₁ a₂ h1 h2 hb
+      obtain ⟨f,hf,rfl,rfl⟩ := entries_inv h1
+      obtain ⟨g,hg,rfl,rfl⟩ := entries_inv h2
+      have := h.ground f hf
+      have := h.ground g hg
+      have := (h.packed f hf g hg).resolve_left hb
+      unfold Separate at this
+      omega
+    · intro b' a b₂ a' n he hp
+      obtain ⟨f,hf,rfl,rfl⟩ := entries_inv he
+      have := h.ground f hf
+      rcases or_inv hp with hp | ⟨_,hp⟩
+      · obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
+        have := h.constant f hf (f.addr,f.body) (.head _) v hv
+        unfold Separate at this
+        dsimp only at this
+        omega
+      · have := room.constant f hf (f.addr,f.body) (.head _) 0 (by dsimp only; omega) _ _ _ hp
+        change bias + f.addr + 0 < a' ∨ a' + n ≤ bias + f.addr + 0 at this
+        omega
   · exact h.sound
   · exact h.function
   · exact nodup_map h.distinct
@@ -544,7 +572,7 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
       obtain ⟨a,he⟩ := Option.isSome_iff_exists.mp hc
       obtain ⟨g,hg,rfl,_⟩ := entries_inv he
       obtain ⟨_,_,hfn,_⟩ := h.function g hg
-      exact ((Genv.init_mem_characterization_2 p hfn hm).2 o k q (access _ o k q (fun e => Pos.lt_irrefl _ (e ▸ fresh g hg)) hq)).2
+      exact ((Genv.init_mem_characterization_2 p hfn hm).2 o k q (access _ o k q (fun e => Pos.lt_irrefl _ (e ▸ fresh g hg)) hq))
     · intro hf b' hp hb o k q hq
       have hq := access _ o k q hb hq
       have hv := (Genv.init_mem_valid_block_iff p hm b').mp (Mem.perm_valid_block _ _ _ _ _ hq)
@@ -571,6 +599,12 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
       · have := ((filled b' a n hp).2.1 _ _ _ hq).1
         omega
       · exact (unused hp hq).elim
+    · intro b' h1 h2
+      change Pos.lt b b' at h1
+      rw [next] at h2
+      rcases Pos.lt_succ_inv h2 with h2 | h2
+      · exact (Pos.lt_irrefl _ (Pos.lt_trans h1 h2)).elim
+      · exact (Pos.lt_irrefl _ (h2 ▸ h1)).elim
   · exact fun _ _ _ => rfl
   · rw [hargs]
     exact .base (sentinel_load hst)

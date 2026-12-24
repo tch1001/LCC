@@ -28,9 +28,9 @@ theorem after_nil {α} (r : Option (Out α)) : after [] r = r := by
   rcases r with _ | ⟨a, m, Z⟩ <;> rfl
 
 theorem TypedSource.valueAt {s e} (h : TypedSource W ρ s e) (L : Linked W Γ Γ') (t : Ty) (m : Mem) :
-    CSemantics.Mode.valueAt Γ.temps Γ' t m e = s.valueAt Γ ρ t m := by
+    assignedAt Γ.temps Γ' t m e = s.valueAt Γ ρ t m := by
   cases h with
-  | expr h => exact h.valueAt L t m
+  | expr h => rw [assignedAt, Source.valueAt, CSemantics.Objects.Ctx.type, L.names, h.type, h.eval L, L.env, L.layout]
   | constant h => rw [h.valueAt L.names L.layout, h.source]
 
 theorem TypedStep.value {k b s e} (h : TypedStep W ρ k s e) (L : Linked W Γ Γ')
