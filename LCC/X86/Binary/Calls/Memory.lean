@@ -165,10 +165,11 @@ structure World.Fits (w : World) : Prop where
   /-- Data is apart from the stack and from the caller's return slot. -/
   apart : ∀ b a n, w.place b = some (a,n) → a + n ≤ w.top - w.depth ∨ w.top + 8 ≤ a
   single : ∀ b b' a n a' n', w.place b = some (a,n) → w.place b' = some (a',n') → b ≠ b' →
-    a + n ≤ a' ∨ a' + n' ≤ a
+    w.joined b = false ∨ w.joined b' = false → a + n ≤ a' ∨ a' + n' ≤ a
+  solid : w.joined w.stk = false
 
 theorem World.Fits.injective {w : World} (h : w.Fits) {b o b' o' p}
-    (h1 : w.addr b o = some p) (h2 : w.addr b' o' = some p) : b = b' ∧ o = o' := by
+    (h1 : w.addr b o = some p) (h2 : w.addr b' o' = some p) (hj : w.joined b' = false) : b = b' ∧ o = o' := by
   have hr := h.room
   unfold World.addr at h1 h2
   split at h1 <;> split at h2
@@ -193,7 +194,7 @@ theorem World.Fits.injective {w : World} (h : w.Fits) {b o b' o' p}
       rw [hp] at hp'
       cases hp'
       exact ⟨rfl,by omega⟩
-    · have := h.single _ _ _ _ _ _ hp hp' hb
+    · have := h.single _ _ _ _ _ _ hp hp' hb (.inr hj)
       omega
 
 structure MemRel (w : World) (m : Mem) (mm : Machine.Mem) : Prop where
@@ -216,7 +217,7 @@ theorem MemRel.load {w m mm} (h : MemRel w m mm) {ch b o v} {p : Nat}
 
 /-- Each cell with an address was either stored now, with its byte, or it
     has not changed on either side. -/
-theorem stored_cell {w : World} {m mm} (hw : w.Fits) {ch b o v m'} {p : Nat} {x : Word}
+theorem stored_cell {w : World} {m mm} (hw : w.Fits) {ch b o v m'} (hj : w.joined b = false) {p : Nat} {x : Word}
     (hc : Chunk ch) (hst : Mem.storev ch m (.Vptr b o) v = some m')
     (hp : ∀ i < width ch, w.addr b (POfs.unsigned o + i) = some (p+i)) {b' o' p'}
     (ha : w.addr b' o' = some p') :
@@ -256,17 +257,17 @@ theorem stored_cell {w : World} {m mm} (hw : w.Fits) {ch b o v m'} {p : Nat} {x 
         have hk : p' - p < n := by omega
         have := hp (p'-p) hk
         rw [show p + (p'-p) = p' by omega] at this
-        obtain ⟨rfl,rfl⟩ := hw.injective ha this
+        obtain ⟨rfl,rfl⟩ := hw.injective ha this hj
         exact hin ⟨rfl,by omega,by omega⟩
 
 /-- Any store whose bytes all have an address. -/
-theorem MemRel.store {w m mm} (h : MemRel w m mm) (hw : w.Fits) {ch b o v m'} {p : Nat} {x : Word}
+theorem MemRel.store {w m mm} (h : MemRel w m mm) (hw : w.Fits) {ch b o v m'} (hj : w.joined b = false) {p : Nat} {x : Word}
     (hc : Chunk ch) (hv : Rel w v x) (hst : Mem.storev ch m (.Vptr b o) v = some m')
     (hp : ∀ i < width ch, w.addr b (POfs.unsigned o + i) = some (p+i)) :
     MemRel w m' (write mm p (digits (width ch) x.toNat)) := by
   constructor
   · intro b' o' p' ha
-    rcases stored_cell (mm := mm) (x := x) hw hc hst hp ha with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
+    rcases stored_cell (mm := mm) (x := x) hw hj hc hst hp ha with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
     · rw [hy]
       exact encoded hc hv k _ hk
     · rw [hk, hy]
@@ -343,7 +344,7 @@ theorem MemRel.stack_store {w m mm} (h : MemRel w m mm) (hw : w.Fits)
   have := hw.high
   have := hw.room
   rw [word_toNat (by omega) (by omega)]
-  exact h.store hw hc hv hst (stack_addr hw hd hn)
+  exact h.store hw hw.solid hc hv hst (stack_addr hw hd hn)
 
 /-! ## Data blocks -/
 
@@ -354,7 +355,16 @@ structure Data (w : World) (m : Mem) (mm : Machine.Mem) : Prop where
   clean : ∀ b a n, w.place b = some (a,n) → ∀ i : Nat, i < n → CleanCell w (cell m b i) (mm (a+i))
   inert : ∀ b, (w.code b).isSome = true → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
   rest : w.full = true → ∀ b, w.place b = none → b ≠ w.stk → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
+  frozen : ∀ b, w.joined b = true → ∀ o k, ¬ Mem.perm m b o k .Writable
 
+/-- Constants are never written. -/
+theorem Data.alone {w m mm} (h : Data w m mm) {ch b o} (ha : Mem.valid_access m ch b o .Writable) :
+    w.joined b = false := by
+  cases hj : w.joined b with
+  | false => rfl
+  | true =>
+    have := size_chunk_pos ch
+    exact (h.frozen b hj _ _ (ha.1 o (by omega))).elim
 theorem Data.readable {w m mm} (h : Data w m mm) {ch b o} (ha : Mem.valid_access m ch b o .Readable) :
     (w.code b).isSome ≠ true := by
   intro hb
@@ -426,7 +436,7 @@ theorem Data.load {w m mm} (h : Data w m mm) (hw : w.Fits) {ch b o x v}
   exact this
 
 /-- Any store keeps the invariant if the cells written in data are clean. -/
-theorem Data.store {w m mm} (h : Data w m mm) (hw : w.Fits) {ch b o v m'} {p : Nat} {x : Word} (hc : Chunk ch)
+theorem Data.store {w m mm} (h : Data w m mm) (hw : w.Fits) {ch b o v m'} (hj : w.joined b = false) {p : Nat} {x : Word} (hc : Chunk ch)
     (hst : Mem.storev ch m (.Vptr b o) v = some m') (hr : Rel w v x)
     (hp : ∀ i < width ch, w.addr b (POfs.unsigned o + i) = some (p+i))
     (hv : small ch = true ∨ Clean w v x ∨ w.place b = none) :
@@ -437,7 +447,8 @@ theorem Data.store {w m mm} (h : Data w m mm) (hw : w.Fits) {ch b o v m'} {p : N
     unfold Mem.perm at hp' ⊢
     rwa [hacc] at hp'
   refine ⟨fun b' a n hp' o' k q hq => h.bounded _ _ _ hp' o' k q (perm hq),?_,
-    fun b hb o k q hq => h.inert b hb o k q (perm hq),fun hf b hp hb o k q hq => h.rest hf b hp hb o k q (perm hq)⟩
+    fun b hb o k q hq => h.inert b hb o k q (perm hq),fun hf b hp hb o k q hq => h.rest hf b hp hb o k q (perm hq),
+    fun b hb o k hq => h.frozen b hb o k (perm hq)⟩
   intro b' a n hp' i hi
   have hb : b' ≠ w.stk := by
     intro e
@@ -449,10 +460,10 @@ theorem Data.store {w m mm} (h : Data w m mm) (hw : w.Fits) {ch b o v m'} {p : N
     dsimp only
     rw [if_pos (by omega), Int.toNat_natCast]
   rcases hv with hv | hv | hv
-  · rcases stored_cell (mm := mm) (x := x) hw hc hst hp ha with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
+  · rcases stored_cell (mm := mm) (x := x) hw hj hc hst hp ha with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
     · rw [hy]; exact clean_cells hc hr (.inl hv) hk
     · rw [hk, hy]; exact h.clean _ _ _ hp' i hi
-  · rcases stored_cell (mm := mm) (x := x) hw hc hst hp ha with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
+  · rcases stored_cell (mm := mm) (x := x) hw hj hc hst hp ha with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
     · rw [hy]; exact clean_cells hc hr (.inr hv) hk
     · rw [hk, hy]; exact h.clean _ _ _ hp' i hi
   · have hne : b' ≠ b := by
@@ -467,7 +478,7 @@ theorem Data.store {w m mm} (h : Data w m mm) (hw : w.Fits) {ch b o v m'} {p : N
       · exfalso
         have := hp (a+i-p) (by omega)
         rw [show p + (a+i-p) = a+i by omega] at this
-        exact hne (hw.injective ha this).1
+        exact hne (hw.injective ha this hj).1
 
 /-- A store to data changes neither the stack block nor its addresses. -/
 theorem Data.write {w m mm} (h : Data w m mm) (hw : w.Fits) (hm : MemRel w m mm) {ch b o x v y m'}
@@ -477,7 +488,8 @@ theorem Data.write {w m mm} (h : Data w m mm) (hw : w.Fits) (hm : MemRel w m mm)
       Data w m' (write mm x.toNat (digits (width ch) y.toNat)) ∧ b ≠ w.stk ∧
       ∃ a n, w.place b = some (a,n) ∧ a ≤ x.toNat ∧ x.toNat + width ch ≤ a + n := by
   obtain ⟨a,n,hp',h1,h2,_,hb,he⟩ := h.address hw hc hp hr (storev_inv hst).1
-  exact ⟨hm.store hw hc hv hst he,h.store hw hc hst hv he (hs.imp_right .inl),hb,a,n,hp',h1,h2⟩
+  have hj := h.alone (storev_inv hst).1
+  exact ⟨hm.store hw hj hc hv hst he,h.store hw hj hc hst hv he (hs.imp_right .inl),hb,a,n,hp',h1,h2⟩
 
 /-! ## Comparing addresses -/
 
@@ -542,8 +554,13 @@ theorem Spot.inside {w m mm b o} (hw : w.Fits) (hd : Data w m mm) (h : Spot w (.
     rw [he]
     omega
 
+/-- Two addresses which differ if they are in different blocks. -/
+def Unjoined (w : World) : Val → Val → Prop
+  | .Vptr b _, .Vptr b' _ => b = b' ∨ w.joined b = false ∨ w.joined b' = false
+  | _, _ => True
+
 theorem Spot.apart {w m mm b o b' o'} (hw : w.Fits) (hd : Data w m mm) (h : Spot w (.Vptr b o))
-    (h' : Spot w (.Vptr b' o')) (hb : b ≠ b') (hv : Mem.valid_pointer m b (POfs.unsigned o) = true)
+    (h' : Spot w (.Vptr b' o')) (hb : b ≠ b') (hj : w.joined b = false ∨ w.joined b' = false) (hv : Mem.valid_pointer m b (POfs.unsigned o) = true)
     (hv' : Mem.valid_pointer m b' (POfs.unsigned o') = true) :
     w.base b + POfs.unsigned o ≠ w.base b' + POfs.unsigned o' := by
   have hv := (Mem.valid_pointer_nonempty_perm _ _ _).mp hv
@@ -553,7 +570,7 @@ theorem Spot.apart {w m mm b o b' o'} (hw : w.Fits) (hd : Data w m mm) (h : Spot
     rcases h'.cases hw with ⟨_,a',n',hp',he'⟩ | ⟨e,he',lo',hi'⟩ <;> (try exact (hb e.symm).elim) <;> rw [he, he']
   · have := hd.bounded _ _ _ hp _ _ _ hv
     have := hd.bounded _ _ _ hp' _ _ _ hv'
-    have := hw.single _ _ _ _ _ _ hp hp' hb
+    have := hw.single _ _ _ _ _ _ hp hp' hb hj
     omega
   · have := hd.bounded _ _ _ hp _ _ _ hv
     have := hw.apart _ _ _ hp

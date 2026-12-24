@@ -1,5 +1,5 @@
 import LCC.Driver.Integration.ObjectTyped
-import LCC.Cparser.ObjectConsole
+import LCC.Driver.Integration.ObjectWide
 
 /-!
   Units that call functions of the environment, with the console library as
@@ -83,7 +83,7 @@ example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace}
     letI := library.calls
     ∀ b, ProgramBehaves (Asm.semantics p) b ↔ b = .Terminates t (I32.repr 20) :=
   letI := library.calls
-  (compileLinked_behaviors h (.library library) run compiled).2.2
+  (compileLinked_behaviors h (.library library honest_console) run compiled).2.2
 
 #print axioms Cfrontend.C2CProof.Objects.Agrees.library
 #print axioms Cfrontend.C2CProof.Objects.linkedUnit_behaviors

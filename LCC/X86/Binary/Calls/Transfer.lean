@@ -198,7 +198,7 @@ theorem Facts.tailAny_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     (result : f.result = true → allClean E.table = true) (restored : A.Restored)
     (hx : exec ge fn (.Pjmp_r r sg) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
-  obtain ⟨g,hg,hv,hrip,hargs,hgiven⟩ := Callable.start good (fair.2 _ rfl) (h.clean r clean)
+  obtain ⟨g,hg,hv,hrip,hargs,hgiven⟩ := Callable.start good (fair.2.1 _ rfl) (h.clean r clean)
   have hx : Outcome.Next (Pregmap.set .PC (rs (.IR r)) rs) m = .Next rs' m' := hx
   dsimp only at hv
   rw [hv] at hx
@@ -366,7 +366,7 @@ theorem Facts.callAny_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     (next : f.Reaches (k+1) (A.called (allClean E.table)) (pc+size))
     (hx : exec ge fn (.Pcall_r r sg) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
-  obtain ⟨g,hg,hv,hrip,hargs,hgiven⟩ := Callable.start good (fair.2 _ rfl) (h.clean r clean)
+  obtain ⟨g,hg,hv,hrip,hargs,hgiven⟩ := Callable.start good (fair.2.1 _ rfl) (h.clean r clean)
   have hx : pushReturn (rs (.IR r)) rs m = .Next rs' m' := hx
   dsimp only at hv
   rw [hv] at hx

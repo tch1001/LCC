@@ -88,6 +88,7 @@ structure Env.Good (E : Env) (ge : genv) : Prop where
   still : ∀ f ∈ E.table, f.fixed = true → E.bias = 0
   known : ∀ v ∈ E.vars, Genv.find_symbol ge v.id = some v.block ∧
     E.w.place v.block = some (E.bias + v.addr,v.size)
+  joined : ∀ b, E.w.joined b = Calls.joined E.vars b
   loaded : ∀ f ∈ E.table, Machine.Holds E.entry.mem (E.bias + f.addr) f.body
   range : ∀ f ∈ E.table, E.bias + f.addr + f.body.length ≤ 2^64
   apart : ∀ f ∈ E.table, E.bias + f.addr + f.body.length ≤ E.w.top - E.w.depth ∨

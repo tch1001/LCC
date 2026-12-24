@@ -304,7 +304,7 @@ theorem written {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm ch
   have := good.fits.room
   have ha := stack_addr good.fits (k := (j : Int)) (n := width ch) (by omega) (by omega)
   rw [show ((E.w.top : Int) - (j : Int)).toNat = E.w.top - j by omega] at ha
-  refine ⟨?_,bounded.store hst,data.store good.fits hc hst hv ha (.inr (.inr good.fits.own)),?_,
+  refine ⟨?_,bounded.store hst,data.store good.fits good.fits.solid hc hst hv ha (.inr (.inr good.fits.own)),?_,
     fun e he => .store good.fits hst hc.chunk (digits_length ..) hd he⟩
   · have := mem.stack_store good.fits hc (k := (j : Int)) (by omega) (by omega) hv hst
     rwa [position_toNat good.fits hd] at this

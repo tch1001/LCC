@@ -196,4 +196,54 @@ and 20 and their texts.
 
 Csem casts exactly the declared parameters, as CompCert's rule `cast_arguments` does. A call
 `printf("%d", x)` with more arguments than parameters therefore has no behaviour in Csem, and
-`linkedConversion` refuses such units. Only variadic calls without further arguments are covered.
+`linkedConversion` refuses such units.
+
+## 2026-12-24 · Calls with variable arguments: `printf("%d", x)` from Elab to the printed Asm
+
+No language of CompCert gives a meaning to such a call. The theorems do not add one. They use that
+each call in a program text has fixed argument types:
+
+- The unit gets one import for each combination of argument types (`Variant`, `variantsOf`,
+  `LCC/Cfrontend/C2CObjectImports.lean`). An import has the name of the declared function, such as
+  `printf`, and one parameter for each promoted argument. The calls go to these imports (`widened`).
+- `wideUnit_behaviors`: if the checked unit has the typed behaviour (t, r), then this program has
+  exactly the behaviour `.Terminates t r` in Csem, in every evaluation order. The typed semantics is
+  unchanged, and it gives the model all arguments. `widens_run` (`C2CObjectWiden.lean`) shows that
+  further imports do not change a typed run.
+- `compileWide opts name c = some (p', p)` (`LCC/Driver/Integration/ObjectWide.lean`): `p` is the Asm
+  of the compiler for the unit itself and `p'` its Asm for the program with the imports. The check
+  `restore .. p' = p` says that they are the same code, apart from the names at calls and the number
+  of fixed parameters recorded there. `compileWide_behaviors` gives `p'` the typed behaviour.
+
+What this means for `p`: it is the same text. A call instruction of `p` goes to `printf`, and the
+one of `p'` to an import with the same string `printf` and the full signature. So the argument
+registers and stack places which the environment reads are described in `p'`. `Asm.semantics p` itself has
+no behaviour for such calls, as in CompCert.
+
+The premise on the model is `Plain X`: it does not look at the declared parameter types. The console
+functions of lane typed satisfy it (`plain_console_builtins`). A unit whose calls all fit the
+prototypes needs no import and has no such premise.
+
+### Expansion with external functions
+
+`openCheck` (`LCC/X86/AsmexpandProof/OpenCheck.lean`) runs the program before the expansion in
+`Asm.semantics` and the expanded one in `Open.semantics` of lane machine, where an external call
+is one step with the meaning of the library, and compares results and events. `openCheck_behaviors`:
+then the expanded program has exactly this behaviour. `compileWideExpanded_behaviors` composes
+everything: `q` is what the driver prints, `q'` the same code with the imports, and the only
+behaviour of `q'` is the typed one.
+
+Limits: `Open.semantics` accepts arguments in integer registers only. A call `printf("%f", x)` or with
+more than five integers after the format is covered up to the Asm before the expansion.
+
+### Builtin functions
+
+C2C declares `__builtin_bswap32` and the like as `EF_builtin` (`extern`). `Agrees` speaks about these
+too. `Agrees.library` needs `Honest L`: where CompCert has a value for a builtin, the library has the
+same. It holds for every library with the builtins of lane elab (`Honest.builtins`) and for the
+console functions alone (`honest_console`). `console` is both together.
+
+- `__builtin_fabs` and `__builtin_expect` are refused, as C2C makes an operator or a plain operand out
+  of them. `__builtin_memcpy_aligned` and `__builtin_sel` are refused as well.
+- The instructions for `clz`, `ctz` and `bswap` have no semantics in CompCert's Asm, so such units are
+  covered up to the Asm before the expansion.

@@ -25,7 +25,7 @@ namespace LCC.Integration
 
 open Cparser Cfrontend Driver.FrontendHook Diagnostics
 open Cparser.CSemantics (Objects.Model Objects.Behaves)
-open C2CProof.Objects (Agrees Plain Variant interned variantsOf widened baseAtom wideUnit wideUnit_behaviors)
+open C2CProof.Objects (Agrees Honest Plain special special_of_known Variant interned variantsOf widened baseAtom wideUnit wideUnit_behaviors)
 
 /-- The translation with the imports `xs`. Their atoms are new ones for the
     name of the declared function. -/
@@ -139,20 +139,55 @@ theorem compileWide_behaviors [ExternalCalls] (h : Execution opts name text c) {
 /-! ## Models that do not look at declared types -/
 
 theorem plain_library {L : CSemantics.Objects.Library}
-    (h : ∀ name sg sg' as, sg.sig_res = sg'.sig_res → L name sg as = L name sg' as) : Plain L.model := by
-  intro name sg sg' vs m hr
+    (h : ∀ name sg sg' as, special name = false → sg.sig_res = sg'.sig_res → L name sg as = L name sg' as) :
+    Plain L.model := by
+  intro name sg sg' vs m hn hr
   unfold CSemantics.Objects.Library.model
   rw [hr]
-  simp only [h name sg sg' _ hr]
+  simp only [h name sg sg' _ hn hr]
 
-theorem plain_console : Plain CSemantics.Objects.Console.library.model := by
-  refine plain_library fun name sg sg' as hr => ?_
+theorem special_known {name : String} (h : special name = false) (sg : Signature) :
+    lookup_builtin_function name sg = none := by
+  cases hf : lookup_builtin_function name sg with
+  | none => rfl
+  | some f => rw [special_of_known hf] at h; contradiction
+
+/-- Builtin functions do not matter here. -/
+theorem plain_builtins {L : CSemantics.Objects.Library}
+    (h : ∀ name sg sg' as, special name = false → sg.sig_res = sg'.sig_res → L name sg as = L name sg' as) :
+    Plain L.builtins.model := by
+  refine plain_library fun name sg sg' as hn hr => ?_
+  have hc : CSemantics.Objects.builtinNames.contains name = false := by
+    unfold special at hn
+    simp only [Bool.or_eq_false_iff] at hn
+    exact hn.1.1
+  simp only [CSemantics.Objects.Library.builtins, special_known hn, hc]
+  exact h name sg sg' as hn hr
+
+theorem console_types (name : String) (sg sg' : Signature) (as : List CSemantics.Objects.Arg)
+    (_ : special name = false) (hr : sg.sig_res = sg'.sig_res) :
+    CSemantics.Objects.Console.library name sg as = CSemantics.Objects.Console.library name sg' as := by
   have ha : ∀ n o, CSemantics.Objects.Console.answer sg n o = CSemantics.Objects.Console.answer sg' n o := by
     intro n o
     unfold CSemantics.Objects.Console.answer
     rw [hr]
   unfold CSemantics.Objects.Console.library
   simp only [ha]
+
+theorem plain_console : Plain CSemantics.Objects.Console.library.model := plain_library console_types
+
+/-- The console functions with all builtin functions. -/
+def console : CSemantics.Objects.Library := CSemantics.Objects.Console.library.builtins
+
+theorem plain_console_builtins : Plain console.model := plain_builtins console_types
+
+theorem agrees_console : @Agrees console.calls console.model := .builtins _
+
+/-- The console functions alone. -/
+theorem honest_console : Honest CSemantics.Objects.Console.library := by
+  refine .of_fail fun name sg as h => ?_
+  unfold CSemantics.Objects.Console.library
+  split <;> first | rfl | exact absurd h (by decide)
 
 /-! ## After the expansion -/
 
@@ -178,7 +213,7 @@ def compileWideExpanded (L : CSemantics.Objects.Library) (opts : Pipeline.Option
     an import for each kind of call. The only behaviour of `q'` is the
     typed one, when the external functions are those of the library. -/
 theorem compileWideExpanded_behaviors {L : CSemantics.Objects.Library} (h : Execution opts name text c)
-    (hP : Plain L.model) {t : Trace} {r : Int32} (run : Objects.Behaves L.model c.typed t r) {fuel : Nat}
+    (hL : Honest L) (hP : Plain L.model) {t : Trace} {r : Int32} (run : Objects.Behaves L.model c.typed t r) {fuel : Nat}
     {q' q : Asm.program} (compiled : compileWideExpanded L opts name c fuel = some (q', q)) :
     ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
@@ -194,7 +229,7 @@ theorem compileWideExpanded_behaviors {L : CSemantics.Objects.Library} (h : Exec
   split at compiled <;> try contradiction
   rename_i hq
   cases compiled
-  obtain ⟨hp, _, _, asm⟩ := compileWide_behaviors h (.library L) hP run hc
+  obtain ⟨hp, _, _, asm⟩ := compileWide_behaviors h (.library L hL) hP run hc
   obtain ⟨t', r', hb, open_⟩ :=
     AsmexpandProof.Open.openCheck_behaviors (AsmexpandProof.Open.meets_library L) hq.2
   cases (asm _).mp hb

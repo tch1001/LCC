@@ -60,7 +60,17 @@ theorem is a forward simulation from the expanded Asm semantics.
    and bytes, existence of callers, correspondence per occurrence.
 8. Two validators which supply such a table: `Table` and `Check` from an object
    and the linked image, `Image` from the linked image alone.
-
+9. `Environment`, `External`, `Segments`, `ImageExternal`: calls of functions of
+   the C library. A call leads to the PLT entry in the image. The code behind it
+   is unknown. The contract (`Obeys`) says what it does with registers and memory,
+   given the meaning `F` of the external functions, and the machine has one step
+   per call. `Segments` checks that the entry leads to the symbol of that name:
+   the jump, the GOT slot, its relocation, the symbol and its name, and for a
+   lazily bound slot also the path to the resolver (`Resolved`).
+10. Constants which the linker merges (`Var.shared`): equal strings and equal ends of
+   strings have common addresses. Both blocks are read-only and the bytes agree
+   where they overlap (`Var.meets`). Addresses in two different merged constants
+   are not compared (`Parted`), since Asm and machine would differ.
 ## What is proved
 
 In namespace `LCC.Binary.Calls`:
@@ -95,6 +105,16 @@ In namespace `LCC.Binary.Calls`:
 * `check_inhabited`, `checkImage_inhabited`: for everything accepted there is a
   caller, for every bias up to 2^45 (bias 0 if `Parts.fixed`), return address, registers, flags and
   memory.
+
+* `checkImageWith_terminates` (ImageExternal.lean). From
+  `checkImageWith F name p exe fuel = some depth` and the behavior
+  `Terminates tr n` of `Open.semantics F p`, the expanded Asm with external functions `F`: every caller, every choice of undefined flags and every
+  `call` obeying the contract for the functions that `p` imports have a run
+  along one fixed list of addresses, with the events `tr` in that order, and the same conclusion on
+  registers and memory as above. `checkImage_answers` is the static form with
+  `Enough`. `Answers.unique`: no other run exists.
+* `Open.meaning_iff` (AsmexpandProof/Library.lean): the functions `F` of a library `X` are
+  the interpretation used by lane c2c.
 
 `#print axioms` reports subsets of `propext`, `Classical.choice`, `Quot.sound`.
 
@@ -131,7 +151,16 @@ In namespace `LCC.Binary.Calls`:
 * A function pointer read from a guarded place (a local variable whose address
   is taken) is not known to be clean, so a call through it is refused.
   Comparisons of function pointers are refused as well.
-* Not covered: volatile variables, jump tables, floating point, external calls.
+* External functions take their arguments in integer registers and return numbers or
+  nothing. They do not write variables of the program, and may read them. They use the
+  stack below the return address and change caller-saved registers and flags. Every
+  call is one step of the machine at the PLT entry. The code of the library, the
+  dynamic loader, symbol versions and interposition are not modelled. That a
+  function which obeys the contract exists is not proved yet.
+* Not covered: volatile variables, jump tables, floating point.
+* 19 is accepted by the checkers, but it has no defined result in CompCert's
+  semantics: it writes a bit-field of an uninitialized local structure. So the
+  theorem does not apply to it, and it is not in the tests any more.
 
 ## Tests
 
@@ -152,6 +181,20 @@ except redundant encodings (for instance the scale of a SIB byte without
 index), which run to the same result. In images with addresses in variables every changed
 bit of their relocations is rejected.
 
+14 (`checkImage`) and 27 and 30 (`checkImageWith`) print. The replay
+answers the calls with an executable console on the machine memory, which overwrites the free
+stack and caller-saved registers. Events and printed text equal the output of the native
+run. Every changed bit of PLT entry, GOT slot, relocation, symbol and name is rejected.
+
+Programs that call `printf` with more arguments than it declares: the Asm of the
+declared signature gives the function its first argument only, so such a run stops
+at the call, and the premise on the behavior fails. The checkers accept
+36, 38, 43, 45, 52, 59, 60, 69, 71, 72 and 83 (PIE), but the theorem says nothing about
+them until the import has the signature of the call. Of the others 15, 18, 22, 39-41, 47, 50, 51,
+54, 57, 64, 65, 70, 73-76, 79 and 81 need floating point, 42 and 44 a compact
+form of large zero arrays, 48 jump tables, 61, 63 and 80 volatile variables, 37
+`exit`, 46, 67, 68 and 82 further integer instructions.
+
 ## Log
 
 * 2026-12-24 05:50 · Whole call graphs, relation to expanded Asm. 01-08, 16, 17,
@@ -168,3 +211,6 @@ bit of their relocations is rejected.
   09 as ET_EXEC. `Clean` now relates a value and its machine word. The full
   `tests/binary-calls.sh` of the previous commit 9c1f5f8 ended with status 0. For this commit
   13, 31 and 09 ran in full as PIE and ET_EXEC, 05, 26, 23 and 10 as regression.
+* 2026-12-24 08:20 · External functions (14, 27, 30), imports through the linkage table.
+* 2026-12-24 08:50 · Path of a lazily bound import to the resolver, string constants merged
+  by the linker, tests with mutations of everything an import depends on.
