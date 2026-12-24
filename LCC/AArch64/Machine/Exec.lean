@@ -286,21 +286,64 @@ def sgl (x : BitVec 64) : Float32' := Float32'.of_bits (x.setWidth 32)
 def ofDbl (x : Float) : BitVec 64 := Float.to_bits x
 def ofSgl (x : Float32') : BitVec 64 := (Float32'.to_bits x).setWidth 64
 
-/-- Results in terms of the IEEE-754 operations with the AArch64 NaN rules;
-    `none` for operations that have no such definition here. -/
-def float2 (double : Bool) (op : Float2) (a b : BitVec 64) : Option (BitVec 64) :=
+/-- FMAX and FMIN. An operand that is not a number propagates as it does in an
+    addition; of two zeros the maximum is positive and the minimum negative. -/
+def extreme (max ordered less greater : Bool) (nan a b : BitVec 64) : BitVec 64 :=
+  if !ordered then nan
+  else if greater then (if max then a else b)
+  else if less then (if max then b else a)
+  else if max then a &&& b else a ||| b
+
+/-- Results in terms of the IEEE-754 operations with the AArch64 NaN rules. -/
+def float2 (double : Bool) (op : Float2) (a b : BitVec 64) : BitVec 64 :=
   if double then
-    let f := fun (g : Float → Float → Float) => some (ofDbl (g (dbl a) (dbl b)))
+    let x := dbl a
+    let y := dbl b
+    let ends := (extreme · (Float.ordered x y) (Float.cmp .Clt x y) (Float.cmp .Cgt x y) (ofDbl (FP64.add x y)) a b)
     match op with
-    | .mul => f FP64.mul | .div => f FP64.div | .add => f FP64.add | .sub => f FP64.sub
-    | .nmul => f fun a b => Float.neg (FP64.mul a b)
-    | .max | .min => none
+    | .mul => ofDbl (FP64.mul x y) | .div => ofDbl (FP64.div x y)
+    | .add => ofDbl (FP64.add x y) | .sub => ofDbl (FP64.sub x y)
+    | .nmul => ofDbl (Float.neg (FP64.mul x y))
+    | .max => ends true | .min => ends false
   else
-    let f := fun (g : Float32' → Float32' → Float32') => some (ofSgl (g (sgl a) (sgl b)))
+    let x := sgl a
+    let y := sgl b
+    let ends := (extreme · (Float32'.ordered x y) (Float32'.cmp .Clt x y) (Float32'.cmp .Cgt x y) (ofSgl (FP32.add x y))
+      ((a.setWidth 32).setWidth 64) ((b.setWidth 32).setWidth 64))
     match op with
-    | .mul => f FP32.mul | .div => f FP32.div | .add => f FP32.add | .sub => f FP32.sub
-    | .nmul => f fun a b => Float32'.neg (FP32.mul a b)
-    | .max | .min => none
+    | .mul => ofSgl (FP32.mul x y) | .div => ofSgl (FP32.div x y)
+    | .add => ofSgl (FP32.add x y) | .sub => ofSgl (FP32.sub x y)
+    | .nmul => ofSgl (Float32'.neg (FP32.mul x y))
+    | .max => ends true | .min => ends false
+
+/-- SCVTF, UCVTF: the nearest number, ties to even. -/
+def floatOfInt (sf double unsigned : Bool) (a : BitVec 64) : BitVec 64 :=
+  let low := a.setWidth 32
+  if double then
+    ofDbl (if sf then (if unsigned then Float.of_longu a else Float.of_long a)
+      else (if unsigned then Float.of_intu low else Float.of_int low))
+  else
+    ofSgl (if sf then (if unsigned then Float32'.of_longu a else Float32'.of_long a)
+      else (if unsigned then Float32'.of_intu low else Float32'.of_int low))
+
+/-- What FCVTZS and FCVTZU give for numbers out of range, and zero for NaN. -/
+def saturate (w : Nat) (unsigned negative positive : Bool) : BitVec w :=
+  if positive then (if unsigned then BitVec.allOnes w else BitVec.intMax w)
+  else if negative then (if unsigned then 0 else BitVec.intMin w)
+  else 0
+
+/-- FCVTZS, FCVTZU: round towards zero. -/
+def intOfFloat (sf double unsigned : Bool) (a : BitVec 64) : BitVec 64 :=
+  if double then
+    let x := dbl a
+    let out := fun w => saturate w unsigned (Float.cmp .Clt x Float.zero) (Float.cmp .Cgt x Float.zero)
+    if sf then (if unsigned then Float.to_longu x else Float.to_long x).getD (out 64)
+    else ((if unsigned then Float.to_intu x else Float.to_int x).getD (out 32)).setWidth 64
+  else
+    let x := sgl a
+    let out := fun w => saturate w unsigned (Float32'.cmp .Clt x Float32'.zero) (Float32'.cmp .Cgt x Float32'.zero)
+    if sf then (if unsigned then Float32'.to_longu x else Float32'.to_long x).getD (out 64)
+    else ((if unsigned then Float32'.to_intu x else Float32'.to_int x).getD (out 32)).setWidth 64
 
 def float1 (op : Float1) (a : BitVec 64) : BitVec 64 :=
   match op with
@@ -433,9 +476,7 @@ def exec (i : Inst) (s : MState) : Option MState :=
   | .alu1 sf op n d => some (s.setR d (alu1 sf op (s.r n))).next
   | .mul op m a n d => some (s.setR d (multiply op (s.r m) (s.r a) (s.r n))).next
   | .float1 op n d => some (s.setD d (float1 op (s.d n))).next
-  | .float2 double op m n d => do
-    let r ← float2 double op (s.d n) (s.d m)
-    return (s.setD d r).next
+  | .float2 double op m n d => some (s.setD d (float2 double op (s.d n) (s.d m))).next
   | .float3 double negate sub m a n d =>
     some (s.setD d (float3 double negate sub (s.d m) (s.d a) (s.d n))).next
   | .floatCmp double m n => some { s.next with flags := floatCompare double (s.d n) (s.d m) }
@@ -448,8 +489,8 @@ def exec (i : Inst) (s : MState) : Option MState :=
     some (s.setD d (if double then s.r n else ((s.r n).setWidth 32).setWidth 64)).next
   | .bitsOfFloat double n d =>
     some (s.setR d (if double then s.d n else ((s.d n).setWidth 32).setWidth 64)).next
-  -- Conversions between integers and floating point have no meaning here yet.
-  | .floatOfInt .. | .intOfFloat .. => none
+  | .floatOfInt sf double unsigned n d => some (s.setD d (floatOfInt sf double unsigned (s.r n))).next
+  | .intOfFloat sf double unsigned n d => some (s.setR d (intOfFloat sf double unsigned (s.d n))).next
 
 /-! ## Fetching -/
 

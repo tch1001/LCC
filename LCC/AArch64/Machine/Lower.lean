@@ -155,10 +155,10 @@ def offsetAccess (a : Access) (k : BitVec 64) (n t : Reg) : Option Inst :=
   else if (k.setWidth 9).signExtend 64 = k then some (.memIdx a .off (k.setWidth 9) n t)
   else none
 
-/-- An index register shifted by nothing or by the size of the access. -/
+/-- An index register shifted by the size of the access or by nothing. -/
 def indexAccess (a : Access) (option : BitVec 3) (k : Int32) (m n t : Reg) : Option Inst :=
-  if k = 0 then some (.memReg a m option false n t)
-  else if k.toNat = a.scale then some (.memReg a m option true n t)
+  if k.toNat = a.scale then some (.memReg a m option true n t)
+  else if k = 0 then some (.memReg a m option false n t)
   else none
 
 def writebackAccess (a : Access) (idx : Index) (k : BitVec 64) (n t : Reg) : Option Inst :=
@@ -166,7 +166,7 @@ def writebackAccess (a : Access) (idx : Index) (k : BitVec 64) (n t : Reg) : Opt
 
 def lowerAccess (e : Env) (a : Access) (t : Reg) : Asm.Addressing → Option Inst
   | .ADimm b k => offsetAccess a k (sr b) t
-  | .ADreg b r => indexAccess a 3 0 (xr r) (sr b) t
+  | .ADreg b r => some (.memReg a (xr r) 3 false (sr b) t)
   | .ADlsl b r k => indexAccess a 3 k (xr r) (sr b) t
   | .ADsxt b r k => indexAccess a 6 k (xr r) (sr b) t
   | .ADuxt b r k => indexAccess a 2 k (xr r) (sr b) t
