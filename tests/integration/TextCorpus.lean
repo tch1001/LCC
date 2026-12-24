@@ -50,7 +50,8 @@ def main (args : List String) : IO Unit := do
   let env : Cparser.Preprocess.Env :=
     { headers, predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1),
         ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1), ("WAVE_LEVEL", 4)]
-      aliases := [("__COMPCERT_WCHAR_TYPE__", "int"), ("WAVE_NAME", "sol")] }
+      aliases := [("__COMPCERT_WCHAR_TYPE__", "int"), ("WAVE_NAME", "sol")]
+      fuel := 1000000 }
   for (path, images) in units files do
     let name := (path.splitOn "/").getLast!
     let source ← IO.FS.readFile path
