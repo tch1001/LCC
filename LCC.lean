@@ -482,6 +482,8 @@ import LCC.ARM.Upper.Syscalls
 import LCC.ARM.ExpandedCminor
 import LCC.ARM.Upper.Inliningaux
 import LCC.ARM.Upper.Selectionaux
+import LCC.ARM.ExpandedC
+import LCC.ARM.Pipeline
 import LCC.Driver.Integration.CandidateAudit
 import LCC.Cparser.ElabLoopCheck
 import LCC.Driver.Integration.LoopRuns

@@ -1,6 +1,9 @@
 /- The verified passes from Cminor to RTL on the 32-bit instance, as
    Compiler.transf_cminor_program and Compiler.transf_rtl_program order
    them. -/
+import LCC.ARM.Upper.CSEproof
+import LCC.ARM.Upper.Constpropproof
+import LCC.ARM.Upper.Deadcodeproof
 import LCC.ARM.Upper.Inliningproof
 import LCC.ARM.Upper.Renumberproof
 import LCC.ARM.Upper.RTLgenproof
@@ -15,12 +18,16 @@ open Smallstep Pass
 
 variable [Conf] [CompilerOptions] [Inlining.InliningOracle]
 
-/-- The RTL passes. Inlining follows an oracle: any choice of the calls to
-    expand is correct. -/
+/-- The RTL passes in the order of `Compiler.transf_rtl_program`. Inlining
+    follows an oracle: any choice of the calls to expand is correct. -/
 def optimize (p : RTL.program) : Res RTL.program :=
   (passIf (optim_tailcalls ()) (total Tailcall.transf_program) p).bind fun p =>
   (Inlining.transf_program p).bind fun p =>
-  (total Renumber.transf_program p).bind Unusedglob.transform_program
+  (total Renumber.transf_program p).bind fun p =>
+  (passIf (optim_constprop ()) (total Constprop.transf_program) p).bind fun p =>
+  (passIf (optim_constprop ()) (total Renumber.transf_program) p).bind fun p =>
+  (passIf (optim_CSE ()) CSE.transf_program p).bind fun p =>
+  (passIf (optim_redundancy ()) Deadcode.transf_program p).bind Unusedglob.transform_program
 
 variable [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
 
@@ -58,10 +65,42 @@ theorem unusedglob : SoundTranslation RTL.semantics RTL.semantics Unusedglob.tra
   .ofRel Unusedglobproof.match_prog (fun _ _ => Unusedglobproof.transf_program_match)
     fun _ _ => Unusedglobproof.transf_program_correct
 
+omit [Inlining.InliningOracle] [Selection.IfConversionHeuristic]
+  [RTLgen.BranchPredictionOracle] in
+theorem constprop : SoundTranslation RTL.semantics RTL.semantics (total Constprop.transf_program) :=
+  haveI : TransfLink Constpropproof.match_prog := by
+    unfold Constpropproof.match_prog Constprop.transf_fundef
+    infer_instance
+  .ofRel Constpropproof.match_prog
+    (fun p _ h => by cases h; exact Constpropproof.transf_program_match p)
+    fun p tp h => Constpropproof.transf_program_correct p tp h
+
+omit [Inlining.InliningOracle] [Selection.IfConversionHeuristic]
+  [RTLgen.BranchPredictionOracle] in
+theorem cse : SoundTranslation RTL.semantics RTL.semantics CSE.transf_program :=
+  haveI : TransfLink CSEproof.match_prog := by
+    unfold CSEproof.match_prog CSE.transf_fundef
+    infer_instance
+  .ofRel CSEproof.match_prog (fun _ _ => CSEproof.transf_program_match)
+    fun p tp h => CSEproof.transf_program_correct p tp h
+
+omit [Inlining.InliningOracle] [Selection.IfConversionHeuristic]
+  [RTLgen.BranchPredictionOracle] in
+theorem deadcode : SoundTranslation RTL.semantics RTL.semantics Deadcode.transf_program :=
+  haveI : TransfLink Deadcodeproof.match_prog := by
+    unfold Deadcodeproof.match_prog Deadcode.transf_fundef
+    infer_instance
+  .ofRel Deadcodeproof.match_prog (fun _ _ => Deadcodeproof.transf_program_match)
+    fun p tp h => Deadcodeproof.transf_program_correct p tp h
+
 omit [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] in
 theorem optimize_sound : SoundTranslation RTL.semantics RTL.semantics optimize :=
   (SoundTranslation.optional _ (.ofPass tailcall)).bind <| inlining.bind <|
-    (SoundTranslation.ofPass renumber).bind unusedglob
+    (SoundTranslation.ofPass renumber).bind <|
+    (SoundTranslation.optional _ constprop).bind <|
+    (SoundTranslation.optional _ (.ofPass renumber)).bind <|
+    (SoundTranslation.optional _ cse).bind <|
+    (SoundTranslation.optional _ deadcode).bind unusedglob
 
 omit [CompilerOptions] [Inlining.InliningOracle] [Selection.IfConversionHeuristic] in
 theorem rtlgen : VerifiedPass CminorSel.semantics RTL.semantics (Graph RTLgen.transl_program) :=
