@@ -124,20 +124,23 @@ theorem counted_behaves [Caller] {b : ProgramBehavior} (h : ProgramBehaves (endi
 def roomy [Caller] (abi : Archi.AbiKind) (rel : Relocation) (size : Int) (p : Asm.Program) : Semantics :=
   counted abi rel size p (· < 2 ^ 30)
 
-variable {z zones : Zones} {r : Loading} {start s : MState}
+variable {z zones : Zones} {r : Loading} {start s : MState} {K : Place}
 
-/-- The first states correspond. -/
+/-- The first states correspond. The block of the stack is where the stack
+    pointer is. -/
 theorem heap_initial [Caller] (loaded : Loaded z r.image (closed r) size p start) (zero : cellOf start.mem = 0) {st : State}
-    (init : Expanded.InitialState size p st) : HeapMatches z r (LCC.Genv.globalenv p) st start 0 := by
-  obtain ⟨A, rs, m, stk, rfl, -, -, h, valid⟩ := matches_first loaded init
-  refine ⟨⟨A, ?_, valid⟩, by rw [zero]; rfl, by decide, rfl⟩
+    (init : Expanded.InitialState size p st) :
+    ∃ K rs m stk, st = .State rs m ∧ rs .SP = .Vptr stk (POfs.repr size) ∧ K stk = some (start.sp - POfs.repr size) ∧
+      HeapMatches z r (LCC.Genv.globalenv p) K st start 0 := by
+  obtain ⟨A, rs, m, stk, rfl, sp, place, h, valid⟩ := matches_first loaded init
+  refine ⟨A, rs, m, stk, rfl, sp, place, ⟨A, fun _ _ h => h, ?_, valid⟩, by rw [zero]; rfl, by decide, rfl⟩
   cases h with
   | intro st world pc stack kept => exact .intro ⟨st.regs, st.mem, st.layout.empty⟩ world.empty pc stack kept
 
 /-- The machine follows the program as long as there is room. -/
 theorem heap_star [Caller] (clear : Clear z) (hr : r.image.stub = heapStub) (only : onlyHeap p = true) {w w' : State × Nat} {t : Trace}
-    (run : (roomy abi r.image.relocation size p).Star w t w') (h : HeapMatches z r (LCC.Genv.globalenv p) w.1 s w.2) :
-    ∃ s', Star (fun _ : Unit => ProcessStep z.withArena) () s t s' ∧ HeapMatches z r (LCC.Genv.globalenv p) w'.1 s' w'.2 := by
+    (run : (roomy abi r.image.relocation size p).Star w t w') (h : HeapMatches z r (LCC.Genv.globalenv p) K w.1 s w.2) :
+    ∃ s', Star (fun _ : Unit => ProcessStep z.withArena) () s t s' ∧ HeapMatches z r (LCC.Genv.globalenv p) K w'.1 s' w'.2 := by
   induction run generalizing s with
   | refl => exact ⟨s, .refl _, h⟩
   | step step _ e ih =>
@@ -145,7 +148,7 @@ theorem heap_star [Caller] (clear : Clear z) (hr : r.image.stub = heapStub) (onl
     rw [count] at fits ih
     rcases heap_simulation clear hr only step h fits with ⟨s₁, plus, h₁⟩ | ⟨-, e', h₁⟩
     · obtain ⟨s', rest, h'⟩ := ih h₁
-      exact ⟨s', star_trans _ (plus_star _ plus) rest e, h'⟩
+      exact ⟨s', star_trans _ (plus_star _ plus.plus) rest e, h'⟩
     · obtain ⟨s', rest, h'⟩ := ih h₁
       rw [e'] at e
       exact ⟨s', e ▸ rest, h'⟩
@@ -154,11 +157,12 @@ theorem heap_forward [Caller] (clear : Clear z) (hr : r.image.stub = heapStub) (
     (loaded : Loaded z r.image (closed r) size p start) (zero : cellOf start.mem = 0) (le : z.withArena.Le zones) :
     ForwardSimulation (roomy abi r.image.relocation size p)
       (process zones (LCC.Genv.to_senv (LCC.Genv.globalenv p)) start (start.x 30)) := by
-  refine forward_simulation_star (fun _ => rfl) (fun w s => HeapMatches z r (LCC.Genv.globalenv p) w.1 s w.2) ?_ ?_ (fun w => distance w.1) ?_
+  refine forward_simulation_star (fun _ => rfl) (fun w s => ∃ K, HeapMatches z r (LCC.Genv.globalenv p) K w.1 s w.2) ?_ ?_ (fun w => distance w.1) ?_
   · rintro ⟨st, n⟩ ⟨init, e⟩
     cases (show n = 0 from e)
-    exact ⟨start, rfl, heap_initial loaded zero init⟩
-  · rintro ⟨st, n⟩ s r ⟨⟨A, h, -⟩, -⟩ final
+    obtain ⟨K, -, -, -, -, -, -, h⟩ := heap_initial loaded zero init
+    exact ⟨start, rfl, K, h⟩
+  · rintro ⟨st, n⟩ s r ⟨-, ⟨A, -, h, -⟩, -⟩ final
     cases h with
     | intro st world pc stack _ =>
       cases (show Expanded.FinalState _ r from final) with
@@ -166,10 +170,10 @@ theorem heap_forward [Caller] (clear : Clear z) (hr : r.image.stub = heapStub) (
         have : (s.x 0).setWidth 32 = r := (show Rep _ (.Vint r) _ from hresult ▸ st.regs.x .X0)
         rw [← this]
         exact .intro s ((pc.outside _ hpc).trans loaded.link.symm)
-  · rintro ⟨st, n⟩ t ⟨st', n'⟩ ⟨step, count, fits⟩ s h
+  · rintro ⟨st, n⟩ t ⟨st', n'⟩ ⟨step, count, fits⟩ s ⟨K, h⟩
     cases (show n' = _ from count)
     rcases heap_simulation clear hr only step h fits with ⟨s', plus, h'⟩ | ⟨less, e, h'⟩
-    · exact .inl ⟨s', plus.imp fun _ _ _ h => ⟨h.mono le, h.ahead loaded.outside.1⟩, h'⟩
-    · exact .inr ⟨less, e, h'⟩
+    · exact .inl ⟨s', plus.plus.imp fun _ _ _ h => ⟨h.mono le, h.ahead loaded.outside.1⟩, K, h'⟩
+    · exact .inr ⟨less, e, K, h'⟩
 
 end LCC.AArch64.Machine

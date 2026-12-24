@@ -97,6 +97,36 @@ theorem buffered {r : Routine} {name : String} {args : List Eventval} {src : Reg
       simp
     exact e ▸ this
 
+/-- The routines of `Machine.Stubs`. -/
+theorem stub_restrict {ef : ExternalFunction} (ne : stub ef ≠ []) (part : Part less zones) {s s' : MState} {t : Trace} (one : t.length ≤ 1)
+    (run : Steps zones (stub ef).length s t s') (code : Stub zones s.mem s.pc (stub ef)) :
+    Plus (fun _ : Unit => ProcessStep less) () s t s' ∨ Stops less zones s t := by
+  have done : Steps less (stub ef).length s t s' ∨ Stops less zones s t := by
+    cases ef <;> try exact absurd rfl ne
+    rename_i name sg
+    have less := code.restrict part
+    rcases stub_cases ne with rfl | rfl | rfl
+    · exact buffered (r := putcharCode) part rfl rfl one run code fun own k =>
+        let ⟨s₁, served⟩ := putchar_served less own k; ⟨s₁, served.steps⟩
+    · exact buffered (r := getcharCode) part rfl rfl one run code fun own k =>
+        let ⟨s₁, served⟩ := getchar_served less own k; ⟨s₁, served.steps⟩
+    · left
+      let symbols : Senv.T := LCC.Genv.to_senv (LCC.Genv.empty_genv (F := Unit) (V := Unit) [])
+      have run : Steps zones exitCode.words.length s t s' := run
+      obtain ⟨s₀, served⟩ := exit_served less 0
+      obtain ⟨m, -⟩ := (served.steps.mono part.le).determ (symbols := symbols) run (Nat.le_refl _) one
+      cases m with
+      | match_traces_syscall _ _ _ k _ _ ty =>
+        cases k with
+        | EVint k =>
+          obtain ⟨s₁, served⟩ := exit_served less k
+          cases ((served.steps.mono part.le).determ (symbols := symbols) run (Nat.le_refl _) (Nat.le_refl _)).2 rfl
+          exact served.steps
+        | _ => contradiction
+  refine done.imp_left fun h => ?_
+  match hl : stub ef, ne, h with
+  | _ :: l, _, h => exact h.plus
+
 theorem Step.restrict {r : Loading} (hr : r.image.stub = stub) (part : Part less zones) {s s' : MState} {t : Trace}
     (h : Step zones (stubLibrary zones r) s t s') :
     Plus (fun _ : Unit => ProcessStep less) () s t s' ∨ Stops less zones s t := by
@@ -108,31 +138,46 @@ theorem Step.restrict {r : Loading} (hr : r.image.stub = stub) (part : Part less
   | @library _ _ ef _ h =>
     obtain ⟨ne, one, run, code⟩ := h
     rw [hr] at ne run code
-    have done : Steps less (stub ef).length s t s' ∨ Stops less zones s t := by
-      cases ef <;> try exact absurd rfl ne
-      rename_i name sg
-      have less := code.restrict part
-      rcases stub_cases ne with rfl | rfl | rfl
-      · exact buffered (r := putcharCode) part rfl rfl one run code fun own k =>
-          let ⟨s₁, served⟩ := putchar_served less own k; ⟨s₁, served.steps⟩
-      · exact buffered (r := getcharCode) part rfl rfl one run code fun own k =>
-          let ⟨s₁, served⟩ := getchar_served less own k; ⟨s₁, served.steps⟩
-      · left
-        let symbols : Senv.T := LCC.Genv.to_senv (LCC.Genv.empty_genv (F := Unit) (V := Unit) [])
-        have run : Steps zones exitCode.words.length s t s' := run
-        obtain ⟨s₀, served⟩ := exit_served less 0
-        obtain ⟨m, -⟩ := (served.steps.mono part.le).determ (symbols := symbols) run (Nat.le_refl _) one
-        cases m with
-        | match_traces_syscall _ _ _ k _ _ ty =>
-          cases k with
-          | EVint k =>
-            obtain ⟨s₁, served⟩ := exit_served less k
-            cases ((served.steps.mono part.le).determ (symbols := symbols) run (Nat.le_refl _) (Nat.le_refl _)).2 rfl
-            exact served.steps
-          | _ => contradiction
-    refine done.imp_left fun h => ?_
-    match hl : stub ef, ne, h with
-    | _ :: l, _, h => exact h.plus
+    exact stub_restrict ne part one run code
+
+/-- The process with the rights `zones` gets from `s` to `s'`, and one with
+    fewer rights does so too, or it comes to an instruction that needs the
+    missing ones. -/
+structure Crosses (zones : Zones) (s : MState) (t : Trace) (s' : MState) : Prop where
+  plus : Plus (fun _ : Unit => ProcessStep zones) () s t s'
+  less : ∀ {less : Zones}, Part less zones → Plus (fun _ : Unit => ProcessStep less) () s t s' ∨ Stops less zones s t
+
+/-- Without system calls. -/
+theorem Crosses.silent {s s' : MState} (h : Plus (fun _ : Unit => ProcessStep zones) () s E0 s') : Crosses zones s E0 s' := by
+  refine ⟨h, fun {less} _ => ?_⟩
+  have one : ∀ {s s'}, ProcessStep zones s E0 s' → ProcessStep less s E0 s' ∨ Stops less zones s E0 := by
+    intro s s' h
+    generalize e : E0 = t at h
+    cases h with
+    | instruction allowed h =>
+      by_cases ok : Allowed less s
+      · exact .inl (.instruction ok h)
+      · exact .inr ⟨E0, E0, s, rfl, .refl _, allowed, ok⟩
+    | service _ _ h => cases h <;> cases e
+  have star : ∀ {s s'}, Star (fun _ : Unit => ProcessStep zones) () s E0 s' → Star (fun _ : Unit => ProcessStep less) () s E0 s' ∨ Stops less zones s E0 := by
+    intro s s' h
+    generalize e : E0 = t at h
+    induction h with
+    | refl => exact .inl (.refl _)
+    | step h _ e' ih =>
+      subst e
+      obtain ⟨rfl, rfl⟩ := Eapp_E0_inv e'.symm
+      rcases one h with h | stops
+      · exact (ih rfl).imp (fun rest => .step h rest rfl) (.before (star_one (fun _ : Unit => ProcessStep less) h))
+      · exact .inr stops
+  generalize e : E0 = t at h
+  cases h with
+  | left h rest e' =>
+    subst e
+    obtain ⟨rfl, rfl⟩ := Eapp_E0_inv e'.symm
+    rcases one h with h | stops
+    · exact (star rest).imp (fun rest => .left h rest rfl) (.before (star_one (fun _ : Unit => ProcessStep less) h))
+    · exact .inr stops
 
 /-! ## Expanded assembly in the process -/
 

@@ -6,7 +6,7 @@
 import LCC.AArch64.Overflow
 import LCC.AArch64.SafeEnding
 import LCC.AArch64.ExecutableUnits
-import LCC.AArch64.ExecutableHeap
+import LCC.AArch64.ExecutableHeapOverflow
 import LCC.AArch64.Machine.CopyStep
 import LCC.AArch64.Machine.VolatileStep
 
@@ -72,6 +72,12 @@ namespace LCC.AArch64
 #print axioms Executable.executable_heap
 #print axioms Executable.heap_defined
 #print axioms Executable.units_heap
+#print axioms Follow.follow_process
+#print axioms Executable.heap_counted
+#print axioms Executable.heap_mach
+#print axioms Executable.executable_heap_overflow
+#print axioms Executable.units_heap_overflow
+#print axioms Executable.heap_overflow_defined
 
 namespace Machine
 open Asm
