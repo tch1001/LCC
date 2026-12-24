@@ -7,6 +7,8 @@
   they refuse is given to `translateImageWith`, which runs the Asm once with
   the console functions. Units that call `malloc` are given to `translateHeapCode`
   and `translateHeapImage`, or to `translateHeapImageWith` if they call `free`.
+  An image that is still refused is given to `translateWriterImage` with the
+  functions of string.h, which write memory.
   `observe` then evaluates the text with the console functions, and by the
   theorems the Asm and the image have the same events and exit value. They go
   to `DIR/NAME.c.out`, if DIR is not `-`. For units with `malloc` it uses the
@@ -17,8 +19,7 @@
   installed system instead.
   usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...
 -/
-import LCC.Driver.Integration.ObjectWriter
-import LCC.Driver.Integration.HeapImage
+import LCC.Driver.Integration.WriterImage
 import LCC.Driver.PreprocessEnv
 
 #print axioms LCC.Integration.Source.translateText_correct
@@ -36,6 +37,8 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateHeapImage_correct
 #print axioms LCC.Integration.Source.translateHeapImageStatic_correct
 #print axioms LCC.Integration.Source.translateHeapImageWith_correct
+#print axioms LCC.Integration.Source.translateWriterImage_correct
+#print axioms LCC.Integration.Source.translateWriterImage_strings
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)
@@ -95,6 +98,11 @@ def main (args : List String) : IO Unit := do
       say s!"{name} has a value"
     let value (X : Cparser.CSemantics.Objects.Model) := Source.observe (Source.linked X temps) env path source budget.toNat!
     let writer := Cparser.CSemantics.Objects.heap Cparser.CSemantics.Objects.Strings.console.model
+    let writes (image : String) (exe : ByteArray) : IO Unit := do
+      match Source.translateWriterImage Cparser.CSemantics.Objects.Strings.console { flags } env path source candidate
+          exe budget.toNat! temps with
+      | some (_, depth) => say s!"{name} {image} accepted after a run with functions that write, {depth} bytes of stack"
+      | none => say s!"{name} {image} refused, with a run too"
     if !bounded && (Source.translateCodeRaw { flags } env path source candidate temps).isNone then
       if (Source.translateHeap { flags } env path source candidate temps).isSome then
         say s!"{name} accepted with malloc"
@@ -114,7 +122,7 @@ def main (args : List String) : IO Unit := do
         if budget != 0 then
           match Source.translateHeapImageWith console { flags } env path source candidate exe budget temps with
           | some (_, depth) => say s!"{name} {image} accepted after a run, {depth} bytes of stack"
-          | none => say s!"{name} {image} refused, with a run too"
+          | none => writes image exe
       if dir != "-" then
         match value writer with
         | some r => report r
@@ -130,7 +138,7 @@ def main (args : List String) : IO Unit := do
         else if budget == 0 then say s!"{name} {image} refused"
         else match Source.translateImageWith console { flags } env path source candidate exe budget temps with
           | some (_, depth) => say s!"{name} {image} accepted after a run, {depth} bytes of stack"
-          | none => say s!"{name} {image} refused, with a run too"
+          | none => writes image exe
       if dir != "-" then
         match value console.model with
         | some r => report r

@@ -6,7 +6,7 @@ namespace LCC.Cparser.Preprocess
 
 /-- One directive per logical line, in source order. `line` is the shared
     grammar of the restricted directive language. -/
-inductive Parses : List Marked → List Directive → Prop
+inductive Parses : List Line → List Directive → Prop
   | nil : Parses [] []
   | cons : line ts = some d → Parses rest ds → Parses (ts :: rest) (d :: ds)
 
@@ -34,12 +34,12 @@ theorem readSource_sound (h : readSource file source = some ds) : Reads file sou
     derivation with an empty conditional stack on entry and exit. Macro
     changes within it are visible to the continuation. -/
 inductive Processes (headers paths : Headers) : State → List Directive → Macros → Tokens → Prop
-  | nil : Processes headers paths ⟨defs, []⟩ [] defs []
+  | nil : Processes headers paths ⟨defs, [], origin⟩ [] defs []
   | emit : Step s d s' (.emit ts) → Processes headers paths s' ds final rest →
       Processes headers paths s (d :: ds) final (ts ++ rest)
   | includeFile : Step s d s' (.includeFile name) → headers.lookup name = some source →
-      Reads (paths.lookup name) source included → Processes headers paths ⟨s'.defs, []⟩ included defs ts →
-      Processes headers paths ⟨defs, s'.stack⟩ ds final rest →
+      Reads (paths.lookup name) source included → Processes headers paths ⟨s'.defs, [], none⟩ included defs ts →
+      Processes headers paths ⟨defs, s'.stack, s'.origin⟩ ds final rest →
       Processes headers paths s (d :: ds) final (ts ++ rest)
 
 theorem process_sound {headers paths budget fuel s ds final ts}
@@ -49,14 +49,14 @@ theorem process_sound {headers paths budget fuel s ds final ts}
   | zero =>
     cases ds with
     | nil =>
-      rcases s with ⟨defs, _ | _⟩
+      rcases s with ⟨defs, _ | _, _⟩
       · cases Option.some.inj h; exact .nil
       · contradiction
     | cons => contradiction
   | succ fuel ih =>
     cases ds with
     | nil =>
-      rcases s with ⟨defs, _ | _⟩
+      rcases s with ⟨defs, _ | _, _⟩
       · cases Option.some.inj h; exact .nil
       · contradiction
     | cons d ds =>
@@ -81,7 +81,7 @@ theorem process_sound {headers paths budget fuel s ds final ts}
 def Preprocesses (env : Env) (source : String) (ts : Tokens) : Prop :=
   ((∀ binding ∈ env.predefined, macroName binding.1 = true) ∧
    (∀ binding ∈ env.aliases, macroName binding.1 = true ∧ macroName binding.2 = true)) ∧
-  ∃ ds final, Reads env.file source ds ∧ Processes env.headers env.paths ⟨initialDefs env, []⟩ ds final ts
+  ∃ ds final, Reads env.file source ds ∧ Processes env.headers env.paths ⟨initialDefs env, [], none⟩ ds final ts
 
 def Translates (env : Env) (source text : String) : Prop :=
   ∃ ts spelled, Preprocesses env source ts ∧ text = render ts ∧
