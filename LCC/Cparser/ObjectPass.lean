@@ -12,6 +12,7 @@ import LCC.Cparser.ObjectHide
 import LCC.Cparser.ObjectTransform
 import LCC.Cparser.ObjectHoist
 import LCC.Cparser.ObjectReading
+import LCC.Cparser.ObjectScatter
 
 namespace LCC.Cparser.CSemantics.Objects.Temp
 open Scalars (here asBlock)
@@ -86,12 +87,18 @@ def fieldsTemps (path : C.exp) : List (C.field × C.init) → List C.typ
   | (f, i) :: fs => initTemps (dot path f) i ++ fieldsTemps path fs
 end
 
+/-- The steps of an initializer of `x`. The driver initializes `x` directly
+    from a literal, without an object for it. -/
+def stepsTemps (x : Nat) : List C.exp → List C.typ
+  | [] => []
+  | e :: es => stepsTemps x es ++ if (scatter N x e).isSome then [] else temps N e
+
 mutual
 def stmtTemps : C.stmt → List C.typ
   | .mk (.Sdo e) _ | .mk (.Sreturn (some e)) _ => temps N e
   | .mk (.Sdecl (.mk _ id t (some i))) _ =>
       match steps N true (.mk (.EVar id) t) i with
-      | some es => tempsList N es
+      | some es => stepsTemps N id.stamp es
       | none => []
   | .mk (.Slabeled _ s) _ => stmtTemps s
   | .mk (.Sseq a b) _ => stmtTemps b ++ stmtTemps a
@@ -257,9 +264,11 @@ def step (e : C.exp) : C.exp :=
 /-- A full expression whose value is not used. -/
 def passDo (k : Nat) (e : C.exp) : C.stmt := here (.Sdo (full N (effect N e (pass N base k e))))
 
-def passDos (k : Nat) : List C.exp → List C.stmt
+def passDos (x k : Nat) : List C.exp → List C.stmt
   | [] => []
-  | e :: es => here (.Sdo (step N (passStep N base (k + (tempsList N es).length) e))) :: passDos k es
+  | e :: es => (match scatter N x e with
+      | some es' => es'.map fun e => here (.Sdo (step N e))
+      | none => [here (.Sdo (step N (passStep N base (k + (stepsTemps N x es).length) e)))]) ++ passDos x k es
 
 def passDecl (k : Nat) : C.decl → List C.stmt
   | .mk s id ty i =>
@@ -268,7 +277,7 @@ def passDecl (k : Nat) : C.decl → List C.stmt
       | none => []
       | some i =>
         match steps N true (.mk (.EVar id) ty) i with
-        | some es => passDos N base k es
+        | some es => passDos N base id.stamp k es
         | none => [noStep]
     else [noStep]
 
@@ -352,6 +361,11 @@ def fieldsSites (k : Nat) (path : C.exp) : List (C.field × C.init) → List C.d
       initSites k (dot path f) i
 end
 
+def stepsSites (x k : Nat) : List C.exp → List C.decl
+  | [] => []
+  | e :: es => stepsSites x k es ++
+      if (scatter N x e).isSome then [] else literalSites N base (k + (stepsTemps N x es).length) e
+
 mutual
 /-- The objects of blocks and literals in the order of the driver. -/
 def stmtSites (k : Nat) : C.stmt → List C.decl
@@ -360,7 +374,7 @@ def stmtSites (k : Nat) : C.stmt → List C.decl
       (match d with
         | .mk _ id t (some i) =>
             match steps N true (.mk (.EVar id) t) i with
-            | some es => listSites N base k es
+            | some es => stepsSites N base id.stamp k es
             | none => []
         | _ => []) ++ [declared (d.id, d.ty)]
   | .mk (.Slabeled _ s) _ => stmtSites k s
