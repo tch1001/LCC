@@ -379,6 +379,10 @@ All of them compile C or RTL programs and run or compare the results.
   the same command line from the C file, on tests/c, tests/aarch64-upstream/c
   and CompCert's own test directory (c, compression, raytracer, regression,
   spass).
+* `tests/aarch64-callconv.py DIR FIRST LAST` writes C files for the calling
+  conventions: functions with up to 14 parameters of random scalar types and
+  small structures, their calls, calls of external functions and of variadic
+  functions with the same arguments. They go through the comparison above.
 * `tests/aarch64-dumps.sh linux|macos`: the intermediate programs against
   upstream on the same files: the 15 files that `-dparse -dc -dclight
   -dcminor -drtl -dltl -dmach` write for a program.
@@ -427,6 +431,7 @@ The other rows are the first agent's:
 |---|---|---|
 | comparison with upstream, 301 C files | 296 identical, 1 corrected prologue, 4 rejected by both | 294 identical, 3 corrected prologues, 4 rejected by both |
 | the same with `-O0`, `-Os` and 6 other sets of options | no other difference | no other difference |
+| calling conventions, 300 generated files (2400 functions, 7200 calls) | all identical | all identical |
 | intermediate programs, the same 301 files | RTL, LTL, Mach: all files of the 297 accepted programs identical. Front end: 209 programs agree up to line breaks, 85 also differ by the two known defects of the shared printers (81 names of structures, 7 cases of a `switch`), 3 by upstream's single-precision initializers, none otherwise | the same numbers |
 | Csmith, 440 programs for Linux, 400 for macOS | all identical | 93 identical, 307 with the corrected prologue |
 | emulator, 91 programs | all agree with a reference | all agree with a reference |
