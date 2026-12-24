@@ -7,8 +7,9 @@ usage: aarch64-overflow.py WORK_DIR "BYTES ..." NAME=FILE.c ...
 
 WORK_DIR is that of aarch64-elf.sh. NAME.margin has the bytes below the stack
 that must not belong to the file. In the process nothing is mapped there, and
-an address there is the only place where it may fault. Programs with NAME.heap
-are left out: the theorem about `malloc` wants enough stack.
+an address there is the only place where it may fault. A program with NAME.heap
+may also fault at address 0, where `malloc` writes if it has no memory left:
+see `Executable.executable_heap_overflow`.
 """
 import importlib.util
 import os
@@ -30,8 +31,7 @@ def main():
     same, short, bad = 0, 0, 0
     for item in sys.argv[3:]:
         name = item.split("=", 1)[0]
-        if (work / f"{name}.heap").exists():
-            continue
+        heap = (work / f"{name}.heap").exists()
         image = (work / f"{name}.elf").read_bytes()
         margin = int((work / f"{name}.margin").read_text())
         given = work / f"{name}.in"
@@ -50,14 +50,14 @@ def main():
                     low = elf.TOP - size
                     if not large[0].startswith(out):
                         raise RuntimeError(f"another output before the fault with {size} bytes of stack")
-                    if not low - margin <= faults[0] < low:
+                    if not low - margin <= faults[0] < low and not (heap and faults[0] == 0):
                         raise RuntimeError(f"fault at {faults[0]:#x} with {size} bytes of stack below {elf.TOP:#x}, margin {margin}")
                     short += 1
         except (RuntimeError, elf.UcError) as e:
             bad += 1
             print(f"{name}: {e}")
     print(f"with stacks of {', '.join(map(str, sizes))} bytes: {same} runs with the same result, "
-          f"{short} with the beginning of the output and a fault below the stack, {bad} programs differ")
+          f"{short} with the beginning of the output and a fault, {bad} programs differ")
     return bad != 0
 
 
