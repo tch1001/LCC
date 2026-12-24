@@ -152,13 +152,22 @@ with CompCert's passes from C:
   gives rights to whole pages and maps more. `linux_correct` and `linux_defined` hold for any rights that include those of the file;
   `linux_overflow`, `linux_units`, `linux_heap` and `linux_units_heap` want in addition that nothing is mapped in the `G` bytes below the stack,
   and that address 0 may not be written (`Rights`). `Integration/ProcessOverflow.lean`: `process_linux`, for `translateAny_correct`.
+- `LinuxPages.lean`: the rights that Linux gives, `Elf.pages`: each page of 4, 16 or 64 KiB that meets a segment has the rights of the segment
+  (never two, `maps_one`; `Elf.checkPages` is part of the writer), and the stack goes from `N` bytes below the first stack pointer up to
+  any address above it. `pages_rights`: these are `Rights`, if one more page is free below the stack. `Rights.union`: other mappings do no harm,
+  if they are not in the `G` bytes below the stack or at address 0. `linux_run` and `linux_heap_run`: at any time, what the process has done is
+  the beginning of what the program does, if this has no undefined behavior; so nothing is lost for programs that never end.
+- `Integration/AnyStack.lean`: the file does not depend on the number of bytes of stack that the compiler was told (`translateAny_stack`),
+  so the theorems hold for the stack that a process happens to have. `translateAny_linux` and `translateHeapAny_linux` put this together:
+  if the text writes `bytes` and exits with `status`, each process that Linux makes from the file, with its pages and any
+  stack, writes the same and ends with the same status, or writes the first of these bytes and faults since it needs more memory.
 - `SafeEnding.lean`: a program without undefined behavior in CompCert's semantics, where `exit` returns, has none in the semantics where
   `exit` ends the program (`csem_safe`). So `executable_defined` and `overflow_defined` have the usual premise.
 - `Integration/SourceExecutable.lean` (lane `aarch64-front`, on top of this) starts from the raw source text:
   `compileExecutable_correct` gives the bytes that the process writes and its status. `Integration/SourceOverflow.lean`:
   `translateAny_correct` is the same for any stack and any program that ends, recursive or not, without a premise about the
   stack and without a run of the text: the process writes these bytes and ends with this status, or it writes the first of them and faults
-  just below its stack.
+  just below its stack. `Integration/SourceHeapOverflow.lean`: `translateHeapAny_correct`, the same for texts that call `malloc` and `free`.
 
 `tests/AArch64Machine.lean` prints the axioms of these theorems (`propext`, `Classical.choice`, `Quot.sound`) and compares
 single encodings with LLVM's.
@@ -189,18 +198,21 @@ single encodings with LLVM's.
 
 | check | result |
 |---|---|
-| `tests/aarch64-elf.sh`: `tests/c` and `tests/aarch64-elf` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel and garbage in all registers but SP; `main` returns or calls `exit` | 90 programs: 86 compiled (13 of them without a static stack bound), 78 agree with gcc, 5 with CompCert for x86-64, 3 differ; 4 refused |
-| the same with `STACKS="4096 16384 65536"` (`tests/aarch64-overflow.py`): each file with these stacks | 248 runs give the same result, 10 the beginning of the output and then a fault at most `margin` bytes below the stack, 0 anything else |
-| the same script for `tests/aarch64-elf/units`: directories whose C files are compiled one by one and linked by `transf_c_units`, with private names that occur in several units, data and recursion across units | 2 programs, both agree with gcc, also with small stacks |
-| `tests/aarch64-executable.sh`: the same from raw text with a proved output | 9 programs accepted (lane `aarch64-front` added 3), all agree; `long/descent.c` also with 4 KB and 64 KB of stack, where it faults after the beginning of its output |
+| `tests/aarch64-elf.sh`: `tests/c`, `tests/aarch64-elf` and its `units` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel and garbage in all registers but SP; `main` returns or calls `exit` | 95 programs: 91 compiled (16 of them without a static stack bound), 83 agree with gcc, 5 with CompCert for x86-64, 2 differ (47, 57), 1 (`heapfull`) fills the arena on purpose and faults; 4 refused |
+| the same with `STACKS="4096 16384 65536"` (`tests/aarch64-overflow.py`): each file with these stacks | 260 runs give the same result, 13 the beginning of the output and then a fault at most `margin` bytes below the stack (or at address 0 for a full arena), 0 anything else |
+| `MALLOC=1 tests/aarch64-elf-upstream.sh`: CompCert's `test/c` and `test/regression` with the verified `malloc` | 95 compiled, 10 refused, 91 agree with CompCert for x86-64, 4 differ for known reasons (`attribs1`: alignment by addresses; `NaNs`: the sign of a new NaN; two builtin tests of other targets) |
+| GCC's torture tests (`gcc.c-torture/execute`, 1702 files), each with the small C library in front and `MALLOC=1` | 825 compiled (19 without a static bound), 862 refused, mostly by the front end (GNU syntax, unknown `__builtin_*`); 803 agree with gcc. Of the other 22, 20 do what CompCert for x86-64 does (they need options of gcc or its vector types), `980709-1` wants a `pow` with fractional exponents, which the test library has not, and no native compiler takes `bcp-1` |
+| 160 programs of Csmith, seeds 90001 to 90160, without parameters of `main`, with the small C library in front | all compiled, with a static stack bound; 138 agree with gcc, 22 run for ever or longer than the limit natively, so there is nothing to compare |
+| `tests/aarch64-executable.sh`: the same from raw text with a proved output | 10 programs accepted, all agree; `long/descent.c` also with 4 KB and 64 KB of stack, where it faults after the beginning of its output. With `LIBRARY=1 MALLOC=1` (`tests/c` with the small C library in the text): 70 of 84 accepted, 68 agree, 2 are 47 and 57 |
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
 | `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
 | the same with 20,000 conversions, `FMAX` and `FMIN` | 11,444 agree, none differ, 8,556 are not instructions of the subset |
-| `tests/aarch64-image.sh`: machine words with the C library of LLVM's build around them, in Unicorn | Linux 73 agree, 1 differs (72, alignment), macOS 74 agree |
-| `tests/aarch64-load.sh`: programs loaded and run by `Machine.advance` in Lean | 66 of 88 loaded on each system before block copies were proved; none stuck, none differs |
+| `tests/aarch64-image.sh`: machine words with the C library of LLVM's build around them, in Unicorn | IMAGE_ROW |
+| `tests/aarch64-load.sh`: programs loaded and run by `Machine.advance` in Lean | LOAD_ROW |
 
 In the first row, "agree" compares output and status with a native build by gcc, or with CompCert for x86-64 where gcc's
-result depends on the target. The refused programs define variadic functions (22, 51, 75, 76). The three that differ are 47, 57 and 72.
+result depends on the target. The refused programs define variadic functions (22, 51, 75, 76). 47 and 57 convert numbers that are too large to
+`int`, which is undefined in C.
 
 ## Printing
 
@@ -253,3 +265,12 @@ move after `__builtin_annot_intval` are the only related cases, and both are por
 `LCC/Backend/Asmexpandaux.lean` (shared, not instantiated by x86-64) has the test in
 `Branch_relaxation.relaxation_fuel` inverted compared with upstream. It is not used here
 and was left alone.
+
+## Next steps
+
+- `free` could give memory back. This needs an invariant about the free blocks, and `free` must stay correct for a pointer into a block that has a
+  number before it which looks like a header: CompCert's `free` is defined for it.
+- Volatile global variables: a condition on the C program under which `Executable.hosted` loses nothing (see the limits above).
+- macOS: a Mach-O writer with the same check as the ELF writer, and a process model with its system calls.
+- Printing: a proof that the printed text has the words of the encoder as its meaning would need a semantics of assembly text. The verified ELF
+  writer makes this less important.

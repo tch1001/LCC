@@ -9,6 +9,9 @@
   more page of room between the program and the stack. What else the kernel maps
   does no harm, unless it is just below the stack or at address 0
   (`Rights.union`).
+
+  `linux_run` and `linux_heap_run` are about the process at any time, whether
+  it ends or not: what it wrote is the beginning of what the program writes.
 -/
 import LCC.AArch64.LinuxProcess
 
@@ -111,5 +114,49 @@ theorem Rights.union (rights : Rights f N G s.sp zones) {other : Zones} (null : 
   le := ⟨fun x h => .inl (rights.le.readable x h), fun x h => .inl (rights.le.writable x h), fun x h => .inl (rights.le.executable x h)⟩
   room x low below := ⟨fun h => h.elim (rights.room x low below).1 (room x low below).1, fun h => h.elim (rights.room x low below).2 (room x low below).2⟩
   null h := h.elim rights.null null
+
+/-! ## Unfinished executions -/
+
+open Smallstep Follow
+
+variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
+  [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
+  [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
+variable {syms : Asmgen.Symbols} {size : Nat} {p : Csyntax.program} {check : Bool} {symbols : Senv.T} {t : Trace} {u : MState}
+
+attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions Elf.caller
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem run_begins {Bad : MState → Prop} (safe : Complements.Satisfies (Csem.semantics p) not_wrong)
+    (all : ∀ {b}, ProgramBehaves (running zones symbols s) b →
+      ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ Cut zones symbols s Bad b b')
+    (run : (running zones symbols s).Star s t u) : ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b := by
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running zones symbols s) u
+  obtain ⟨b', source, (rfl | ⟨_, rfl, -⟩) | ⟨t', _, e, ⟨b₁, rfl⟩, -⟩⟩ := all
+    (.program_runs (L := running zones symbols s) s _ rfl (state_behaves_app (running zones symbols s) run hb))
+  · exact ⟨_, source, b, rfl⟩
+  · exact (csem_safe safe _ source).elim
+  · have : ∃ v, t' = t ** v := by
+      cases b <;> cases e
+      exact ⟨_, rfl⟩
+    obtain ⟨v, rfl⟩ := this
+    exact ⟨_, source, _, behavior_app_assoc _ _ _⟩
+
+/-- **At any time**, the process has done the beginning of what the program
+    does, if the program has no undefined behavior. This holds for each size of
+    the stack, and also for programs that never end. -/
+theorem linux_run (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
+    (al : N % 16 = 0) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones)
+    (safe : Complements.Satisfies (Csem.semantics p) not_wrong) (run : (running zones symbols s).Star s t u) :
+    ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b :=
+  run_begins safe (linux_overflow h free al started rights) run
+
+/-- The same with a heap. -/
+theorem linux_heap_run (h : transf_c_heap syms size p check = .ok f) (free : margin syms p = some G)
+    (al : N % 16 = 0) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones)
+    (safe : Complements.Satisfies (Csem.semantics p) not_wrong) (run : (running zones symbols s).Star s t u) :
+    ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b :=
+  run_begins safe (linux_heap h free al started rights) run
 
 end LCC.AArch64.Executable
