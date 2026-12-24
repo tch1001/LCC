@@ -393,6 +393,7 @@ import LCC.Cparser.ObjectTempAtoms
 import LCC.Cparser.ObjectMoves
 import LCC.Cparser.ObjectOrder
 import LCC.Cparser.ObjectHoist
+import LCC.Cparser.ObjectReading
 import LCC.Cparser.ObjectPass
 import LCC.Cparser.ObjectTempSim
 import LCC.Cparser.ObjectTempMemory

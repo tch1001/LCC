@@ -252,6 +252,11 @@ theorem more (h : LogSub E w X X') (k : Touch) (b : Block) (o : Ptrofs) (n : Int
   have := h.append (Y := span k b o n) (Y' := []) (.left .nil)
   rwa [List.append_nil] at this
 
+/-- The accesses of the right side in another order. -/
+theorem order {X'' : Log} (h : LogSub E w X X') (hm : ∀ a ∈ X'', a ∈ X') (he : Objects.events X'' = Objects.events X') :
+    LogSub E w X X'' :=
+  ⟨fun c hc => h.cover c (hm c hc), he.trans h.events⟩
+
 theorem settle (h : LogSub E w X X') : LogSub E w (settle X) (settle X') where
   cover c hc := by
     obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hc

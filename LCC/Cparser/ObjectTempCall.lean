@@ -3,12 +3,13 @@
   literals and for the results of calls (ObjectTempFrame).
 -/
 import LCC.Cparser.ObjectTempFrame
+import LCC.Cparser.ObjectModel
 
 namespace LCC.Cparser.CSemantics.Objects.Temp
 open Mem (Renaming perm valid_block)
 open Scalars (Fits Target holds here asBlock)
 
-variable {N : Names} {base : Nat} {f : C.fundef} {w u : World}
+variable {N : Names} {base : Plan} {f : C.fundef} {w u : World}
 
 /-! ## The normal form of a function -/
 
@@ -76,7 +77,7 @@ theorem finish_simT {e e' : String → Mem → Option (Out Flow)} :
 variable {φ ψ : Oracle} {Λ Λ' : Layout} {n n' : Nat}
 
 /-- A function and its normal form, in related worlds. -/
-theorem runFun_pass (hφ : OracleT w φ ψ) (hΛ : LayoutRel w Λ Λ')
+theorem runFun_pass (hφ : OracleT w φ ψ) (hψ : base.late = true → LocalOracle ψ) (hΛ : LayoutRel w Λ Λ')
     (hs : ∀ i b, Λ.symbol i = some b → i < base) (hf : placed N base f) (hn : n ≤ n')
     {vs vs' : List Val} (hvs : ListRel w vs vs') :
     SimT no no w World.rel (runFun N Λ φ n f vs w.left)
@@ -120,7 +121,7 @@ theorem runFun_pass (hφ : OracleT w φ ψ) (hΛ : LayoutRel w Λ Λ')
   subst hl hr'
   dsimp only
   intro hr
-  have hlook : ∀ i, i < base → (E'.filter fun s => early base s.1).lookup i = E'.lookup i := fun i hi =>
+  have hlook : ∀ i : Nat, i < base → (E'.filter fun s => early base s.1).lookup i = E'.lookup i := fun i hi =>
     lookup_filter (decide_eq_true hi)
   have hslot : ∀ i s, E.lookup i = some s → i < base ∧ ∃ s', E'.lookup i = some s' ∧ SlotRel u (i, s) (i, s') := by
     intro i s h
@@ -167,7 +168,7 @@ theorem runFun_pass (hφ : OracleT w φ ψ) (hΛ : LayoutRel w Λ Λ')
     rintro b ⟨i, s, _, _, h, rfl⟩
     exact ⟨_, mem_of_lookup h, decide_eq_false (by dsimp only; omega), rfl⟩
   have hR : Ready u ⟨N, Λ', ψ, E'⟩ base 0 (stmtTemps N f.fd_body) := by
-    refine ⟨hsited _ rfl rfl, fun b hb c d => ?_⟩
+    refine ⟨hsited _ rfl rfl, fun b hb c d => ?_, hψ⟩
     obtain ⟨s, hs, hsl, rfl⟩ := hS b hb; exact hvacant s hs hsl c d
   -- the parameters
   obtain ⟨m₂, hb, hr⟩ := Option.bind_eq_some_iff.mp hr
@@ -230,20 +231,21 @@ theorem runFun_pass (hφ : OracleT w φ ψ) (hΛ : LayoutRel w Λ Λ')
 
 /-! ## Calls -/
 
-def low (N : Names) (base : Nat) : Callee → Callee
+def low (N : Names) (base : Plan) : Callee → Callee
   | .defined f => .defined (lower N base f)
   | .external name t => .external name t
 
 /-- The functions on the right are the normal forms of those on the left. -/
-def CodeT (N : Names) (base : Nat) (w : World) (code code' : Block → Option Callee) : Prop :=
+def CodeT (N : Names) (base : Plan) (w : World) (code code' : Block → Option Callee) : Prop :=
   ∀ b c, code b = some c → (∃ b', w.maps b b' ∧ code' b' = some (low N base c)) ∧
     ∀ f, c = .defined f → placed N base f
 
 theorem lower_type : funType N (lower N base f) = funType N f := rfl
 
-theorem callWith_pass {X : Model} (hX : X.Natural) {code code' : Block → Option Callee}
+theorem callWith_pass {X : Model} (hX : X.Natural) (hl : base.late = true → X.Local) {code code' : Block → Option Callee}
     (hc : CodeT N base w code code') (hΛ : LayoutRel w Λ Λ')
-    (hs : ∀ i b, Λ.symbol i = some b → i < base) : ∀ {n n' : Nat}, n ≤ n' →
+    (hs : ∀ i b, Λ.symbol i = some b → i < base)
+    (hflat : ∀ b f, code' b = some (.defined f) → nested f.fd_body = []) : ∀ {n n' : Nat}, n ≤ n' →
       OracleT w (callWith X N Λ code n) (Objects.callWith X N Λ' code' n')
   | 0, _, _ => fun _ _ _ _ _ _ _ _ _ => .none
   | _+1, 0, h => by omega
@@ -263,7 +265,7 @@ theorem callWith_pass {X : Model} (hX : X.Natural) {code code' : Block → Optio
       cases c with
       | defined f =>
         exact guard_fits (fun h => h) (fun _ => runFun_pass
-          ((callWith_pass hX hc hΛ hs hn).mono hu) hΛ' hs (hp f rfl) hn hvs) r hr
+          ((callWith_pass hX hl hc hΛ hs hflat hn).mono hu) (fun h => callWith_local (hl h) hflat _) hΛ' hs (hp f rfl) hn hvs) r hr
       | external name v =>
         refine guard_fits (fun h => h) (fun _ => ?_) r hr
         cases t <;> first | exact .none | exact SimT.of (hX _ _ _ _ _ hvs)

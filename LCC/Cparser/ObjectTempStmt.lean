@@ -14,7 +14,7 @@ open Scalars (Fits Target select holds holdsList here asBlock holdsList_append h
 /-! ## The shape of the normal form -/
 
 section Shape
-variable {N : Names} {base : Nat}
+variable {N : Names} {base : Plan}
 
 theorem passDos_locals (k : Nat) : ∀ es, locals (passDos N base k es) = []
   | [] => rfl
@@ -130,7 +130,7 @@ theorem select_pass (wide : Bool) (z : Int) (k : Nat) (b : C.stmt) :
 
 end Shape
 
-variable {E S T U : Block → Prop} {X Y : Log} {w u : World} {Γ Γ' : Ctx} {base k : Nat}
+variable {E S T U : Block → Prop} {X Y : Log} {w u : World} {Γ Γ' : Ctx} {base : Plan} {k : Nat}
   {R : Ctypes.type} {n n' : Nat} {N : Names}
 
 theorem run_pass_block (m : Mem) (k : Nat) (s : C.stmt) :
