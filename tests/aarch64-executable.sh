@@ -11,11 +11,10 @@
 # are compiled with `Source.translateExecutable`, without a run of the source,
 # so that nobody knows their output before. STATIC=1 does this for all.
 #
-# With LIBRARY=1 the default is tests/c, and the text also includes the C
-# library of tests/aarch64-elf/include/start.h, such as printf and malloc. Its
-# macros are beyond the preprocessor of the theorem, so gcc -E runs first and
-# the C text of the theorem is the output of gcc -E. No run of the source.
-# tests/aarch64-executable.txt lists the programs that are accepted.
+# With LIBRARY=1 the default is tests/c, and the text includes the C library of
+# tests/aarch64-elf/include/start.h, such as printf and malloc, and then the
+# program. No run of the source. tests/aarch64-executable.txt lists the
+# programs that are accepted.
 #
 #   JOBS=<n>   compilations in parallel (default 4)
 set -uo pipefail
@@ -45,12 +44,8 @@ compile() {
   flags=$(sed -n '1s|^// FLAGS: *||p' "$file")
   if [ "$LIBRARY" = 1 ]; then
     text=$dir/start.c
-    printf '#include "start.h"\n#include "program.c"\n' > "$dir/both.c"
-    # shellcheck disable=SC2086
-    gcc -E -P -undef -nostdinc -D__COMPCERT__ -D__aarch64__ -D__linux__ -D__LP64__ -D__STDC_NO_ATOMICS__ \
-      -I "$dir" -I "$include" -I "$RUNTIME/include" ${flags//-f*/} -o "$text" "$dir/both.c" ||
-      { echo "$name: preprocessor"; return; }
-    flags=${flags//-D*/}
+    printf '#include "start.h"\n#include "program.c"\n' > "$text"
+    options=(-I "$include" -I "$dir")
     static=--static
   else
     text=$dir/program.c

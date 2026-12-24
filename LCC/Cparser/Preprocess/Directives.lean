@@ -24,14 +24,14 @@ def definition (afterName : Tokens) : Option Macro := do
   | [] => return .object []
   | " " :: ts =>
     let body := trimmed ts
-    guard (body.all ordinaryToken)
+    guard (pieces [] body).isSome
     return .object body
   | "(" :: ts =>
     let (formals, suffix) := ts.span (· != ")")
     let ")" :: body := suffix | none
     let params ← parameters (compact formals)
     let body := trimmed body
-    guard (form params body != .unsupported)
+    guard (pieces params body).isSome
     return .function params body
   | _ => none
 
@@ -83,7 +83,9 @@ def condition (ts : Tokens) : Option Condition := do
   return (false, .expression ts)
 
 inductive Directive where
-  | text (ts : Tokens)
+  /-- Lines without a directive between them. -/
+  | text (lines : List Tokens)
+  | null
   | define (name : String) (value : Macro)
   | undef (name : String)
   | includeFile (name : String)
@@ -115,12 +117,45 @@ def line (ts : Tokens) : Option Directive :=
   match trimLeft ts with
   | "#" :: rest | "%:" :: rest =>
     match trimLeft rest with
-    | [] => some (.text [])
+    | [] => some .null
     | key :: args => control key args
-  | _ => some (.text (trimmed ts))
+  | _ => some (.text [trimmed ts])
+
+/-- Lines of text that follow each other are one text, since a macro call
+    can go on in the next line. A directive ends the text. -/
+def merge : List Directive → List Directive
+  | [] => []
+  | d :: ds => match d, merge ds with
+    | .text a, .text b :: ds => .text (a ++ b) :: ds
+    | d, ds => d :: ds
 
 def lines (ts : Tokens) : Option (List Directive) :=
-  (ts.splitOn "\n").mapM line
+  ((ts.splitOn "\n").mapM line).map merge
+
+/-- The tokens of some lines. The end of a line is white space. -/
+def joined : List Tokens → Tokens
+  | [] => []
+  | l :: ls => l ++ " " :: joined ls
+
+/-- The number of open parentheses after a line. -/
+def nesting (depth : Nat) (ts : Tokens) : Nat :=
+  ts.foldl (fun n t => if t == "(" then n + 1 else if t == ")" then n - 1 else n) depth
+
+/-- Cut the lines where no parenthesis is open and the next line does not
+    open one. Most calls are inside of such a part. -/
+def parts (depth : Nat) : List Tokens → List Tokens
+  | [] => []
+  | l :: ls =>
+    let depth := nesting depth l
+    match parts depth ls with
+    | [] => [l ++ [" "]]
+    | p :: ps =>
+      if depth != 0 || (ls.find? (· != [])).any (·.head? == some "(") then (l ++ " " :: p) :: ps
+      else (l ++ [" "]) :: p :: ps
+
+/-- Expand the parts one by one, and all lines at once if this fails. -/
+def expandLines (fuel : Nat) (defs : Macros) (ls : List Tokens) : Option Tokens :=
+  (((parts 0 ls).mapM (expand defs [] fuel)).map List.flatten).or (expand defs [] fuel (joined ls))
 
 def definedValue (defs : Macros) (name : String) : String :=
   if (defs.lookup name).isSome then "1" else "0"
@@ -197,7 +232,8 @@ def step (fuel : Nat) (s : State) (d : Directive) : Option (State × Action) := 
   | _ =>
     if !active s.stack then return (s, .emit [])
     match d with
-    | .text ts => return (s, .emit (compact (← expand s.defs [] fuel ts)))
+    | .text ls => return (s, .emit (compact (← expandLines fuel s.defs ls)))
+    | .null => return (s, .emit [])
     | .define name value =>
       guard (s.defs.lookup name).isNone
       return ({s with defs := (name, value) :: s.defs}, .emit [])
