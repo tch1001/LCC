@@ -88,12 +88,13 @@ structure Env.Good (E : Env) (ge : genv) : Prop where
   still : ∀ f ∈ E.table, f.fixed = true → E.bias = 0
   known : ∀ v ∈ E.vars, Genv.find_symbol ge v.id = some v.block ∧
     E.w.place v.block = some (E.bias + v.addr,v.size)
-  loaded : ∀ f ∈ E.table, Machine.Holds E.entry.mem (E.bias + f.addr) f.body
-  range : ∀ f ∈ E.table, E.bias + f.addr + f.body.length ≤ 2^64
-  apart : ∀ f ∈ E.table, E.bias + f.addr + f.body.length ≤ E.w.top - E.w.depth ∨
-    E.w.top ≤ E.bias + f.addr
-  constant : ∀ f ∈ E.table, ∀ b a n, E.w.place b = some (a,n) →
-    E.bias + f.addr + f.body.length ≤ a ∨ a + n ≤ E.bias + f.addr
+  joined : ∀ b, E.w.joined b = Calls.joined E.vars b
+  loaded : ∀ f ∈ E.table, ∀ x ∈ f.texts, Machine.Holds E.entry.mem (E.bias + x.1) x.2
+  range : ∀ f ∈ E.table, ∀ x ∈ f.texts, E.bias + x.1 + x.2.length ≤ 2^64
+  apart : ∀ f ∈ E.table, ∀ x ∈ f.texts, E.bias + x.1 + x.2.length ≤ E.w.top - E.w.depth ∨
+    E.w.top ≤ E.bias + x.1
+  constant : ∀ f ∈ E.table, ∀ x ∈ f.texts, ∀ b a n, E.w.place b = some (a,n) →
+    E.bias + x.1 + x.2.length ≤ a ∨ a + n ≤ E.bias + x.1
   imports : ∀ f ∈ E.table, ∀ x ∈ f.imports, Genv.find_symbol ge x.id = some x.block ∧
     Genv.find_funct_ptr ge x.block = some (.External (.EF_external x.name x.sig))
 
@@ -107,6 +108,23 @@ def Env.Outside (E : Env) (mm : Machine.Mem) : Prop :=
 
 theorem decode_nil : decode.run [] = none := rfl
 
+/-- Bytes which never change are still those of the entry. -/
+theorem Env.Good.remains {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.table)
+    {mm : Machine.Mem} (ho : E.Outside mm) {x} (hx : x ∈ f.texts) : Machine.Holds mm (E.bias + x.1) x.2 := by
+  have h := good.loaded f hf x hx
+  unfold Machine.Holds at h ⊢
+  rw [← h]
+  simp only [Machine.fetch_length]
+  apply List.map_congr_left
+  intro a ha
+  have := List.mem_range.mp ha
+  refine ho _ ?_ ?_
+  · have := good.apart f hf x hx
+    omega
+  · intro b y n hp
+    have := good.constant f hf x hx b y n hp
+    omega
+
 /-- Bytes fetched at a checked position, whatever the state of the stack. -/
 theorem Env.Good.step {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.table)
     {mm : Machine.Mem} (ho : E.Outside mm) {pc : Nat} {i : Instruction} (hi : f.fetch pc = some i)
@@ -117,27 +135,15 @@ theorem Env.Good.step {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f 
     · exact h
     · rw [Fn.fetch, List.drop_eq_nil_of_le h] at hi
       exact absurd (hi.symm.trans decode_nil) (by simp)
-  have hrange := good.range f hf
+  have hrange := good.range f hf _ (.head _)
+  dsimp only at hrange
   have hz : s.rip = BitVec.ofNat 64 (E.bias + f.addr + pc) := by
     rw [hr, Env.at]
     exact BitVec.ofInt_natCast 64 (E.bias + f.addr + pc)
   have hn : s.rip.toNat = E.bias + f.addr + pc := by
     rw [hz, BitVec.toNat_ofNat]
     exact Nat.mod_eq_of_lt (by omega)
-  have hold : Machine.Holds mm (E.bias + f.addr) f.body := by
-    have h := good.loaded f hf
-    unfold Machine.Holds at h ⊢
-    rw [← h]
-    simp only [Machine.fetch_length]
-    apply List.map_congr_left
-    intro a ha
-    have := List.mem_range.mp ha
-    refine ho _ ?_ ?_
-    · have := good.apart f hf
-      omega
-    · intro b x n hp
-      have := good.constant f hf b x n hp
-      omega
+  have hold : Machine.Holds mm (E.bias + f.addr) f.body := good.remains hf ho (.head _)
   have hb : f.body = f.body.take pc ++ ((f.body.drop pc).take 15 ++ (f.body.drop pc).drop 15) := by
     rw [List.take_append_drop, List.take_append_drop]
   rw [hb] at hold

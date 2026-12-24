@@ -27,7 +27,7 @@ set_option linter.unusedSectionVars false
 namespace LCC.AArch64.Cparser.ElabProof.Objects
 
 open CSemantics.Objects (Out Oracle Model Flow after andThen again switched loop settle before enter join
-  exit assign allocate selector)
+  exit assign allocate selector rvalue evalUnary evalBinary)
 open CSemantics.Scalars (Target)
 
 /-! ## Declarations -/
@@ -46,7 +46,7 @@ inductive Lifetime where
 structure Local where
   index : Nat
   type : Ty
-  const : Bool
+  quals : Quals
   life : Lifetime
   init : init_expression
   scope : Scope
@@ -56,7 +56,9 @@ def Local.static (l : Local) : Bool := match l.life with | .automatic => false |
 def isBare : init_expression → Bool | .NO_INIT => true | _ => false
 
 /-- The names of a group, which are in scope from their declarators on. A
-    function or an extern object declared here is one of the unit. -/
+    function or an extern object declared here is one of the unit. The value
+    of a volatile object with static storage is up to the environment, so
+    there is no such object here. -/
 def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Scope × List Local)
   | [] => some (ρ, [])
   | .Init_name (.Name x d as _) i :: ns => do
@@ -73,6 +75,7 @@ def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Sco
       else
         guard (Ctypes.complete_type ρ.env t)
         let static := s.storage = .static
+        guard (!(static && c.volatile))
         let r := if static then .symbol (.block ρ.owner ρ.next) else .slot ρ.next
         let σ := (ρ.enter x (.object t r)).past 1
         let (τ, ls) ← introduceNames s σ ns
@@ -86,7 +89,7 @@ def introduce (ρ : Scope) : definition → Option (Scope × List Local)
       guard (!s.inline)
       let (τ, ls) ← introduceNames s σ ns
       return ({ τ with next := ρ.next + width (.DECDEF (ss, ns) l) },
-        ds.map (fun d => ⟨ρ.next, .Tvoid, false, .tag d, .NO_INIT, ρ⟩) ++ ls)
+        ds.map (fun d => ⟨ρ.next, .Tvoid, {}, .tag d, .NO_INIT, ρ⟩) ++ ls)
   | .STATIC_ASSERT e .. => do guard (asserted ρ e); return (ρ, [])
   | _ => none
 
@@ -203,7 +206,30 @@ def leave (bs : List Block) (inside : String → Bool) : Out Flow → Option (Ou
       if b ∈ bs then none else some (.returned (.Vptr b o), exit bs m, X)
   | (o, m, X) => some (o, exit bs m, X)
 
+/-! ## Objects without a name
+
+The objects that an execution of a loop body, of a controlling expression or
+of a function between two jumps makes die at its end. In C the result of a
+call dies earlier, after the full expression. -/
+
+def Ctx.confine {α} (Γ : Ctx) (r : Option (Out α)) : Option (Out α) :=
+  if Γ.temps then CSemantics.Objects.Temp.confine r else r
+
+/-- The same for a statement. A pointer to one of them is no result. -/
+def Ctx.enclose (Γ : Ctx) (r : Option (Out Flow)) : Option (Out Flow) :=
+  if Γ.temps then do
+    let r ← r
+    leave (CSemantics.Objects.Temp.made r.2.2) (fun _ => false) r
+  else r
+
 /-! ## Statements -/
+
+/-- The value of `e`, a structure of type `t`, goes to the object whose
+    address the function has got. -/
+def deliver (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) (e : expression) : Option (Out Val) := do
+  rvalue (layout Γ.env) t (evalBinary (layout Γ.env) .Oassign t (← typeOf Γ.env ρ e) none
+    (evalUnary (layout Γ.env) .Oderef (.Tpointer t Ctypes.noattr)
+      (do return (.place (← Γ.object (.slot 0)) POfs.zero, m, []))) fun m => eval Γ ρ m e)
 
 def action (Γ : Ctx) (ρ : Scope) (m : Mem) : Option expression → Option (Out Unit)
   | none => some ((), m, [])
@@ -218,9 +244,15 @@ def run (Γ : Ctx) (R : Ty) (n : Nat) (ρ : Scope) (m : Mem) : statement → Opt
   | .COMPUTATION e _ => do
       let (_, m, X) ← value Γ ρ m e
       return (.normal, m, X)
-  | .RETURN (some e) _ => do
-      let (v, m, X) ← valueAt Γ ρ R m e
-      return (.returned v, m, X)
+  | .RETURN (some e) _ =>
+      match ρ.out with
+      | none => do
+          let (v, m, X) ← valueAt Γ ρ R m e
+          return (.returned v, m, X)
+      | some t => do
+          let (_, m, X) ← deliver Γ ρ t m e
+          guard (R = .Tvoid)
+          return (.returned .Vundef, m, X)
   | .RETURN none _ => do
       guard (R = .Tvoid)
       return (.returned .Vundef, m, [])
@@ -235,22 +267,27 @@ def run (Γ : Ctx) (R : Ty) (n : Nat) (ρ : Scope) (m : Mem) : statement → Opt
       let (b, m, X) ← test Γ ρ m (some c)
       after X (if b then run Γ R n ρ m a else run Γ R n (ρ.past (extent a)) m e)
   | .WHILE c b _ =>
-      loop (test Γ ρ · (some c)) (fun m => run Γ R n ρ m b) (action Γ ρ · none) n m
+      loop (fun m => Γ.confine (test Γ ρ m (some c))) (fun m => Γ.enclose (run Γ R n ρ m b))
+        (action Γ ρ · none) n m
   | .DOWHILE c b _ => do
-      again (← run Γ R n ρ m b)
-        (loop (test Γ ρ · (some c)) (fun m => run Γ R n ρ m b) (action Γ ρ · none) n)
+      again (← Γ.enclose (run Γ R n ρ m b))
+        (loop (fun m => Γ.confine (test Γ ρ m (some c))) (fun m => Γ.enclose (run Γ R n ρ m b))
+          (action Γ ρ · none) n)
   | .FOR none c j b _ =>
-      loop (test Γ ρ · c) (fun m => run Γ R n ρ m b) (action Γ ρ · j) n m
+      loop (fun m => Γ.confine (test Γ ρ m c)) (fun m => Γ.enclose (run Γ R n ρ m b))
+        (fun m => Γ.confine (action Γ ρ m j)) n m
   | .FOR (some (.FC_EXP e)) c j b _ => do
       let (_, m, X) ← action Γ ρ m (some e)
-      after X (loop (test Γ ρ · c) (fun m => run Γ R n ρ m b) (action Γ ρ · j) n m)
+      after X (loop (fun m => Γ.confine (test Γ ρ m c)) (fun m => Γ.enclose (run Γ R n ρ m b))
+        (fun m => Γ.confine (action Γ ρ m j)) n m)
   | .FOR (some (.FC_DECL d)) c j b _ => do
       -- The declared variables live as long as the loop.
       let (σ, ls) ← introduce ρ d
       let bs ← blocks Γ ls
       let (_, m, X) ← start Γ ls (enter bs m)
       leave (bs.map (·.1)) (fun l => holds (.label l) σ b)
-        (← after X (loop (test Γ σ · c) (fun m => run Γ R n σ m b) (action Γ σ · j) n m))
+        (← after X (loop (fun m => Γ.confine (test Γ σ m c)) (fun m => Γ.enclose (run Γ R n σ m b))
+          (fun m => Γ.confine (action Γ σ m j)) n m))
   | .SWITCH e b _ => do
       let (v, m, X) ← value Γ ρ m e
       let (wide, z) ← selector v (← typeOf Γ.env ρ e)
@@ -287,20 +324,23 @@ def resume (Γ : Ctx) (R : Ty) (n : Nat) (t : Cparser.CSemantics.Scalars.Target)
       if holds t ρ a then resume Γ R n t ρ m a
       else resume Γ R n t (ρ.past (extent a)) m b
   | .WHILE c b _ | .DOWHILE c b _ => do
-      again (← resume Γ R n t ρ m b)
-        (loop (test Γ ρ · (some c)) (fun m => run Γ R n ρ m b) (action Γ ρ · none) n)
+      again (← Γ.enclose (resume Γ R n t ρ m b))
+        (loop (fun m => Γ.confine (test Γ ρ m (some c))) (fun m => Γ.enclose (run Γ R n ρ m b))
+          (action Γ ρ · none) n)
   | .FOR (some (.FC_DECL d)) c j b _ => do
       let (σ, ls) ← introduce ρ d
       let bs ← blocks Γ ls
       guard (holds t σ b)
       leave (bs.map (·.1)) (fun l => holds (.label l) σ b) (← do
-        again (← resume Γ R n t σ (join bs m) b) (fun m => do
-          let (_, m, X) ← action Γ σ m j
-          after X (loop (test Γ σ · c) (fun m => run Γ R n σ m b) (action Γ σ · j) n m)))
+        again (← Γ.enclose (resume Γ R n t σ (join bs m) b)) (fun m => do
+          let (_, m, X) ← Γ.confine (action Γ σ m j)
+          after X (loop (fun m => Γ.confine (test Γ σ m c)) (fun m => Γ.enclose (run Γ R n σ m b))
+            (fun m => Γ.confine (action Γ σ m j)) n m)))
   | .FOR _ c j b _ => do
-      again (← resume Γ R n t ρ m b) (fun m => do
-        let (_, m, X) ← action Γ ρ m j
-        after X (loop (test Γ ρ · c) (fun m => run Γ R n ρ m b) (action Γ ρ · j) n m))
+      again (← Γ.enclose (resume Γ R n t ρ m b)) (fun m => do
+        let (_, m, X) ← Γ.confine (action Γ ρ m j)
+        after X (loop (fun m => Γ.confine (test Γ ρ m c)) (fun m => Γ.enclose (run Γ R n ρ m b))
+          (fun m => Γ.confine (action Γ ρ m j)) n m))
   | .SWITCH _ b _ => if t.deep then switched <$> resume Γ R n t ρ m b else none
   | .BLOCK ss _ => do
       let bs ← blocks Γ (← direct ρ ss)
@@ -327,7 +367,8 @@ end
 /-! ## Functions -/
 
 /-- A function definition. The scope is that of the body, with the
-    parameters, which are its first objects. -/
+    parameters, which are its first objects. One that returns a structure
+    has the address for it as first parameter, and the result type void. -/
 structure Function where
   name : String
   ret : Ty
@@ -335,7 +376,8 @@ structure Function where
   scope : Scope
   body : statement
 
-def Function.type (d : Function) : Ty := .Tfunction d.params d.ret cc_default
+def Function.type (d : Function) : Ty :=
+  .Tfunction d.params d.ret { cc_default with cc_structret := d.scope.out.isSome }
 
 /-- Parameters are initialized objects, and their number must match. -/
 def bindParams (ce : Ctypes.composite_env) :
@@ -374,9 +416,9 @@ def runFunction (ce : Ctypes.composite_env) (symbol : Symbol → Option Block)
   let ls ← nested d.scope d.body
   let (E, m₁) := allocate (d.objects ce ls) m
   let m₂ ← bindParams ce d.params E vs m₁
-  let Γ : Ctx := ⟨ce, symbol, literal, φ, E⟩
-  let (v, m₃, X) ← finish (fun l m => resume Γ d.ret n (.label l) d.scope m d.body) d.atEnd n
-    (← run Γ d.ret n d.scope m₂ d.body)
+  let Γ : Ctx := ⟨ce, symbol, literal, φ, E, d.scope.temps⟩
+  let (v, m₃, X) ← finish (fun l m => Γ.enclose (resume Γ d.ret n (.label l) d.scope m d.body))
+    d.atEnd n (← Γ.enclose (run Γ d.ret n d.scope m₂ d.body))
   let m₄ ← Mem.free_list (exit ((E.drop d.params.length).map (·.2.1)) m₃)
     ((E.take d.params.length).map fun s => (s.2.1, 0, s.2.2))
   return (v, m₄, settle (before m.nextblock X))

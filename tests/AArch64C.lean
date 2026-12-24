@@ -369,9 +369,7 @@ def coverage (o : Pipeline.Options) (s : Pipeline.Source) : Except String String
     | _ => []
   if !missing.isEmpty then return s!"not covered: {", ".intercalate missing.eraseDups}"
   let _ ← Pipeline.withOracles o s ExpandedCompiler.compile
-  let lowered ← Pipeline.withOracles o s Compiler.lower
-  let .ok mach := Stacking.transf_program (abi := ⟨o.abi⟩) lowered | throw "Stacking"
-  let need := ((PTree.get mach.prog_main (Expand.stackNeed o.abi mach)).getD 0 + 15) / 16 * 16 + Expanded.libraryStack
+  let need ← Pipeline.stackSize o s
   match Pipeline.withOracles o s fun syms => ExpandedCompiler.transf_c_program syms need with
   | .ok _ => return s!"covered, {need} bytes of stack"
   | .error _ => return "covered, no static stack bound"

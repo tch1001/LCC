@@ -12,6 +12,7 @@
 -/
 import LCC.Cparser.ElabExprProof
 import LCC.AArch64.Cparser.ElabObjectUnit
+import LCC.AArch64.Cparser.ObjectHide
 
 namespace LCC.Cparser.ElabProof
 end LCC.Cparser.ElabProof
@@ -48,11 +49,13 @@ instance {L : Links} {r k} : Decidable (L.Refers r k) := by
   unfold Links.Refers; split <;> infer_instance
 
 /-- What a derivation refers to: the names of the typed unit, the layout of
-    the structures of the source, and the objects. -/
+    the structures of the source, and the objects. With `temps`, functions can
+    return structures. -/
 structure World where
   names : Names
   env : Ctypes.composite_env
   links : Links
+  temps : Bool := false
 
 variable (W : World)
 
@@ -470,8 +473,14 @@ inductive TypedStmt : Option Bool → Scope → statement → C.stmt → Prop wh
   | skip {sw ρ l m} : TypedStmt sw ρ (.NOP l) (.mk .Sskip m)
   | computation {sw ρ e t l m} : TypedExpr W ρ e t →
       TypedStmt sw ρ (.COMPUTATION e l) (.mk (.Sdo t) m)
-  | ret {sw ρ e t l m} : TypedExpr W ρ e t →
+  | ret {sw ρ e t l m} : ρ.out = none → TypedExpr W ρ e t →
       TypedStmt sw ρ (.RETURN (some e) l) (.mk (.Sreturn (some t)) m)
+  | give {sw ρ s i e t u v r r' l m m' m''} : ρ.out = some s →
+      W.links.Refers (.slot 0) i.stamp →
+      W.names.type r = some (.Tpointer s Ctypes.noattr) → W.names.type r' = some s →
+      W.names.type v = some s → TypedExpr W ρ e t →
+      TypedStmt sw ρ (.RETURN (some e) l) (.mk (.Sseq (.mk (.Sdo (.mk (.EBinop .Oassign
+        (.mk (.EUnop .Oderef (.mk (.EVar i) r)) r') t u) v)) m') (.mk (.Sreturn none) m'')) m)
   | leave {sw ρ l m} : TypedStmt sw ρ (.RETURN none l) (.mk (.Sreturn none) m)
   | stop {sw ρ l m} : TypedStmt sw ρ (.BREAK l) (.mk .Sbreak m)
   | next {sw ρ l m} : TypedStmt sw ρ (.CONTINUE l) (.mk .Scontinue m)
@@ -521,7 +530,19 @@ def checkStmt (sw : Option Bool) (ρ : Scope) (s : statement) (t : C.stmt) :
   | _, .COMPUTATION e _, .mk (.Sdo t) _ =>
       checkExpr W ρ e t >>= fun h => some ⟨.computation h.down⟩
   | _, .RETURN (some e) _, .mk (.Sreturn (some t)) _ =>
-      checkExpr W ρ e t >>= fun h => some ⟨.ret h.down⟩
+      verify (P := ρ.out = none) >>= fun ho =>
+      checkExpr W ρ e t >>= fun h => some ⟨.ret ho.down h.down⟩
+  | _, .RETURN (some e) _, .mk (.Sseq (.mk (.Sdo (.mk (.EBinop .Oassign
+      (.mk (.EUnop .Oderef (.mk (.EVar i) r)) r') t _) v)) _) (.mk (.Sreturn none) _)) _ =>
+      match ho : ρ.out with
+      | none => none
+      | some s =>
+          verify (P := W.links.Refers (.slot 0) i.stamp) >>= fun hi =>
+          verify (P := W.names.type r = some (.Tpointer s Ctypes.noattr)) >>= fun hr =>
+          verify (P := W.names.type r' = some s) >>= fun hr' =>
+          verify (P := W.names.type v = some s) >>= fun hv =>
+          checkExpr W ρ e t >>= fun h =>
+          some ⟨.give ho hi.down hr.down hr'.down hv.down h.down⟩
   | _, .RETURN none _, .mk (.Sreturn none) _ => some ⟨.leave⟩
   | _, .BREAK _, .mk .Sbreak _ => some ⟨.stop⟩
   | _, .CONTINUE _, .mk .Scontinue _ => some ⟨.next⟩
@@ -620,7 +641,8 @@ def World.enter (W : World) (is ks : List Nat) : World :=
 /-- The objects of an activation have the same sizes on both sides, and
     different stamps. `W` is the world of the unit. -/
 inductive TypedFunction (d : Function) (f : C.fundef) : Prop where
-  | mk {t ls ps is} : CSemantics.Objects.header f = true → f.fd_name.name = d.name →
+  | mk {t ls ps is} : d.scope.temps = W.temps → CSemantics.Objects.header f = true →
+      f.fd_name.name = d.name →
       W.names.type f.fd_ret = some d.ret →
       CSemantics.Objects.funType W.names f = some d.type →
       f.fd_params.mapM (fun p => W.names.type p.2) = some d.params →
@@ -644,6 +666,7 @@ def checkBody (d : Function) (b : C.stmt) : Option {t : C.stmt // TypedBody d t 
   else some ⟨b, .other h⟩
 
 def checkFunction (d : Function) (f : C.fundef) : Checked (TypedFunction W d f) :=
+  verify (P := d.scope.temps = W.temps) >>= fun temps =>
   verify (P := CSemantics.Objects.header f = true) >>= fun header =>
   verify (P := f.fd_name.name = d.name) >>= fun name =>
   verify (P := W.names.type f.fd_ret = some d.ret) >>= fun ret =>
@@ -659,7 +682,7 @@ def checkFunction (d : Function) (f : C.fundef) : Checked (TypedFunction W d f) 
       checkBody d f.fd_body >>= fun b =>
       checkStmt (W.enter ((d.objects W.env ls).map Prod.fst) ((ps ++ is).map Prod.fst))
         none d.scope d.body b.val >>= fun body =>
-      some ⟨.mk header.down name.down ret.down type.down params.down hl hp hi len.down sizes.down
+      some ⟨.mk temps.down header.down name.down ret.down type.down params.down hl hp hi len.down sizes.down
         distinct.down b.property body.down⟩
   | _, _, _ => none
 
@@ -707,8 +730,9 @@ def unitLinks (as : List Object) (bs : List CSemantics.Objects.Object) : Links :
 /-- The definitions of the unit are those of the source, in the same order
     and with the same structures, and so are the functions that it uses
     without a definition. The names `N` contain a choice of atoms. -/
-inductive TypedProgram (src : List definition) (p : C.program) (N : Names) : Prop where
-  | mk {T N' os} : table src = some T → CSemantics.Objects.names p N = some N' →
+inductive TypedProgram (src : List definition) (p : C.program) (N : Names)
+    (temps : Bool := false) : Prop where
+  | mk {T N' os} : table src temps = some T → CSemantics.Objects.names p N = some N' →
       ok (Ctypes.build_composite_env T.defs) = some N'.env →
       CSemantics.Objects.objects p = some os →
       ((T.objects ++ T.externals).map Object.symbol).Nodup →
@@ -717,17 +741,17 @@ inductive TypedProgram (src : List definition) (p : C.program) (N : Names) : Pro
         os.flatMap CSemantics.Objects.objectLiterals →
       os.mapM (CSemantics.Objects.Object.extent N') = some (T.objects.map (Object.extent N'.env)) →
       TypedObjects ⟨N', N'.env, unitLinks (T.objects ++ T.externals)
-        (os ++ CSemantics.Objects.externals p os)⟩ T.objects os →
+        (os ++ CSemantics.Objects.externals p os), temps⟩ T.objects os →
       TypedObjects ⟨N', N'.env, unitLinks (T.objects ++ T.externals)
-        (os ++ CSemantics.Objects.externals p os)⟩ T.externals (CSemantics.Objects.externals p os) →
-      TypedProgram src p N
+        (os ++ CSemantics.Objects.externals p os), temps⟩ T.externals (CSemantics.Objects.externals p os) →
+      TypedProgram src p N temps
 
-def checkProgram (src : List definition) (p : C.program) (N : Names) :
-    Checked (TypedProgram src p N) :=
-  match ht : table src, hn : CSemantics.Objects.names p N, ho : CSemantics.Objects.objects p with
+def checkProgram (src : List definition) (p : C.program) (N : Names) (temps : Bool := false) :
+    Checked (TypedProgram src p N temps) :=
+  match ht : table src temps, hn : CSemantics.Objects.names p N, ho : CSemantics.Objects.objects p with
   | some T, some N', some os =>
       let W : World := ⟨N', N'.env, unitLinks (T.objects ++ T.externals)
-        (os ++ CSemantics.Objects.externals p os)⟩
+        (os ++ CSemantics.Objects.externals p os), temps⟩
       verify (P := ok (Ctypes.build_composite_env T.defs) = some N'.env) >>= fun env =>
       verify (P := ((T.objects ++ T.externals).map Object.symbol).Nodup) >>= fun symbols =>
       verify (P := ((os ++ CSemantics.Objects.externals p os).map
@@ -772,5 +796,21 @@ def validate (src : List definition) (p : C.program) : Bool :=
 theorem validate_typed {src p} (h : validate src p = true) :
     TypedProgram src p (numbered src p) :=
   checked_sound (c := checkProgram src p (numbered src p)) h
+
+/-- The same for units with functions that return structures. The derivation
+    is about the form in which Elab's tree runs, where these functions get the
+    address for the result as first argument. -/
+def validateTemps (src : List definition) (p : C.program) : Bool :=
+  match CSemantics.Objects.names p (numbered src p) with
+  | some N => (checkProgram src (CSemantics.Objects.Temp.hide N p) (numbered src p) true).isSome
+  | none => false
+
+theorem validateTemps_typed {src p} (h : validateTemps src p = true) :
+    ∃ N, CSemantics.Objects.names p (numbered src p) = some N ∧
+      TypedProgram src (CSemantics.Objects.Temp.hide N p) (numbered src p) true := by
+  unfold validateTemps at h
+  split at h
+  · exact ⟨_, by assumption, checked_sound h⟩
+  · cases h
 
 end LCC.AArch64.Cparser.ElabProof.Objects

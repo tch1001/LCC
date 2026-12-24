@@ -24,7 +24,8 @@ set_option linter.unusedSectionVars false
 
 namespace LCC.AArch64.Cparser.ElabProof.Objects
 
-open CSemantics.Objects (Out Model reserve protect bytes events)
+open CSemantics.Objects (Out Model reserve protect bytes events builtinNames)
+open Scalars (machineType)
 
 /-! ## Declarations at file scope -/
 
@@ -32,7 +33,7 @@ open CSemantics.Objects (Out Model reserve protect bytes events)
     definition. The scope is that of the initializer. -/
 inductive Object where
   | function (d : Function)
-  | variable (s : Symbol) (t : Ty) (const : Bool) (init : init_expression) (ρ : Scope)
+  | variable (s : Symbol) (t : Ty) (c : Quals) (init : init_expression) (ρ : Scope)
   | external (x : String) (t : Ty)
 
 def Object.symbol : Object → Symbol
@@ -40,12 +41,37 @@ def Object.symbol : Object → Symbol
   | .variable s _ _ _ _ => s
   | .external x _ => .file x
 
+/-- The type of a builtin function. -/
+def builtinType (x : String) : Option Ty :=
+  let double : Ty := .Tfloat .F64 Ctypes.noattr
+  let single : Ty := .Tfloat .F32 Ctypes.noattr
+  let function (ts : List Ty) (t : Ty) : Option Ty := some (.Tfunction ts t cc_default)
+  match x with
+  | "__builtin_bswap" | "__builtin_bswap32" => function [machineType .IUInt] (machineType .IUInt)
+  | "__builtin_bswap16" => function [machineType .IUShort] (machineType .IUShort)
+  | "__builtin_bswap64" => function [machineType .IULongLong] (machineType .IULongLong)
+  | "__builtin_clz" | "__builtin_ctz" => function [machineType .IUInt] int
+  | "__builtin_clzl" | "__builtin_ctzl" => function [machineType .IULong] int
+  | "__builtin_clzll" | "__builtin_ctzll" => function [machineType .IULongLong] int
+  | "__builtin_fabs" | "__builtin_fsqrt" | "__builtin_sqrt" => function [double] double
+  | "__builtin_fabsf" => function [single] single
+  | "__builtin_fmax" | "__builtin_fmin" => function [double, double] double
+  | "__builtin_expect" => function [machineType .ILong, machineType .ILong] (machineType .ILong)
+  | "__builtin_membar" => function [] .Tvoid
+  | _ => none
+
+/-- The builtin functions are known at the start of every unit. -/
+def builtinScope (temps : Bool := false) : Scope where
+  temps
+  names := builtinNames.filterMap fun x => do return (x, .object (← builtinType x) (.symbol (.file x)))
+
 /-- What the text of a unit has defined so far. `defs` has the structures
     and unions, also those of blocks, `hidden` the names with internal
     linkage, and `prototypes` the declarations of functions. Those that are used
-    without a definition are the `externals`. -/
+    without a definition are the `externals`, and so are the builtin
+    functions in use. -/
 structure Table where
-  scope : Scope := {}
+  scope : Scope := builtinScope
   defs : Defs := []
   objects : List Object := []
   functions : Nat := 0
@@ -60,7 +86,8 @@ def declaresFunction : decl_type → Bool
 
 /-- One declared name. An object is defined unless it is extern. An
     initializer is evaluated in the scope of the new name. The name of a
-    typedef or prototype with a type outside the fragment is unknown. -/
+    typedef or prototype with a type outside the fragment is unknown. No
+    object may be volatile, since its value is up to the environment. -/
 def Table.name (s : Specifier) (T : Table) : init_name → Option Table
   | .Init_name (.Name x d as _) i => do
       let hidden := if s.storage = .static then x :: T.hidden else T.hidden
@@ -83,8 +110,10 @@ def Table.name (s : Specifier) (T : Table) : init_name → Option Table
             guard (isBare i)
             let prototypes := if isFunction t then T.prototypes ++ [(x, t)] else T.prototypes
             return { T with scope := ρ, hidden, prototypes }
-          else return { T with
-            scope := ρ, hidden, objects := T.objects ++ [.variable (.file x) t c i ρ] }
+          else
+            guard (!c.volatile)
+            return { T with
+              scope := ρ, hidden, objects := T.objects ++ [.variable (.file x) t c i ρ] }
 
 /-- The parameters of the function that a declarator declares. -/
 def definedParams : decl_type → Option (List parameter)
@@ -155,7 +184,7 @@ def enterParams (ρ : Scope) : List (Option String × Ty) → Option Scope
     static variable, or the definition of a structure. -/
 def Local.object (f : String) (l : Local) : Option Object :=
   match l.life with
-  | .static => some (.variable (.block f l.index) l.type l.const l.init l.scope)
+  | .static => some (.variable (.block f l.index) l.type l.quals l.init l.scope)
   | _ => none
 
 def Local.definition (l : Local) : Option Ctypes.composite_definition :=
@@ -167,6 +196,13 @@ def Local.imported (l : Local) : Option (String × Ty) :=
   match l.life with
   | .imported x => some (x, l.type)
   | _ => none
+
+/-- The parameters of a function of the type `t`, and the type of its result
+    if that is a structure. -/
+def hiddenParam (t : Ty) (ps : List (Option String × Ty)) : Option Ty × List (Option String × Ty) :=
+  match CSemantics.Objects.Temp.result t with
+  | some s => (some s, (some "#", .Tpointer s Ctypes.noattr) :: ps)
+  | none => (none, ps)
 
 /-- The static objects of a function are defined before it. An inline
     function must have internal linkage. -/
@@ -184,10 +220,10 @@ def Table.item (T : Table) : definition → Option Table
       let (t, c) ← s.type ρ
       let (d, body) ← modern ρ old body l d
       let (.Tfunction ts r cc, _) ← declared ρ none t c d | none
-      guard (cc = cc_default)
       let ρ ← ρ.declare f (.object (.Tfunction ts r cc) (.symbol (.file f)))
-      let ps ← parameters ρ (← definedParams d)
-      let σ ← enterParams { ρ with owner := f, part := T.functions + 1, next := 0 } ps
+      let (out, ps) := hiddenParam (.Tfunction ts r cc) (← parameters ρ (← definedParams d))
+      guard (cc = { cc_default with cc_structret := out.isSome })
+      let σ ← enterParams { ρ with owner := f, part := T.functions + 1, next := 0, out } ps
       let ls ← nested σ body
       return {
         scope := ρ
@@ -338,8 +374,11 @@ def Table.prune (T : Table) : Table :=
     | _ => none
   { T with
     objects := T.objects.filter fun o => us.contains (.object o.symbol)
-    externals := (firsts defined T.prototypes).filterMap fun (x, t) =>
-      if us.contains (.object (.file x)) then some (.external x t) else none
+    externals := ((firsts defined T.prototypes).filterMap fun (x, t) =>
+        if us.contains (.object (.file x)) then some (.external x t) else none) ++
+      builtinNames.filterMap fun x =>
+        if us.contains (.object (.file x)) && !defined.contains x &&
+          !(T.prototypes.lookup x).isSome then (builtinType x).map (.external x) else none
     defs := T.defs.filter fun d => us.contains (.tag (definitionId d)) }
 
 /-! ## String literals -/
@@ -422,7 +461,7 @@ def Object.literals (ce : Ctypes.composite_env) : Object → List C.constant
 /-- The size of a definition and its permission during the execution. -/
 def Object.extent (ce : Ctypes.composite_env) : Object → Int × Permission
   | .function _ | .external .. => (1, .Nonempty)
-  | .variable _ t c _ _ => (Ctypes.sizeof ce t, if c then .Readable else .Writable)
+  | .variable _ t c _ _ => (Ctypes.sizeof ce t, if c.const then .Readable else .Writable)
 
 /-- Run the initializers. No function can be called here. -/
 def setUp (Γ : Ctx) : List Object → Mem → Option Mem
@@ -460,7 +499,7 @@ def Table.image (T : Table) (os : List Object) : Option Image := do
   let m ← (ls.zip ts).foldlM (fun m x => Mem.storebytes m x.1 0 x.2) m
   let symbol := fun s => ((os.map Object.symbol).zip gs).lookup s
   let literal := fun c => (cs.zip ls).lookup c
-  let m ← setUp ⟨ce, symbol, literal, fun _ _ _ _ => none, []⟩ os m
+  let m ← setUp ⟨ce, symbol, literal, fun _ _ _ _ => none, [], false⟩ os m
   let m ← protect (gs.zip ps ++ ls.zip (ts.map fun t => ((t.length : Int), .Readable))) m
   return ⟨ce, symbol, literal, calleeAt (gs.zip os), m⟩
 
@@ -470,8 +509,9 @@ def functions (os : List Object) : List Function := os.filterMap fun
   | .function d => some d
   | _ => none
 
-def table (src : List definition) : Option Table := do
-  return (← src.foldlM Table.item {}).prune
+/-- With `temps`, functions can return structures. -/
+def table (src : List definition) (temps : Bool := false) : Option Table := do
+  return (← src.foldlM Table.item { scope := builtinScope temps }).prune
 
 /-- The unique main is entered without arguments. -/
 def Table.start (X : Model) (n : Nat) (T : Table) (os : List Object) : Option (Out Val) := do
@@ -481,15 +521,16 @@ def Table.start (X : Model) (n : Nat) (T : Table) (os : List Object) : Option (O
 
 /-- The exit value of a unit on its own. A call of an external function has
     no value. -/
-def evalProgram (n : Nat) (src : List definition) : Option Int32 := do
-  let T ← table src
+def evalProgram (n : Nat) (src : List definition) (temps : Bool := false) : Option Int32 := do
+  let T ← table src temps
   let (.Vint r, _) ← T.start .none n T.objects | none
   return r
 
 /-- The exit value of a unit and its events, if external functions behave
     like `X`. They have blocks after the definitions. -/
-def behave (X : Model) (n : Nat) (src : List definition) : Option (Int32 × Trace) := do
-  let T ← table src
+def behave (X : Model) (n : Nat) (src : List definition) (temps : Bool := false) :
+    Option (Int32 × Trace) := do
+  let T ← table src temps
   let (.Vint r, _, L) ← T.start X n (T.objects ++ T.externals) | none
   return (r, events L)
 

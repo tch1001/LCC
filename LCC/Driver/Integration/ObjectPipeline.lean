@@ -6,7 +6,7 @@
 -/
 import LCC.Driver.Integration.ObjectLanguage
 import LCC.Driver.Integration.SourceInput
-import LCC.Driver.Integration.ObjectTyped
+import LCC.Driver.Integration.ObjectWide
 import LCC.Cparser.ObjectConsole
 
 namespace LCC.Integration.Source
@@ -100,10 +100,11 @@ theorem compileLinked_iff :
   · exact fun ⟨h, h'⟩ => ⟨_, _, _, h, _, h', rfl⟩
 
 /-- The behaviors of a text whose external functions behave like `X`: it
-    makes the events of the source evaluation and terminates. -/
+    makes the events of the source evaluation and terminates. With `temps`,
+    functions of the text can return structures. -/
 def LinkedBehavior (X : Model) (env : Preprocess.Env) (name source : String)
-    (b : ProgramBehavior) : Prop :=
-  ∃ r t, Returns (linked X) env name source (r, t) ∧ b = .Terminates t r
+    (b : ProgramBehavior) (temps : Bool := false) : Prop :=
+  ∃ r t, Returns (linked X temps) env name source (r, t) ∧ b = .Terminates t r
 
 /-- **From raw text to Asm, with events.** If all checks succeed and the
     external calls of CompCert agree with `X`, the compiler's Asm program has
@@ -137,6 +138,6 @@ theorem compileConsole_correct
     ∀ b, ProgramBehaves (Asm.semantics p) b ↔
       LinkedBehavior CSemantics.Objects.Console.model env name source b :=
   letI := CSemantics.Objects.Console.library.calls
-  fun b => ((compileLinked_correct (.library _) h).2.2 b).2
+  fun b => ((compileLinked_correct (.library _ honest_console) h).2.2 b).2
 
 end LCC.Integration.Source

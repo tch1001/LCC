@@ -73,7 +73,7 @@ def hasCode (ge : genv) (T : Table) (c : Callee) (b : Block) : Bool :=
     | some f' => f' = g
     | none => false
   | .external name u, some (.External ef ts t cc) =>
-    ef = .EF_external name (signature_of_type ts t cc) &&
+    ef = extern name (signature_of_type ts t cc) &&
       T.names.type u = some (.Tfunction ts t cc)
   | _, _ => false
 
@@ -93,6 +93,34 @@ theorem hasCode_found {ge : genv} {T : Table} {c : Callee} {b : Block} (h : hasC
     obtain ⟨rfl, h⟩ := h
     exact .external h hb
   · contradiction
+
+/-- `x` is an import of the function that the unit declares as `x.base`. -/
+def variantFits (T : Table) (Λ : Layout) (code : Block → Option Callee) (x : Variant) : Bool :=
+  match (Λ.symbol x.base).bind code, (Λ.symbol x.id.stamp).bind code, x.fn with
+  | some (.external name t), some (.external name' t'), .Tfunction us r _ =>
+    !special name && name = name' && us = x.args && T.names.type t' = some x.fn && T.global x.id.stamp = some x.atom &&
+      match T.names.type t with
+      | some (.Tfunction _ r' _) => r = r'
+      | _ => false
+  | _, _, _ => false
+
+theorem variantFits_inv {T : Table} {Λ : Layout} {code : Block → Option Callee} {x : Variant}
+    (h : variantFits T Λ code x) : ∃ b b' name t t' ts r cc cc', special name = false ∧ Λ.symbol x.base = some b ∧
+      code b = some (.external name t) ∧ T.names.type t = some (.Tfunction ts r cc) ∧
+      Λ.symbol x.id.stamp = some b' ∧ code b' = some (.external name t') ∧
+      T.names.type t' = some x.fn ∧ x.fn = .Tfunction x.args r cc' ∧
+      T.global x.id.stamp = some x.atom := by
+  unfold variantFits at h
+  split at h <;> try contradiction
+  rename_i name t name' t' us r cc' h₁ h₂ h₃
+  obtain ⟨b, hb, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+  obtain ⟨b', hb', h₂⟩ := Option.bind_eq_some_iff.mp h₂
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨hn, rfl⟩, rfl⟩, h₄⟩, h₅⟩, h⟩ := h
+  split at h <;> try contradiction
+  rename_i ts r' cc ht
+  cases of_decide_eq_true h
+  exact ⟨b, b', name, t, t', ts, _, cc, cc', by simpa using hn, hb, h₁, ht, hb', h₂, h₄, h₃, h₅⟩
 
 /-- The start of a unit: its names, places, functions and memory. -/
 abbrev Start := Cparser.CSemantics.Objects.Linked
@@ -117,6 +145,7 @@ structure Fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : C
     Genv.find_symbol (globalenv tp).genv_genv tp.prog_main = some b ∧
     Genv.find_funct_ptr (globalenv tp).genv_genv b = some (.Internal f') ∧
     type_of_function f' = .Tfunction [] type_int32s cc_default
+  variants : ∀ x ∈ T.variants, variantFits T I.layout I.code x
 
 def fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : Csyntax.program) : Bool :=
   let ge := globalenv tp
@@ -132,6 +161,7 @@ def fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : Csyntax
         | some c => hasCode ge T c r.2.1
         | none => true) &&
       PTree.beq sameComposite tp.prog_comp_env I.names.env &&
+      T.variants.all (variantFits T I.layout I.code) &&
       match trFun T f, Genv.find_symbol ge.genv_genv tp.prog_main with
       | some f', some b => hasCode ge T (.defined f) b &&
         type_of_function f' = .Tfunction [] type_int32s cc_default
@@ -148,14 +178,15 @@ theorem fits_sound {T : Table} {os : List Object} {f : C.fundef} {I : Start} {tp
   split at h <;> try contradiction
   rename_i rs hrs
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₅⟩ := h
+  obtain ⟨⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₆⟩, h₅⟩ := h
   split at h₅ <;> try contradiction
   rename_i f' b hf' hb
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h₅
   cases hasCode_found h₅.1 with
   | defined hg hg' =>
   rw [hf'] at hg; cases hg
-  refine ⟨xs, ys, m₀, rs, hxs, hys, hm, hrs, h₁, h₂, fun r hr => ?_, sameEnv h₄, f', b, hf', hb, hg', h₅.2⟩
+  refine ⟨xs, ys, m₀, rs, hxs, hys, hm, hrs, h₁, h₂, fun r hr => ?_, sameEnv h₄, ⟨f', b, hf', hb, hg', h₅.2⟩,
+    List.all_eq_true.mp h₆⟩
   have := List.all_eq_true.mp h₃ r hr
   simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
   obtain ⟨⟨h₁, h₂⟩, h₃⟩ := this
@@ -282,8 +313,18 @@ theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
     · obtain ⟨b₁, hb₁, hz⟩ := hl c e hc
       rw [hb₁] at hb; cases hb
       exact hz.extent
+  -- a named function, in both numberings
+  have hnamed : ∀ {i b}, Λ.symbol i = some b → ∃ b', (blocksOf rs).lookup b = some b' ∧
+      ((blocksOf rs).map Prod.swap).lookup b' = some b ∧ ∀ a, T.global i = some a →
+        Genv.find_symbol (globalenv tp).genv_genv a = some b' := by
+    intro i b hb
+    obtain ⟨e, he⟩ := hs' i b hb
+    obtain ⟨a, c, b', ha, hc, hb', hr⟩ := placed_symbol h.placed he
+    dsimp only at hc
+    rw [hb] at hc; cases hc
+    exact ⟨b', hlook hr, hswap (hof hr), fun a' ha' => by rw [ha] at ha'; cases ha'; exact hb'⟩
   constructor
-  · refine ⟨h.env.trans (congrArg (·.env) hN.symm), hT, ?_, ?_, ?_⟩
+  · refine ⟨h.env.trans (congrArg (·.env) hN.symm), hT, ?_, ?_, ?_, ?_⟩
     · intro i a b ha hb
       obtain ⟨c, hc, hb⟩ := Option.bind_eq_some_iff.mp hb
       obtain ⟨e, he⟩ := hs' i c hc
@@ -304,7 +345,23 @@ theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
       obtain ⟨b, hb, hf⟩ := Option.bind_eq_some_iff.mp hf
       obtain ⟨e, hr⟩ := hmem (hback hb)
       exact (h.data _ hr).2.2 f hf
-  · refine ⟨opening (blocksOf rs) m m₀ h.right hfits, rfl, rfl, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩
+    · intro i us x hx b₁ hb₁
+      unfold Table.variant at hx
+      have hmatch := List.find?_some hx
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hmatch
+      obtain ⟨rfl, rfl⟩ := hmatch
+      obtain ⟨b, b', name, t, t', ts, r, cc, cc', h₀, h₁, h₂, h₃, h₄, h₅, h₆, h₇, h₈⟩ :=
+        variantFits_inv (h.variants x (List.mem_of_find?_eq_some hx))
+      dsimp only at h₁ h₂ h₄ h₅
+      obtain ⟨c, hc, hback₁, _⟩ := hnamed h₁
+      obtain ⟨c', hc', hback₂, hsym⟩ := hnamed h₄
+      simp only [imageLayout, h₁, Option.bind_some, hc, Option.some.injEq] at hb₁
+      subst hb₁
+      refine ⟨name, t, ts, r, cc, cc', x.id.stamp, t', c', h₀, ?_, h₃, ?_, ?_, h₆, h₇, hsym _ h₈⟩
+      · simp only [imageCode, hback₁, Option.bind_some, h₂]
+      · simp only [imageLayout, h₄, Option.bind_some, hc']
+      · simp only [imageCode, hback₂, Option.bind_some, h₅]
+  · refine ⟨opening (blocksOf rs) m m₀ h.right hfits, rfl, rfl, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩
     · intro i b hb
       obtain ⟨e, he⟩ := hs' i b hb
       obtain ⟨a, c, b', _, hc, _, hr⟩ := placed_symbol h.placed he
@@ -323,6 +380,14 @@ theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
       · simp only [imageLayout, hb, Option.bind_some]; exact hlook hr
       · show (blocksOf rs).inj b = some (b', 0)
         simp only [Links.inj, hlook hr, Option.map_some]
+    · intro i b' f hb hf
+      obtain ⟨b, hs, hb⟩ := Option.bind_eq_some_iff.mp hb
+      obtain ⟨c, hc, hback', _⟩ := hnamed hs
+      rw [hb] at hc; cases hc
+      refine ⟨b, hs, ?_, ?_⟩
+      · show (blocksOf rs).inj b = some (b', 0)
+        simp only [Links.inj, hb, Option.map_some]
+      · simpa only [imageCode, hback', Option.bind_some] using hf
     · intro b f hf
       obtain ⟨o, hb⟩ : ∃ o, (gs.zip os).lookup b = some o := by
         rw [hC] at hf
@@ -356,7 +421,7 @@ theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
 
 /-- **A checked program has exactly the typed result and the typed events
     in Csem, for all evaluation orders.** -/
-theorem fits_behaviors [ExternalCalls] {X : Model} (hX : Agrees X) (h : fits T os f I tp)
+theorem fits_behaviors [ExternalCalls] {X : Model} (hX : Agrees X) (hP : Suits T X) (h : fits T os f I tp)
     (hp : place I.names os = some (gs, I.layout, I.mem)) (hC : I.code = calleeAt (gs.zip os))
     (hN : T.names = I.names) (hT : ∀ {a b i}, T.atom a = some i → T.atom b = some i → a = b)
     {n : Nat} {r : Int32 × Trace} (run : runLinkedMain X n I f = some r) :
@@ -371,7 +436,7 @@ theorem fits_behaviors [ExternalCalls] {X : Model} (hX : Agrees X) (h : fits T o
   intro beh
   refine Runs.program (.initial_state_intro b _ m₀ h.memory hb hb' ht) ?_ beh
   rw [← hr]
-  exact activation hX L (L.calls hX n) hg hf' .nil hrun rfl fun u v' _ _ hv => by
+  exact activation hX hP L (L.calls hX hP n) hg hf' .nil hrun rfl fun u v' _ _ hv => by
     cases hv
     exact Runs.done (r := (_, _)) _
 

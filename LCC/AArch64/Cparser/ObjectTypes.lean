@@ -51,9 +51,24 @@ structure Names extends Composites where
   /-- The typedefs of volatile objects. -/
   volatiles : List Nat := []
 
-/-- Hints for the compiler, which have no meaning. -/
+/-- StructPassing marks functions that get the address for their result as
+    first argument. -/
+def structured : C.attribute' → Bool
+  | .Attr s _ => s == "__structreturn"
+  | _ => false
+
+/-- The name has a space, so that no source has this attribute. The imports
+    of C2CObjectImports record in it how many parameters the function declares. -/
+def fixedMark : String := "fixed parameters"
+
+def fixedParams (n : Nat) : C.attributes → Nat
+  | .Attr s [.AInt i] :: a => if s == fixedMark then i.toNat else fixedParams n a
+  | _ :: a => fixedParams n a
+  | [] => n
+
+/-- Hints for the compiler, which have no meaning, and the marks above. -/
 def hint : C.attribute' → Bool
-  | .Attr s _ => ["noinline", "always_inline", "unused"].contains s
+  | .Attr s _ => ["noinline", "always_inline", "unused", "__structreturn", fixedMark].contains s
   | _ => false
 
 mutual
@@ -71,7 +86,8 @@ def Names.type (N : Names) : C.typ → Option Ctypes.type
       return .Tarray (← N.type t) n Ctypes.noattr
   | .TFun r (some ps) variadic a => do
       guard (a.all hint)
-      let cc := if variadic then { cc_default with cc_vararg := some ps.length } else cc_default
+      let cc := if variadic then { cc_default with cc_vararg := some (fixedParams ps.length a) } else cc_default
+      let cc := if a.any structured then { cc with cc_structret := true } else cc
       return .Tfunction (← N.params ps) (← N.type r) cc
   | .TNamed id a => do
       guard (plainAttr a)

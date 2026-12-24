@@ -133,15 +133,22 @@ theorem terminates_path {p : Asm.program} {n : Int32}
 /-- All conditions on a table that need no file. -/
 def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
   decide ((T.map Fn.block).Nodup ∧ (V.map Var.block).Nodup) &&
-    T.all (fun f => f.sound T V && decide (f.lines.length < 2^64 ∧ f.addr + f.body.length ≤ 2^45 ∧
+    T.all (fun f => f.sound T V && decide (f.lines.length < 2^64 ∧ (∀ x ∈ f.texts, x.1 + x.2.length ≤ 2^45) ∧
       (∀ f' ∈ T, f.block = f'.block ∨ Separate f.addr f.body.length f'.addr f'.body.length) ∧
-      ∀ v ∈ V, Separate f.addr f.body.length v.addr v.size)) &&
+      ∀ x ∈ f.texts, ∀ v ∈ V, Separate x.1 x.2.length v.addr v.size)) &&
+    (let P := (T.flatMap Fn.pool).eraseDups; P.all fun x => decide (
+      (∀ g ∈ T, Separate x.1 x.2.length g.addr g.body.length) ∧
+      ∀ y ∈ P, x = y ∨ Separate x.1 x.2.length y.1 y.2.length)) &&
     T.all (fun f => f.imports.all fun x => decide (x.addr ≤ 2^45 ∧
       (∀ g ∈ T, x.addr < g.addr ∨ g.addr + g.body.length ≤ x.addr) ∧
       ∀ g ∈ T, ∀ y ∈ g.imports, x.block = y.block → x = y)) &&
     T.all (fun f => let n := f.body.length; f.lines.all fun l => l.emits.all fun k => decide (k < n)) &&
     V.all (fun v => decide (contents (named T V) v.init = some v.pieces ∧ v.addr + v.size ≤ 2^45 ∧ 0 < v.addr ∧
-      ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.size v'.addr v'.size)) &&
+      ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.size v'.addr v'.size ∨
+        v.shared = true ∧ v'.shared = true ∧ v.meets v' = true)) &&
+    V.all (fun v => !v.shared || match Genv.find_var_info (Genv.globalenv p) v.block with
+      | some g => g.gvar_readonly
+      | none => true) &&
     T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given)
 
 theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
@@ -151,9 +158,17 @@ theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
     (imports : ∀ f ∈ T, ∀ x ∈ f.imports, Genv.find_symbol (Genv.globalenv p) x.id = some x.block ∧
       Genv.find_funct_ptr (Genv.globalenv p) x.block = some (.External (.EF_external x.name x.sig))) : Linked p T V := by
   simp only [certified, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.any_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨h1,h2⟩,hT⟩,hX⟩,hL⟩,hV⟩,hm⟩ := h
-  exact ⟨functions,variables,fun v hv => (hV v hv).1,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2.2,h2,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1,h2⟩,hT⟩,hP⟩,hX⟩,hL⟩,hV⟩,hR⟩,hm⟩ := h
+  exact ⟨functions,variables,fun v hv => (hV v hv).1,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2.2,
+    fun v hv hs g hg => by
+      have := hR v hv
+      rwa [hs, hg] at this,h2,
     fun f hf => (hT f hf).2.2.2.2,
+    fun f hf x hx => by
+      have mem : ∀ {g : Fn}, g ∈ T → ∀ {y}, y ∈ g.pool → y ∈ (T.flatMap Fn.pool).eraseDups := fun hg _ hy =>
+        List.mem_eraseDups.mpr (List.mem_flatMap.mpr ⟨_,hg,hy⟩)
+      have h := hP x (mem hf hx)
+      exact ⟨h.1,fun g hg y hy => h.2 y (mem hg hy)⟩,
     fun f hf => Fn.sound_sound (hT f hf).1,fun f hf => (hT f hf).2.1,hm,fun f hf => (hT f hf).2.2.1,
     fun v hv => (hV v hv).2.1,fun v hv => (hV v hv).2.2.1,imports,hX,hL⟩
 

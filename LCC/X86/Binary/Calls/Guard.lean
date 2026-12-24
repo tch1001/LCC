@@ -55,6 +55,11 @@ def Comparable (V : List Var) (rs : regset) : Val → Prop
       ∃ p, rs (.IR .RSP) = .Vptr b p ∧ POfs.unsigned p ≤ POfs.unsigned o ∧ POfs.unsigned o ≤ outer
   | _ => True
 
+/-- Addresses in two constants which may share bytes are not compared. -/
+def Parted (V : List Var) : Val → Val → Prop
+  | .Vptr b _, .Vptr b' _ => b = b' ∨ joined V b = false ∨ joined V b' = false
+  | _, _ => True
+
 /-- The first instruction of a function whose requirements are met. -/
 def Callable (T : List Fn) (args : Nat) (A : Abs) (v : Val) : Prop :=
   ∃ g ∈ T, v = .Vptr g.block POfs.zero ∧ g.args ≤ args ∧ ∀ r ∈ g.given, r ∈ A.clean
@@ -65,7 +70,11 @@ def Fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A
   | some (.load _ ch,a) => Readable V rs (width ch) (eval_addrmode64 ge a rs)
   | some (.store r ch,a) => Writable T V rs m A ch (rs (.IR r)) (eval_addrmode64 ge a rs)
   | none => (∀ r ∈ scalars i, Comparable V rs (rs (.IR r))) ∧
-      ∀ x ∈ indirect i, Callable T (if x.2 then 0 else A.frame) A (rs (.IR x.1))
+      (∀ x ∈ indirect i, Callable T (if x.2 then 0 else A.frame) A (rs (.IR x.1))) ∧
+      (∀ a b, i = .Pcmpq_rr a b → Parted V (rs (.IR a)) (rs (.IR b))) ∧
+      ∀ load r ch a, accessV i = some (load,r,ch,a) →
+        if load then Readable V rs (width ch) (eval_addrmode64 ge a rs)
+        else Writable T V rs m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)
 
 /-- If the next line is guarded, its condition holds. -/
 def Guard (T : List Fn) (V : List Var) (ge : genv) : Asm.State → Prop
@@ -240,6 +249,17 @@ theorem comparable_sound {V} {rs : regset} {v} (h : comparable V (rs (.IR .RSP))
       exact .inr ⟨_,hs,hx⟩
   | _ => trivial
 
+def parted (V : List Var) : Val → Val → Bool
+  | .Vptr b _, .Vptr b' _ => decide (b = b') || !joined V b || !joined V b'
+  | _, _ => true
+
+theorem parted_sound {V v u} (h : parted V v u = true) : Parted V v u := by
+  unfold parted at h
+  unfold Parted
+  split at h
+  · simpa [or_assoc] using h
+  · trivial
+
 def callable (T : List Fn) (args : Nat) (A : Abs) : Val → Bool
   | .Vptr b o =>
     match T.find? fun g => decide (g.block = b) with
@@ -264,8 +284,15 @@ def fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A
   | some (.load _ ch,a) => readable V (rs (.IR .RSP)) (width ch) (eval_addrmode64 ge a rs)
   | some (.store r ch,a) => writable T V (rs (.IR .RSP)) m A ch (rs (.IR r)) (eval_addrmode64 ge a rs)
   | none => (scalars i).all (fun r => comparable V (rs (.IR .RSP)) (rs (.IR r))) &&
-      match indirect i with
+      (match indirect i with
       | some (r,b) => callable T (if b then 0 else A.frame) A (rs (.IR r))
+      | none => true) &&
+      (match i with
+      | .Pcmpq_rr a b => parted V (rs (.IR a)) (rs (.IR b))
+      | _ => true) &&
+      match accessV i with
+      | some (true,_,ch,a) => readable V (rs (.IR .RSP)) (width ch) (eval_addrmode64 ge a rs)
+      | some (false,r,ch,a) => writable T V (rs (.IR .RSP)) m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)
       | none => true
 
 theorem fair_sound {T V ge rs m A i} (h : fair T V ge rs m A i = true) : Fair T V ge rs m A i := by
@@ -274,10 +301,19 @@ theorem fair_sound {T V ge rs m A i} (h : fair T V ge rs m A i = true) : Fair T 
   split at h
   · exact readable_sound h
   · exact writable_sound h
-  · obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
-    refine ⟨fun r hr => comparable_sound (List.all_eq_true.mp h1 r hr),fun x hx => ?_⟩
-    rw [Option.mem_def.mp hx] at h2
-    exact callable_sound h2
+  · obtain ⟨h1,h4⟩ := Bool.and_eq_true_iff.mp h
+    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h1
+    obtain ⟨h1,h3⟩ := Bool.and_eq_true_iff.mp h1
+    refine ⟨fun r hr => comparable_sound (List.all_eq_true.mp h1 r hr),fun x hx => ?_,fun a b e => ?_,
+      fun load r ch a e => ?_⟩
+    · rw [Option.mem_def.mp hx] at h3
+      exact callable_sound h3
+    · subst e
+      exact parted_sound h2
+    · rw [e] at h4
+      cases load
+      · exact writable_sound h4
+      · exact readable_sound h4
 
 /-- Decide the condition at one state. -/
 def guarded (T : List Fn) (V : List Var) (ge : genv) : Asm.State → Bool

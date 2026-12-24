@@ -122,19 +122,26 @@ theorem interned_distinct (t : Atoms.Table) (p : C.program) : Distinct (interned
 
 /-! ## The table of a unit -/
 
-def objectNames (p : C.program) : List (Nat × String) := p.filterMap fun g => match g.gdesc with
-  | .Gfundef f => some (f.fd_name.stamp, f.fd_name.name)
-  | .Gdecl (.mk _ id _ _) => some (id.stamp, id.name)
-  | _ => none
+/-- The declared names and those of builtin functions in use. -/
+def objectNames (p : C.program) : List (Nat × String) :=
+  (p.filterMap fun g => match g.gdesc with
+    | .Gfundef f => some (f.fd_name.stamp, f.fd_name.name)
+    | .Gdecl (.mk _ id _ _) => some (id.stamp, id.name)
+    | _ => none) ++
+  p.flatMap fun g => match g.gdesc with
+    | .Gfundef f => (stmtMentions f.fd_body).filterMap fun (id, _) =>
+        if builtinNames.contains id.name then some (id.stamp, id.name) else none
+    | _ => []
 
 /-- The names of a converted unit from the converter's final state. -/
-def tableOf (st : C2C.State) (p : C.program) (N : Names) : Table where
-  names := N
+def tableOf (st : C2C.State) (p : C.program) (N : Names) : Table :=
+  let ids := objectNames p
+{ names := N
   atom := atomOf st.atoms
-  global i := ((objectNames p).lookup i).bind (atomOf st.atoms)
+  global i := (ids.lookup i).bind (atomOf st.atoms)
   literal c := match c with
     | .CStr s => st.stringTable[s]?
-    | _ => none
+    | _ => none }
 
 /-- A unit with the objects `os` at its start. -/
 def startOf (p : C.program) (os : List Object) (N : Names) : Option Start := do
@@ -158,7 +165,7 @@ theorem checkUnit_behaviors [ExternalCalls] {st : C2C.State} {p : C.program} {os
   obtain ⟨N, _, hI⟩ := Option.bind_eq_some_iff.mp hI
   obtain ⟨⟨gs, Λ, m⟩, hp, hI⟩ := Option.bind_eq_some_iff.mp hI
   cases hI
-  exact fits_behaviors hX h hp rfl rfl atomOf_injective run
+  exact fits_behaviors hX (.inl rfl) h hp rfl rfl atomOf_injective run
 
 /-- The check of a converted unit without its external functions. A call
     of such a function has no result in `Returns`. -/

@@ -8,7 +8,7 @@
   of CompCert C, and arithmetic on them is that of `Ctyping`.
 -/
 import LCC.AArch64.Cparser.ElabScalarSemantics
-import LCC.AArch64.Cparser.ObjectSemantics
+import LCC.AArch64.Cparser.ObjectTemp
 import LCC.AArch64.Ctyping
 
 namespace LCC.Cparser.ElabProof
@@ -49,12 +49,20 @@ inductive Ref where
   | symbol (s : Symbol)
   deriving DecidableEq
 
+/-- The qualifiers of an object that matter for its place in memory. -/
+structure Quals where
+  const : Bool := false
+  volatile : Bool := false
+  deriving DecidableEq
+
+def Quals.or (c d : Quals) : Quals := ⟨c.const || d.const, c.volatile || d.volatile⟩
+
 /-- The name of a declaration outside the fragment is `unknown`. It cannot
     be used. -/
 inductive Meaning where
   | object (t : Ty) (r : Ref)
   | constant (n : Int)
-  | alias (t : Ty) (const : Bool)
+  | alias (t : Ty) (c : Quals)
   | unknown
 
 /-- What a tag stands for. A structure or union may still be without a
@@ -66,7 +74,12 @@ inductive Tag where
 /-- The names in scope, latest first, and the layout of the structures that
     are complete. `part` is zero at file scope and the number of the function
     otherwise, whose name is `owner`. `next` counts the names and tags in the
-    text of the part so far. -/
+    text of the part so far.
+
+    With `temps`, functions can return structures: they get the address of a
+    new object for the result as first argument. In the body of such a
+    function `out` is the type of its result, and the first object has this
+    address. -/
 structure Scope where
   names : List (String × Meaning) := []
   tags : List (String × Tag) := []
@@ -74,6 +87,8 @@ structure Scope where
   owner : String := ""
   part : Nat := 0
   next : Nat := 0
+  temps : Bool := false
+  out : Option Ty := none
 
 def Scope.find (ρ : Scope) (x : String) : Option Meaning := ρ.names.lookup x
 
@@ -93,10 +108,10 @@ inductive Storage where
   | plain | automatic | register | static | extern | typedef
   deriving DecidableEq
 
-/-- The parts of a specifier. Volatile is not supported. -/
+/-- The parts of a specifier. -/
 structure Specifier where
   storage : Storage := .plain
-  const : Bool := false
+  quals : Quals := {}
   inline : Bool := false
   types : List typeSpecifier := []
 
@@ -116,7 +131,8 @@ def Specifier.add (s : Specifier) : spec_elem → Option Specifier
   | .SpecStorage .STATIC => s.store .static
   | .SpecStorage .EXTERN => s.store .extern
   | .SpecStorage .TYPEDEF => s.store .typedef
-  | .SpecCV .CV_CONST => some { s with const := true }
+  | .SpecCV .CV_CONST => some { s with quals := s.quals.or { const := true } }
+  | .SpecCV .CV_VOLATILE => some { s with quals := s.quals.or { volatile := true } }
   | .SpecCV (.CV_ATTR a) => if isHint a then some s else none
   | .SpecFunction .INLINE => some { s with inline := true }
   | .SpecType t => some { s with types := s.types ++ [t] }
@@ -124,46 +140,46 @@ def Specifier.add (s : Specifier) : spec_elem → Option Specifier
 
 def specifier (ss : List spec_elem) : Option Specifier := ss.foldlM Specifier.add {}
 
-/-- The type that the words of a specifier name, and whether it is
-    constant. A tag must be known. -/
-def Scope.base (ρ : Scope) : List typeSpecifier → Option (Ty × Bool)
-  | [.Tvoid] => some (.Tvoid, false)
-  | [.Tfloat] => some (.Tfloat .F32 Ctypes.noattr, false)
-  | [.Tdouble] => some (.Tfloat .F64 Ctypes.noattr, false)
+/-- The type that the words of a specifier name, with the qualifiers of a
+    typedef. A tag must be known. -/
+def Scope.base (ρ : Scope) : List typeSpecifier → Option (Ty × Quals)
+  | [.Tvoid] => some (.Tvoid, {})
+  | [.Tfloat] => some (.Tfloat .F32 Ctypes.noattr, {})
+  | [.Tdouble] => some (.Tfloat .F64 Ctypes.noattr, {})
   | [.Tnamed x] =>
       match ρ.find x with
       | some (.alias t c) => some (t, c)
       | _ => none
   | [.Tstruct_union su (some x) none []] =>
       match su, ρ.tags.lookup x with
-      | .STRUCT, some (.composite .Struct id) => some (.Tstruct id Ctypes.noattr, false)
-      | .UNION, some (.composite .Union id) => some (.Tunion id Ctypes.noattr, false)
+      | .STRUCT, some (.composite .Struct id) => some (.Tstruct id Ctypes.noattr, {})
+      | .UNION, some (.composite .Union id) => some (.Tunion id Ctypes.noattr, {})
       | _, _ => none
   | [.Tenum (some x) none []] =>
       match ρ.tags.lookup x with
-      | some .enumeration => some (int, false)
+      | some .enumeration => some (int, {})
       | _ => none
-  | ts => do return (← arithmetic ts, false)
+  | ts => do return (← arithmetic ts, {})
 
-def Specifier.type (s : Specifier) (ρ : Scope) : Option (Ty × Bool) := do
+def Specifier.type (s : Specifier) (ρ : Scope) : Option (Ty × Quals) := do
   let (t, c) ← ρ.base s.types
-  return (t, c || s.const)
+  return (t, c.or s.quals)
 
-/-- The type and constness that specifiers of a parameter, a field or a
+/-- The type and qualifiers that the specifiers of a parameter, a field or a
     type name give. -/
-def plainType (ρ : Scope) (register : Bool) (ss : List spec_elem) : Option (Ty × Bool) := do
+def plainType (ρ : Scope) (register : Bool) (ss : List spec_elem) : Option (Ty × Quals) := do
   let s ← specifier ss
   guard (!s.inline && (s.storage = .plain || register && s.storage = .register))
   s.type ρ
 
 /-! ## Operators on types -/
 
-/-- Const and restrict on a pointer. The result says whether the pointer is
-    constant. -/
-def pointerConst : List cvspec → Option Bool
-  | [] => some false
-  | .CV_CONST :: cs => do let _ ← pointerConst cs; return true
-  | .CV_RESTRICT :: cs => pointerConst cs
+/-- The qualifiers of a pointer. -/
+def pointerQuals : List cvspec → Option Quals
+  | [] => some {}
+  | .CV_CONST :: cs => do return (← pointerQuals cs).or { const := true }
+  | .CV_VOLATILE :: cs => do return (← pointerQuals cs).or { volatile := true }
+  | .CV_RESTRICT :: cs => pointerQuals cs
   | _ => none
 
 /-- An array or a function as an operand is a pointer. Parameters of such a
@@ -179,6 +195,24 @@ def field (f : String) : Ident :=
 
 def isPointer (t : Ty) : Bool := match decay t with | .Tpointer .. => true | _ => false
 def isFunction : Ty → Bool | .Tfunction .. => true | _ => false
+def isArray : Ty → Bool | .Tarray .. => true | _ => false
+def isStructure : Ty → Bool | .Tstruct .. | .Tunion .. => true | _ => false
+
+/-- The type of a function with parameters of the types `ts` and the result
+    type `t`. With `temps`, one that returns a structure gets the address of
+    the object for it as first argument. -/
+def functionType (temps : Bool) (ts : List Ty) (t : Ty) (variadic : Bool) : Ty :=
+  let hidden := temps && isStructure t
+  let ts := if hidden then .Tpointer t Ctypes.noattr :: ts else ts
+  let cc := if variadic then { cc_default with cc_vararg := some ts.length } else cc_default
+  .Tfunction ts (if hidden then .Tvoid else t) { cc with cc_structret := hidden }
+
+/-- The type of a call of a function of type `t`. -/
+def resultType (t : Ty) : Option Ty :=
+  match CSemantics.Objects.Temp.result t, Cop.classify_fun t with
+  | some s, _ => some s
+  | none, .fun_case_f _ r _ => some r
+  | none, _ => none
 
 /-- A constant zero, which next to a pointer stands for the null pointer. -/
 def isZero : expression → Bool
@@ -237,11 +271,12 @@ A declarator can contain a constant expression as the size of an array, and
 an expression can contain a type name. -/
 
 mutual
-/-- The type of a declarator around the type `t`, which is constant if `c`
-    is true. An outermost array without a size gets the size `n`. -/
-def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Bool) : decl_type → Option (Ty × Bool)
+/-- The type of a declarator around the type `t` with the qualifiers `c`. An
+    outermost array without a size gets the size `n`. -/
+def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Quals) :
+    decl_type → Option (Ty × Quals)
   | .JUSTBASE => some (t, c)
-  | .PTR cs d => do declared ρ n (.Tpointer t Ctypes.noattr) (← pointerConst cs) d
+  | .PTR cs d => do declared ρ n (.Tpointer t Ctypes.noattr) (← pointerQuals cs) d
   | .ARRAY .JUSTBASE [] false none => do return (.Tarray t (← n) Ctypes.noattr, c)
   | .ARRAY d [] false (some e) => do
       let n' ← integer (← constant ρ e)
@@ -249,8 +284,7 @@ def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Bool) : decl_type → O
       declared ρ n (.Tarray t n' Ctypes.noattr) c d
   | .PROTO d (ps, variadic) => do
       let ps ← parameters ρ ps
-      let cc := if variadic then { cc_default with cc_vararg := some ps.length } else cc_default
-      declared ρ n (.Tfunction (ps.map Prod.snd) t cc) false d
+      declared ρ n (functionType ρ.temps (ps.map Prod.snd) t variadic) {} d
   | _ => none
 termination_by d => sizeOf d
 decreasing_by all_goals (simp_wf <;> omega)
@@ -374,10 +408,7 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       memberType ce (← ok (Ctyping.type_deref (← typeOf ce ρ a))) f
   | .QUESTION _ a b => do branchType (← typeOf ce ρ a) (← typeOf ce ρ b) a b
   | .CAST n (.SINGLE_INIT _) => typeName ρ n
-  | .CALL f _ => do
-      match Cop.classify_fun (← typeOf ce ρ f) with
-      | .fun_case_f _ t _ => some t
-      | _ => none
+  | .CALL f _ => do resultType (← typeOf ce ρ f)
   | _ => none
 termination_by e => sizeOf e
 decreasing_by all_goals (simp_wf <;> omega)
@@ -432,7 +463,7 @@ def Scope.tagFor (ρ : Scope) (su : Ctypes.struct_or_union) (x : String) : Optio
 
 /-- The fields that a list of declarators declares. Bit-fields and unnamed
     fields are not supported. -/
-def fieldNames (ρ : Scope) (t : Ty) (c : Bool) :
+def fieldNames (ρ : Scope) (t : Ty) (c : Quals) :
     List (Option name × Option expression) → Option Ctypes.members
   | [] => some []
   | (some (.Name x d [] _), none) :: ns => do

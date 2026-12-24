@@ -66,7 +66,7 @@ def hasCode (ge : genv) (T : Table) (c : Callee) (b : Block) : Bool :=
     | some f' => f' = g
     | none => false
   | .external name u, some (.External ef ts t cc) =>
-    ef = .EF_external name (signature_of_type ts t cc) &&
+    ef = extern name (signature_of_type ts t cc) &&
       T.names.type u = some (.Tfunction ts t cc)
   | _, _ => false
 
@@ -91,14 +91,14 @@ theorem hasCode_found {ge : genv} {T : Table} {c : Callee} {b : Block} (h : hasC
 def variantFits (T : Table) (Λ : Layout) (code : Block → Option Callee) (x : Variant) : Bool :=
   match (Λ.symbol x.base).bind code, (Λ.symbol x.id.stamp).bind code, x.fn with
   | some (.external name t), some (.external name' t'), .Tfunction us r _ =>
-    name = name' && us = x.args && T.names.type t' = some x.fn && T.global x.id.stamp = some x.atom &&
+    !special name && name = name' && us = x.args && T.names.type t' = some x.fn && T.global x.id.stamp = some x.atom &&
       match T.names.type t with
       | some (.Tfunction _ r' _) => r = r'
       | _ => false
   | _, _, _ => false
 
 theorem variantFits_inv {T : Table} {Λ : Layout} {code : Block → Option Callee} {x : Variant}
-    (h : variantFits T Λ code x) : ∃ b b' name t t' ts r cc cc', Λ.symbol x.base = some b ∧
+    (h : variantFits T Λ code x) : ∃ b b' name t t' ts r cc cc', special name = false ∧ Λ.symbol x.base = some b ∧
       code b = some (.external name t) ∧ T.names.type t = some (.Tfunction ts r cc) ∧
       Λ.symbol x.id.stamp = some b' ∧ code b' = some (.external name t') ∧
       T.names.type t' = some x.fn ∧ x.fn = .Tfunction x.args r cc' ∧
@@ -109,11 +109,11 @@ theorem variantFits_inv {T : Table} {Λ : Layout} {code : Block → Option Calle
   obtain ⟨b, hb, h₁⟩ := Option.bind_eq_some_iff.mp h₁
   obtain ⟨b', hb', h₂⟩ := Option.bind_eq_some_iff.mp h₂
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨rfl, rfl⟩, h₄⟩, h₅⟩, h⟩ := h
+  obtain ⟨⟨⟨⟨⟨hn, rfl⟩, rfl⟩, h₄⟩, h₅⟩, h⟩ := h
   split at h <;> try contradiction
   rename_i ts r' cc ht
   cases of_decide_eq_true h
-  exact ⟨b, b', name, t, t', ts, _, cc, cc', hb, h₁, ht, hb', h₂, h₄, h₃, h₅⟩
+  exact ⟨b, b', name, t, t', ts, _, cc, cc', by simpa using hn, hb, h₁, ht, hb', h₂, h₄, h₃, h₅⟩
 
 /-- The start of a unit: its names, places, functions and memory. -/
 abbrev Start := Cparser.CSemantics.Objects.Linked
@@ -343,14 +343,14 @@ theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
       have hmatch := List.find?_some hx
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hmatch
       obtain ⟨rfl, rfl⟩ := hmatch
-      obtain ⟨b, b', name, t, t', ts, r, cc, cc', h₁, h₂, h₃, h₄, h₅, h₆, h₇, h₈⟩ :=
+      obtain ⟨b, b', name, t, t', ts, r, cc, cc', h₀, h₁, h₂, h₃, h₄, h₅, h₆, h₇, h₈⟩ :=
         variantFits_inv (h.variants x (List.mem_of_find?_eq_some hx))
       dsimp only at h₁ h₂ h₄ h₅
       obtain ⟨c, hc, hback₁, _⟩ := hnamed h₁
       obtain ⟨c', hc', hback₂, hsym⟩ := hnamed h₄
       simp only [imageLayout, h₁, Option.bind_some, hc, Option.some.injEq] at hb₁
       subst hb₁
-      refine ⟨name, t, ts, r, cc, cc', x.id.stamp, t', c', ?_, h₃, ?_, ?_, h₆, h₇, hsym _ h₈⟩
+      refine ⟨name, t, ts, r, cc, cc', x.id.stamp, t', c', h₀, ?_, h₃, ?_, ?_, h₆, h₇, hsym _ h₈⟩
       · simp only [imageCode, hback₁, Option.bind_some, h₂]
       · simp only [imageLayout, h₄, Option.bind_some, hc']
       · simp only [imageCode, hback₂, Option.bind_some, h₅]

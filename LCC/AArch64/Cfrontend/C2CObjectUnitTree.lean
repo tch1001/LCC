@@ -16,12 +16,29 @@ namespace LCC.AArch64.Cfrontend.C2CProof.Objects
 open Cparser Csem Ctypes Csyntax AArch64.Cop
 open Cparser.CSemantics.Objects
 
+/-- An import for the calls of the declared function `base` in which the
+    arguments have the types `args`. -/
+structure Variant where
+  base : Nat
+  args : List Ctypes.type
+  /-- The name has a new stamp, but it is the same string. -/
+  id : C.ident
+  type : C.typ
+  atom : Ident
+  fn : Ctypes.type
+  /-- The convention of the declared function. -/
+  cc : CallingConvention
+
 /-- The atoms of a unit. Its objects and functions are known by stamp. -/
 structure Table where
   names : Names
   atom : String → Option Ident
   global : Nat → Option Ident
   literal : C.constant → Option Ident
+  variants : List Variant := []
+
+def Table.variant (T : Table) (i : Nat) (us : List Ctypes.type) : Option Variant :=
+  T.variants.find? fun x => x.base == i && x.args = us
 
 /-- Declared names with their stamps, atoms and types. -/
 abbrev Vars := List (Nat × Ident × Ctypes.type)
@@ -40,6 +57,15 @@ def Table.scope (T : Table) (vs : Vars) : Scope where
     | none => do visible vs (← T.global id.stamp)
   literal c := do visible vs (← T.literal c)
   label := T.atom
+  variant id us := match vs.lookup id.stamp with
+    | some _ => none
+    | none => do
+        let x ← T.variant id.stamp us
+        return (← visible vs x.atom, x.fn)
+
+/-- The mark of functions that get the address for their result. -/
+def convention (f : C.fundef) : CallingConvention :=
+  if f.fd_attrib.any structured then { cc_default with cc_structret := true } else cc_default
 
 /-- The conversion of a function without inner declarations and without
     structure parameters. -/
@@ -50,6 +76,6 @@ def trFun (T : Table) (f : C.fundef) : Option function := do
   guard ((xs ++ ys).map (·.2.1)).Nodup
   let r ← T.names.type f.fd_ret
   let s ← trS (T.scope (xs ++ ys)) f.fd_body
-  return ⟨r, cc_default, xs.map (·.2), ys.map (·.2), s⟩
+  return ⟨r, convention f, xs.map (·.2), ys.map (·.2), s⟩
 
 end LCC.AArch64.Cfrontend.C2CProof.Objects

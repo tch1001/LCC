@@ -34,11 +34,11 @@ theorem access_store {i r ch a} (h : access i = some (.store r ch,a)) :
 /-- The machine effect of the two access forms. -/
 theorem loadOp_exec {ch} (hc : Chunk ch) {d x next choice s} : (loadOp ch d x).exec next choice s =
     some { s with rip := next, regs := set s.regs d (got ch s.mem (x.eval s.regs).toNat) } := by
-  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 theorem storeOp_exec {ch} (hc : Chunk ch) {r x next choice s} : (storeOp ch x r).exec next choice s =
     some { s with rip := next, mem := write s.mem (x.eval s.regs).toNat (digits (width ch) (s.regs r).toNat) } := by
-  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 theorem exec_load_inv {ge ch m a rs d rs' m'} (h : exec_load ge ch m a rs (.IR d) = .Next rs' m') :
     ∃ v, Mem.loadv ch m (eval_addrmode64 ge a rs) = some v ∧
@@ -111,7 +111,7 @@ theorem Facts.assign {E : Env} {rs m s f k A e cs}
     Facts E (nextinstr_nf (Pregmap.set (.IR d) v rs)) m
       { s with rip := E.at f pc', regs := set s.regs (num d) x } f (k+1) pc' B e cs := by
   obtain ⟨b1,b2,b3,b4⟩ := hB
-  refine ⟨h.table,?_,?_,rfl,regs_nf (h.regs.set hv),clear_flags,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,
+  refine ⟨h.table,?_,?_,rfl,regs_nf (h.regs.set hv),clear_flags,fun r => h.floats r,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,
     ⟨?_,?_,?_,?_⟩,⟨?_,?_⟩,?_,?_,?_⟩
   · change Val.offset_ptr (rs .PC) _ = _
     rw [h.pc, next_index]
@@ -304,7 +304,7 @@ theorem written {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm ch
   have := good.fits.room
   have ha := stack_addr good.fits (k := (j : Int)) (n := width ch) (by omega) (by omega)
   rw [show ((E.w.top : Int) - (j : Int)).toNat = E.w.top - j by omega] at ha
-  refine ⟨?_,bounded.store hst,data.store good.fits hc hst hv ha (.inr (.inr good.fits.own)),?_,
+  refine ⟨?_,bounded.store hst,data.store good.fits good.fits.solid hc hst hv ha (.inr (.inr good.fits.own)),?_,
     fun e he => .store good.fits hst hc.chunk (digits_length ..) hd he⟩
   · have := mem.stack_store good.fits hc (k := (j : Int)) (by omega) (by omega) hv hst
     rwa [position_toNat good.fits hd] at this
@@ -345,6 +345,122 @@ theorem reload_any {m m' : LCC.Mem} {b : LCC.Block} {o : Ptrofs} {v : Val}
     exact hl
   · contradiction
 
+/-- A store of any value in the frame. B are the facts afterwards. -/
+theorem Facts.stack_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A B e cs}
+    {pc size : Nat} {op : Op} {ch v x m'} {o : Nat} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    (deep : E.Deep (.State rs m)) (hc : Chunk ch) (code : f.fetch pc = some ⟨size,op⟩) (choices : Nat → Flags)
+    (hop : op.exec (E.at f (pc+size)) (choices 0) s = some { s with
+      rip := E.at f (pc+size)
+      mem := write s.mem ((Address.mk (some rsp) none (o : Nat)).eval s.regs).toNat (digits (width ch) x.toNat) })
+    (hv : Rel E.w v x) (clear : A.Clear o (width ch))
+    (hst : Mem.storev ch m (eval_addrmode64 ge (.Addrmode (some .RSP) none (.inl (o : Nat))) rs) v = some m')
+    (hB : B.frame = A.frame ∧ B.kept = A.kept ∧ B.link = A.link ∧ B.plain = A.plain ∧ B.clean = A.clean)
+    (saved : ∀ q p, (q,p) ∈ B.saved → (q,p) ∈ A.saved ∨
+      (p = o ∧ ch = .Many64 ∧ x = cs.word q ∧ ∀ r, num r = q → v = cs.val r))
+    (slot : ∀ p, B.slot = some p → A.slot = some p ∨
+      (p = o ∧ ch = .Mint64 ∧ v = .Vptr E.w.stk (ofs ((e : Int) - 8))))
+    (spill : ∀ p ∈ B.spill, (p = o ∧ width ch = 8 ∧ Clean E.w v x) ∨
+      (p ∈ A.spill ∧ (o + width ch ≤ p ∨ p + 8 ≤ o ∨ Calls.small ch = true ∨ Clean E.w v x)))
+    (next : f.Reaches (k+1) B (pc+size)) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State (nextinstr_nf rs) m') t := by
+  obtain ⟨inside,csaved,cslot⟩ := clear
+  have hj : ((e + A.frame : Nat) : Int) - (o : Int) = ((e + A.frame - o : Nat) : Int) := by omega
+  rw [stack_address ge h.sp, hj] at hst
+  have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
+  have hd := h.backed good formed deep (by omega) hst
+  have hw := hc.width
+  have ha : ((Address.mk (some rsp) none o).eval s.regs).toNat = E.w.top - (e + A.frame - o) := by
+    have := machine_address h.regs (b := .RSP) (o := o) h.sp
+    change (Address.mk (some rsp) none o).eval s.regs = _ at this
+    rw [this, hj, position_toNat good.fits hd]
+  obtain ⟨w1,w2,w3,w4,w5⟩ := written good h.mem h.bounded h.data h.outside hc (by omega) hd hv hst
+  have hAbove := w5 e (by omega)
+  have go := run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq hop
+  simp only [ha] at go
+  have room := good.fits.room
+  have lim := good.fits.limit
+  have hz := hc.chunk
+  obtain ⟨b1,b2,b3,b4,b5⟩ := hB
+  refine ⟨_,go,Facts.arrive (e := e) (cs := cs) ?_ next⟩
+  refine ⟨h.table,?_,by rw [b1]; exact h.sp,rfl,regs_nf h.regs,clear_flags,floats_nf h.floats,w1,w2,w3,w4,
+    h.stack.above good hAbove h.low,h.low,⟨?_,?_,?_,?_⟩,b2 ▸ h.kept,b3 ▸ h.link,b4 ▸ h.plain,b5 ▸ h.clean⟩
+  · change Val.offset_ptr (rs .PC) _ = _
+    rw [h.pc, next_index]
+  · intro q p hq
+    rw [b1]
+    rcases saved q p hq with hq | ⟨rfl,rfl,hx,_⟩
+    · obtain ⟨hd',hv⟩ := h.frame.saved q p hq
+      have := csaved _ hq
+      have := formed.1 _ hq
+      refine ⟨hd',?_⟩
+      rw [read_other (by rw [digits_length]; dsimp only at *; omega), hv]
+    · refine ⟨hd,?_⟩
+      change BitVec.ofNat 64 (read (write s.mem _ (digits 8 x.toNat)) _ 8) = _
+      rw [read_write, hx]
+  · intro q p hq
+    rw [b1]
+    rcases saved _ p hq with hq | ⟨rfl,rfl,_,hx⟩
+    · have := csaved _ hq
+      have := formed.1 _ hq
+      dsimp only at *
+      have hl := h.frame.value q p hq
+      have := (h.bounded.coordinate (loadv_inv hl).1 (by omega) (by omega)).1
+      have := many64_size
+      exact slot_other hst (by omega) (by omega) (by omega) (by omega) (by omega) hl
+    · rw [← hx q rfl]
+      exact reload_any hst
+  · intro p hp
+    rw [b1]
+    rcases slot p hp with hp | ⟨rfl,rfl,rfl⟩
+    · have := cslot p hp
+      have := formed.2.1 p hp
+      have := mint64_size
+      have := (h.bounded.coordinate (loadv_inv (h.frame.slot p hp)).1 (by omega) (by omega)).1
+      exact slot_other hst (by omega) (by omega) (by omega) (by omega) (by omega) (h.frame.slot p hp)
+    · exact reload hst
+  · obtain ⟨_,new,cold,_⟩ := storev_inv hst
+    have hc' := (h.bounded.coordinate (storev_inv hst).1 (by omega) (by omega)).1
+    have hu : POfs.unsigned (ofs ((e + A.frame - o : Nat) : Int)) = outer - ((e + A.frame - o : Nat) : Int) :=
+      ofs_unsigned hc' (by omega)
+    rw [hu] at new cold
+    have len : (encode_val ch v).length = width ch := by rw [encode_val_length, hc.size]
+    -- A cell is either written now, with a clean one, or it was clean before.
+    have cell' : ∀ p, p + 8 ≤ A.frame → e + A.frame - p ≤ E.w.depth → (∀ i : Nat, i < 8 →
+          CleanCell E.w (cell m E.w.stk (outer - ((e + A.frame - p : Nat) : Int) + i))
+            (s.mem (E.w.top - (e + A.frame - p) + i)) ∨ (p = o ∧ width ch = 8)) →
+        (o + width ch ≤ p ∨ p + 8 ≤ o ∨ Calls.small ch = true ∨ Clean E.w v x) →
+        e + A.frame - p ≤ E.w.depth ∧
+        ∀ i : Nat, i < 8 → CleanCell E.w (cell m' E.w.stk (outer - ((e + A.frame - p : Nat) : Int) + i))
+          (write s.mem (E.w.top - (e + A.frame - o)) (digits (width ch) x.toNat)
+            (E.w.top - (e + A.frame - p) + i)) := by
+      intro p hp hdp hclean hcase
+      refine ⟨hdp,fun i hi => ?_⟩
+      by_cases hin : o ≤ p + i ∧ p + i < o + width ch
+      · have hk := List.getElem?_eq_getElem (l := encode_val ch v) (i := p + i - o) (by omega)
+        have := new (p+i-o) _ hk
+        rw [show outer - ((e + A.frame - p : Nat) : Int) + (i : Int) =
+          outer - ((e + A.frame - o : Nat) : Int) + ((p + i - o : Nat) : Int) by omega, this,
+          show E.w.top - (e + A.frame - p) + i = E.w.top - (e + A.frame - o) + (p + i - o) by omega,
+          write_get (by rw [digits_length]; omega)]
+        have hd' := List.getElem?_eq_getElem (l := digits (width ch) x.toNat) (i := p + i - o)
+          (by rw [digits_length]; omega)
+        rw [digits_get (by omega)] at hd'
+        rw [← Option.some.inj hd']
+        refine clean_cells hc hv ?_ hk
+        rcases hcase with hx | hx | hx
+        · omega
+        · omega
+        · exact hx
+      · rw [cold _ _ (.inr (by rw [hz]; omega)), write_other (by rw [digits_length]; omega)]
+        rcases hclean i hi with hx | ⟨rfl,hx⟩
+        · exact hx
+        · omega
+    intro p hp
+    rw [b1]
+    rcases spill p hp with ⟨rfl,hw8,hx⟩ | ⟨hp,hx⟩
+    · exact cell' p (by omega) hd (fun i _ => .inr ⟨rfl,hw8⟩) (.inr (.inr (.inr hx)))
+    · exact cell' p (formed.2.2.2.2.1 p hp) (h.frame.spill p hp).1 (fun i hi => .inl ((h.frame.spill p hp).2 i hi)) hx
+
 theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {i r ch rs' m'} {o : Nat} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (deep : E.Deep (.State rs m))
@@ -357,144 +473,40 @@ theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
   obtain ⟨hc,hex⟩ := access_store form
   rw [hex] at hx
   obtain ⟨hst,rfl⟩ := exec_store_inv hx
-  obtain ⟨inside,csaved,cslot⟩ := clear
-  have hj : ((e + A.frame : Nat) : Int) - (o : Int) = ((e + A.frame - o : Nat) : Int) := by omega
-  rw [stack_address ge h.sp, hj] at hst
-  have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
-  have hd := h.backed good formed deep (by omega) hst
-  have hw := hc.width
-  have ha : ((Address.mk (some rsp) none o).eval s.regs).toNat = E.w.top - (e + A.frame - o) := by
-    have := machine_address h.regs (b := .RSP) (o := o) h.sp
-    change (Address.mk (some rsp) none o).eval s.regs = _ at this
-    rw [this, hj, position_toNat good.fits hd]
-  obtain ⟨w1,w2,w3,w4,w5⟩ := written good h.mem h.bounded h.data h.outside hc (by omega) hd (h.regs r) hst
-  have hAbove := w5 e (by omega)
-  have go := run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq (storeOp_exec hc)
-  simp only [ha] at go
-  have room := good.fits.room
-  have lim := good.fits.limit
-  have hz := hc.chunk
-  refine ⟨_,go,Facts.arrive (e := e) (cs := cs) ?_ next⟩
-  refine ⟨h.table,?_,h.sp,rfl,regs_nf h.regs,clear_flags,w1,w2,w3,w4,h.stack.above good hAbove h.low,h.low,
-    ⟨?_,?_,?_,?_⟩,h.kept,h.link,h.plain,h.clean⟩
-  · change Val.offset_ptr (rs .PC) _ = _
-    rw [h.pc, next_index]
-  · have old : ∀ q p, (q,p) ∈ A.saved → e + A.frame - p ≤ E.w.depth ∧
-        BitVec.ofNat 64 (read (write s.mem (E.w.top - (e + A.frame - o))
-          (digits (width ch) (s.regs (num r)).toNat)) (E.w.top - (e + A.frame - p)) 8) = cs.word q := by
-      intro q p hq
-      obtain ⟨hd',hv⟩ := h.frame.saved q p hq
-      have := csaved _ hq
-      have := formed.1 _ hq
-      refine ⟨hd',?_⟩
-      rw [read_other (by rw [digits_length]; dsimp only at *; omega), hv]
-    intro q p hq
+  refine h.stack_store (B := A.stored ch r o) good formed deep hc code choices (storeOp_exec hc) (h.regs r) clear hst
+    ⟨rfl,rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ next
+  · intro q p hq
     change (q,p) ∈ (if _ then _ else _) at hq
     split at hq
     · next hs =>
       rcases List.mem_cons.mp hq with e' | hq
       · cases e'
-        refine ⟨hd,?_⟩
-        rw [hs.1]
-        change BitVec.ofNat 64 (read (write s.mem (E.w.top - (e + A.frame - o))
-          (digits 8 (s.regs (num r)).toNat)) (E.w.top - (e + A.frame - o)) 8) = _
-        rw [read_write]
-        exact h.kept.1 _ hs.2
-      · exact old q p hq
-    · exact old q p hq
-  · have old : ∀ (q : Ireg) p, (num q,p) ∈ A.saved →
-        Mem.loadv .Many64 m' (.Vptr E.w.stk (ofs ((e + A.frame - p : Nat) : Int))) = some (cs.val q) := by
-      intro q p hq
-      have := csaved _ hq
-      have := formed.1 _ hq
-      dsimp only at *
-      have hl := h.frame.value q p hq
-      have := (h.bounded.coordinate (loadv_inv hl).1 (by omega) (by omega)).1
-      have := many64_size
-      exact slot_other hst (by omega) (by omega) (by omega) (by omega) (by omega) hl
-    intro q p hq
-    change (num q,p) ∈ (if _ then _ else _) at hq
-    split at hq
-    · next hs =>
-      rcases List.mem_cons.mp hq with e' | hq
-      · obtain ⟨e1,e2⟩ := Prod.mk.inj e'
-        obtain rfl := num_inj e1
-        subst e2
-        obtain ⟨rfl,hk⟩ := hs
-        rw [← h.kept.2 _ hk]
-        exact reload_any hst
-      · exact old q p hq
-    · exact old q p hq
+        exact .inr ⟨rfl,hs.1,h.kept.1 _ hs.2,fun r' e => by rw [num_inj e]; exact h.kept.2 _ hs.2⟩
+      · exact .inl hq
+    · exact .inl hq
   · intro p hp
     change (if _ then _ else _) = some p at hp
     split at hp
     · next hs =>
       cases hp
       obtain ⟨rfl,rfl,hl,_⟩ := hs
-      rw [h.link hl] at hst
-      exact reload hst
-    · have := cslot p hp
-      have := formed.2.1 p hp
-      have := mint64_size
-      have := (h.bounded.coordinate (loadv_inv (h.frame.slot p hp)).1 (by omega) (by omega)).1
-      change Mem.loadv .Mint64 m' (.Vptr E.w.stk (ofs ((e + A.frame - p : Nat) : Int))) = _
-      exact slot_other hst (by omega) (by omega) (by omega) (by omega) (by omega) (h.frame.slot p hp)
-  · obtain ⟨_,new,cold,_⟩ := storev_inv hst
-    have hc' := (h.bounded.coordinate (storev_inv hst).1 (by omega) (by omega)).1
-    have hu : POfs.unsigned (ofs ((e + A.frame - o : Nat) : Int)) = outer - ((e + A.frame - o : Nat) : Int) :=
-      ofs_unsigned hc' (by omega)
-    rw [hu] at new cold
-    have len : (encode_val ch (rs (.IR r))).length = width ch := by rw [encode_val_length, hc.size]
-    -- A cell is either written now, with a clean one, or it was clean before.
-    have cell' : ∀ p, p + 8 ≤ A.frame → e + A.frame - p ≤ E.w.depth → (∀ i : Nat, i < 8 →
-          CleanCell E.w (cell m E.w.stk (outer - ((e + A.frame - p : Nat) : Int) + i))
-            (s.mem (E.w.top - (e + A.frame - p) + i)) ∨ (p = o ∧ width ch = 8)) →
-        (o + width ch ≤ p ∨ p + 8 ≤ o ∨ Calls.small ch = true ∨ Clean E.w (rs (.IR r)) (s.regs (num r))) →
-        e + A.frame - p ≤ E.w.depth ∧
-        ∀ i : Nat, i < 8 → CleanCell E.w (cell m' E.w.stk (outer - ((e + A.frame - p : Nat) : Int) + i))
-          (write s.mem (E.w.top - (e + A.frame - o)) (digits (width ch) (s.regs (num r)).toNat)
-            (E.w.top - (e + A.frame - p) + i)) := by
-      intro p hp hdp hclean hcase
-      refine ⟨hdp,fun i hi => ?_⟩
-      by_cases hin : o ≤ p + i ∧ p + i < o + width ch
-      · have hk := List.getElem?_eq_getElem (l := encode_val ch (rs (.IR r))) (i := p + i - o) (by omega)
-        have := new (p+i-o) _ hk
-        rw [show outer - ((e + A.frame - p : Nat) : Int) + (i : Int) =
-          outer - ((e + A.frame - o : Nat) : Int) + ((p + i - o : Nat) : Int) by omega, this,
-          show E.w.top - (e + A.frame - p) + i = E.w.top - (e + A.frame - o) + (p + i - o) by omega,
-          write_get (by rw [digits_length]; omega)]
-        have hd' := List.getElem?_eq_getElem (l := digits (width ch) (s.regs (num r)).toNat) (i := p + i - o)
-          (by rw [digits_length]; omega)
-        rw [digits_get (by omega)] at hd'
-        rw [← Option.some.inj hd']
-        refine clean_cells hc (h.regs r) ?_ hk
-        rcases hcase with hx | hx | hx
-        · omega
-        · omega
-        · exact hx
-      · rw [cold _ _ (.inr (by rw [hz]; omega)), write_other (by rw [digits_length]; omega)]
-        rcases hclean i hi with hx | ⟨rfl,hx⟩
-        · exact hx
-        · omega
-    have before : ∀ p ∈ A.spill, (o + width ch ≤ p ∨ p + 8 ≤ o ∨ Calls.small ch = true ∨
-        Clean E.w (rs (.IR r)) (s.regs (num r))) → _ := fun p hp =>
-      cell' p (formed.2.2.2.2.1 p hp) (h.frame.spill p hp).1 fun i hi => .inl ((h.frame.spill p hp).2 i hi)
-    intro p hp
+      exact .inr ⟨rfl,rfl,h.link hl⟩
+    · exact .inl hp
+  · intro p hp
     change p ∈ (if _ then _ else if _ then _ else _) at hp
     split at hp
-    · next hs => exact before p hp (.inr (.inr (.inl hs)))
+    · next hs => exact .inr ⟨hp,.inr (.inr (.inl hs))⟩
     · next hs =>
       split at hp
       · next hr =>
         have hv := h.clean r hr
         rcases List.mem_cons.mp hp with rfl | hp
-        · have hw8 : width ch = 8 := by
-            rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | rfl | exact absurd rfl hs
-          exact cell' p (by omega) hd (fun i _ => .inr ⟨rfl,hw8⟩) (.inr (.inr (.inr hv)))
-        · exact before p hp (.inr (.inr (.inr hv)))
+        · refine .inl ⟨rfl,?_,hv⟩
+          rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | rfl | exact absurd rfl hs
+        · exact .inr ⟨hp,.inr (.inr (.inr hv))⟩
       · obtain ⟨hp,hn⟩ := List.mem_filter.mp hp
         have hn := of_decide_eq_true hn
-        exact before p hp (by omega)
+        exact .inr ⟨hp,by have := hc.width; omega⟩
 
 /-! ## Variables -/
 
@@ -551,24 +563,24 @@ theorem Facts.data_load {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e
 
 /-- A store through a clean address. -/
 theorem Facts.data_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
-    {pc size : Nat} {r : Ireg} {ch : MemoryChunk} {a : Val} {x : Word} {op : Op} {m' : LCC.Mem}
+    {pc size : Nat} {ch : MemoryChunk} {a v : Val} {x y : Word} {op : Op} {m' : LCC.Mem}
     (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (hc : Chunk ch)
     (code : f.fetch pc = some ⟨size,op⟩) (choices : Nat → Flags)
     (hop : op.exec (E.at f (pc+size)) (choices 0) s = some { s with
       rip := E.at f (pc+size)
-      mem := write s.mem x.toNat (digits (width ch) (s.regs (num r)).toNat) })
-    (ha : Rel E.w a x) (hcl : Known E.w a) (hst : Mem.storev ch m a (rs (.IR r)) = some m')
-    (source : Calls.small ch = true ∨ Clean E.w (rs (.IR r)) (s.regs (num r))) (next : f.Reaches (k+1) A (pc+size)) :
+      mem := write s.mem x.toNat (digits (width ch) y.toNat) })
+    (ha : Rel E.w a x) (hcl : Known E.w a) (hv : Rel E.w v y) (hst : Mem.storev ch m a v = some m')
+    (source : Calls.small ch = true ∨ Clean E.w v y) (next : f.Reaches (k+1) A (pc+size)) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State (nextinstr_nf rs) m') t := by
   obtain ⟨b,o,rfl,hp⟩ := known_target h.data hcl hst
-  obtain ⟨w1,w2,hb,a,n,hpl,lo,hi⟩ := h.data.write good.fits h.mem hc hp ha (h.regs r) source hst
+  obtain ⟨w1,w2,hb,a,n,hpl,lo,hi⟩ := h.data.write good.fits h.mem hc hp ha hv source hst
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
-  obtain ⟨above,fr⟩ := Above.data (mm := s.mem) (xs := digits (width ch) (s.regs (num r)).toNat) good.fits hst hb hpl
+  obtain ⟨above,fr⟩ := Above.data (mm := s.mem) (xs := digits (width ch) y.toNat) good.fits hst hb hpl
     lo hi (digits_length ..)
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq hop,
     Facts.arrive (e := e) (cs := cs) ?_ next⟩
-  refine ⟨h.table,?_,h.sp,rfl,regs_nf h.regs,clear_flags,w1,h.bounded.store hst,w2,?_,
+  refine ⟨h.table,?_,h.sp,rfl,regs_nf h.regs,clear_flags,floats_nf h.floats,w1,h.bounded.store hst,w2,?_,
     h.stack.above good (above e h.low) h.low,h.low,fr formed h.frame,h.kept,h.link,h.plain,h.clean⟩
   · change Val.offset_ptr (rs .PC) _ = _
     rw [h.pc, next_index]

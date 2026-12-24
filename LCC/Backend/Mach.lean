@@ -263,9 +263,35 @@ inductive State : Type where
   | Callstate (stack : List Stackframe) (f : Block) (rs : regset) (m : Mem)
   | Returnstate (stack : List Stackframe) (rs : regset) (m : Mem)
 
+/-- The stack pointer at program entry, which the first frame saves as its
+    back link. CompCert fixes it to the null pointer, and so does the default
+    instance. A machine whose frames all live in one stack block cannot, since
+    a real stack pointer is not null. It uses an undefined value instead.
+
+    `saved size ra` is what a frame of `size` bytes keeps in its slot for the
+    return address `ra`. CompCert puts `ra` there, and so does the default
+    instance. On a machine that pads frames the call instruction may have
+    stored the return address outside the frame, and then the slot of the
+    frame is unused.
+
+    With `blind`, a call of an external function must also be defined in every
+    memory which differs only in the return addresses of the callers. The
+    default instance does not ask for this. -/
+class Origin where
+  sp : Val
+  sp_type : Val.has_type sp Tptr
+  saved : Int → Val → Val
+  saved_type : ∀ size v, Val.has_type v Tptr → Val.has_type (saved size v) Tptr
+  blind : Prop
+
+@[reducible] instance (priority := low) Origin.null : Origin :=
+  ⟨Vnullptr, Val.Vnullptr_has_type, fun _ v => v, fun _ _ h => h, False⟩
+
+@[simp] theorem Origin.null_sp : @Origin.sp Origin.null = Vnullptr := rfl
+
 /-- `Mach.parent_sp`. -/
-def parent_sp : List Stackframe → Val
-  | [] => Vnullptr
+def parent_sp [Origin] : List Stackframe → Val
+  | [] => Origin.sp
   | .Stackframe _ sp _ _ :: _ => sp
 
 /-- `Mach.parent_ra`. -/
@@ -273,10 +299,16 @@ def parent_ra : List Stackframe → Val
   | [] => Vnullptr
   | .Stackframe _ _ ra _ :: _ => ra
 
+/-- The frames in `s` have the byte `x` of `b` in a slot for a return address. -/
+def return_slot (ge : genv) (s : List Stackframe) (b : Block) (x : Int) : Prop :=
+  ∃ fb f ra c, .Stackframe fb (.Vptr b POfs.zero) ra c ∈ s ∧
+    Genv.find_funct_ptr ge fb = some (.Internal f) ∧
+    POfs.unsigned f.fn_retaddr_ofs ≤ x ∧ x < POfs.unsigned f.fn_retaddr_ofs + size_chunk Mptr
+
 /-! ## Small-step semantics -/
 
 /-- `Mach.step`. -/
-inductive Step [ExternalCalls]
+inductive Step [ExternalCalls] [Origin]
     (return_address_offset : Function → code → Ptrofs → Prop)
     (ge : genv) : State → Trace → State → Prop where
   | exec_Mlabel (s f sp lbl c rs m) :
@@ -337,7 +369,7 @@ inductive Step [ExternalCalls]
       (hlink : load_stack m (.Vptr stackBlock stackOfs) Tptr f.fn_link_ofs =
         some (parent_sp s))
       (hretaddr : load_stack m (.Vptr stackBlock stackOfs) Tptr
-        f.fn_retaddr_ofs = some (parent_ra s))
+        f.fn_retaddr_ofs = some (Origin.saved f.fn_stacksize (parent_ra s)))
       (hfree : Mem.free m stackBlock 0 f.fn_stacksize = some m') :
       Step return_address_offset ge
         (.State s fb (.Vptr stackBlock stackOfs)
@@ -385,7 +417,7 @@ inductive Step [ExternalCalls]
       (hlink : load_stack m (.Vptr stackBlock stackOfs) Tptr f.fn_link_ofs =
         some (parent_sp s))
       (hretaddr : load_stack m (.Vptr stackBlock stackOfs) Tptr
-        f.fn_retaddr_ofs = some (parent_ra s))
+        f.fn_retaddr_ofs = some (Origin.saved f.fn_stacksize (parent_ra s)))
       (hfree : Mem.free m stackBlock 0 f.fn_stacksize = some m') :
       Step return_address_offset ge
         (.State s fb (.Vptr stackBlock stackOfs) (.Mreturn :: c) rs m) E0
@@ -396,7 +428,7 @@ inductive Step [ExternalCalls]
       (hlink : store_stack m₁ (.Vptr stackBlock POfs.zero) Tptr
         f.fn_link_ofs (parent_sp s) = some m₂)
       (hretaddr : store_stack m₂ (.Vptr stackBlock POfs.zero) Tptr
-        f.fn_retaddr_ofs (parent_ra s) = some m₃)
+        f.fn_retaddr_ofs (Origin.saved f.fn_stacksize (parent_ra s)) = some m₃)
       (hrs : rs' = undef_regs destroyed_at_function_entry rs) :
       Step return_address_offset ge (.Callstate s fb rs m) E0
         (.State s fb (.Vptr stackBlock POfs.zero) f.fn_code rs' m₃)
@@ -404,6 +436,8 @@ inductive Step [ExternalCalls]
       (hfun : Genv.find_funct_ptr ge fb = some (.External ef))
       (hargs : extcall_arguments rs m (parent_sp s) (ef_sig ef) args)
       (hext : external_call ef (Genv.to_senv ge) args m t result m')
+      (hblind : Origin.blind → ∀ m₀, Mem.unchanged_on (fun b x => ¬return_slot ge s b x) m m₀ →
+        ∃ result₀ m₀', external_call ef (Genv.to_senv ge) args m₀ t result₀ m₀')
       (hrs : rs' = set_pair (loc_result (ef_sig ef)) result
         (undef_caller_save_regs rs)) :
       Step return_address_offset ge (.Callstate s fb rs m) t
@@ -430,7 +464,7 @@ inductive FinalState : State → Int32 → Prop where
       FinalState (.Returnstate [] rs m) retcode
 
 /-- `Mach.semantics`. -/
-def semantics [ExternalCalls]
+def semantics [ExternalCalls] [Origin]
     (return_address_offset : Function → code → Ptrofs → Prop)
     (p : program) : Smallstep.Semantics :=
   Smallstep.Semantics.ofGenv (Step return_address_offset)
@@ -549,7 +583,7 @@ private theorem wf_pop_frame
         hcode htail
 
 /-- `Mach.wf_step`. -/
-theorem wf_step [ExternalCalls]
+theorem wf_step [ExternalCalls] [Origin]
     (return_address_offset : Function → code → Ptrofs → Prop)
     (ge : genv) {S₁ S₂ : State} {t : Trace}
     (hstep : Step return_address_offset ge S₁ t S₂)

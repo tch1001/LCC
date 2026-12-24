@@ -27,6 +27,9 @@ structure Scope where
   name : C.ident → Ctypes.type → Option Ident
   literal : C.constant → Option Ident
   label : String → Option Ident
+  /-- The import of a function with variable arguments, for these types of all
+      arguments, and its type. -/
+  variant : C.ident → List Ctypes.type → Option (Ident × Ctypes.type) := fun _ _ => none
 
 /-- The converter distinguishes places from values. -/
 inductive Side where
@@ -85,6 +88,25 @@ def exact (t : Ctypes.type) (n : Nat) : Bool :=
   | .fun_case_f ts _ _ => n == ts.length
   | .fun_default => false
 
+/-- The types of all arguments. Those after the parameters are promoted. -/
+def argTypes (N : Names) (t : Ctypes.type) (args : List C.exp) : Option (List Ctypes.type) :=
+  match t with
+  | .Tfunction ts _ cc =>
+      if cc.cc_vararg.isSome then do
+        return ts ++ (← (args.drop ts.length).mapM fun e => (N.type e.etyp).map default_argument_conversion)
+      else none
+  | _ => none
+
+/-- The function part of a call. With arguments beyond the parameters it
+    is an import that has a parameter for each of them. -/
+def trCallee (K : Scope) (f : C.exp) (x : Side) (args : List C.exp) : Option expr :=
+  if exact (typeof x.value) args.length then some x.value
+  else match f with
+  | .mk (.EVar id) _ => do
+      let (a, u) ← K.variant id (← argTypes K.names (typeof x.value) args)
+      return .Evalof (.Evar a u) u
+  | _ => none
+
 mutual
 /-- The conversion of an expression. -/
 def tr (K : Scope) : C.exp → Option Side
@@ -113,8 +135,7 @@ def tr (K : Scope) : C.exp → Option Side
       (Side.right (.Ecast (← tr K a).value (← K.names.type u))).at (← K.names.type ty)
   | .mk (.ECall f args) ty => do
       let x ← tr K f
-      guard (exact (typeof x.value) args.length)
-      return .right (.Ecall x.value (← trArgs K args) (← K.names.type ty))
+      return .right (.Ecall (← trCallee K f x args) (← trArgs K args) (← K.names.type ty))
   | .mk (.ECompound ..) _ => none
 
 def trArgs (K : Scope) : List C.exp → Option exprlist

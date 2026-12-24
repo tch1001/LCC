@@ -2,7 +2,8 @@
    functions which the static certificate has to reject. -/
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image
-
+import LCC.X86.Binary.Calls.ImageExternal
+import LCC.X86.AsmexpandProof.Library
 open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 
 #print axioms decode_append
@@ -36,7 +37,13 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms checkImageRun_sound
 #print axioms checkImageRun_terminates
 #print axioms checkImageRun_inhabited
-
+#print axioms External.terminates
+#print axioms checkImage_answers
+#print axioms checkImageWith_sound
+#print axioms checkImageWith_terminates
+#print axioms checkImageWith_inhabited
+#print axioms Answers.unique
+#print axioms AsmexpandProof.Open.meaning_iff
 /-! ## Decoder -/
 
 private def dec (bs : Bytes) := decode.run bs
@@ -74,7 +81,7 @@ private def dec (bs : Bytes) := decode.run bs
 
 private def state (code : Bytes) (regs : List (Reg × Word) := []) : Calls.State :=
   ⟨0x1000,fun r => (regs.lookup r).getD (if r = 4 then 0x8000 else 0),fun _ => false,
-    write (fun _ => 0) 0x1000 code⟩
+    write (fun _ => 0) 0x1000 code,fun _ => 0⟩
 private def one (code : Bytes) (regs : List (Reg × Word) := []) := step (fun _ => true) (state code regs)
 
 -- CALL pushes the next address below the old RSP and RET pops it.
@@ -110,9 +117,9 @@ private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (giv
   let bytes := code.flatMap Prod.snd
   let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
   let asm := code.map Prod.fst
-  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm),false,[]⟩
+  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm),false,[],[]⟩
 /-- One variable of 16 bytes. -/
-private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,[.Init_space 16],plain (List.replicate 16 0)⟩
+private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,[.Init_space 16],plain (List.replicate 16 0),false⟩
 private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
   let g := make code args given
   closed [g] && g.sound [g] [v]
@@ -213,8 +220,22 @@ private def reload : Asm.Instruction × Bytes := (.Pmovq_rm .RCX (sp 0),[0x48,0x
 #guard !accepted [enter,(address.1,[0x48,0x8d,0x0d,0xf5,0x0f,0,0]),spill,
   (.Pmovq_mr (sp 0) .RDX,[0x48,0x89,0x14,0x24]),reload,put,leave,ret]
 
-/-! ## Conditions on the run -/
+/-! ## Merged constants
 
+"bc" and the end of "abc", at common addresses. -/
+
+private def text (n : Nat) (a : Nat) (bs : Bytes) (shared : Bool := true) : Var :=
+  ⟨.ofNat n,.ofNat n,a,bs.map fun b => .Init_int8 (BitVec.ofNat 32 b),plain bs,shared⟩
+private def abc := text 1 0x2000 [97,98,99,0]
+private def bc := text 2 0x2001 [98,99,0]
+#guard abc.meets bc && bc.meets abc
+#guard !abc.meets (text 2 0x2002 [98,99,0])
+#guard !abc.meets (text 2 0x2001 [98,100,0])
+#guard parted [abc,bc] (.Vptr abc.block 0) (.Vptr abc.block 1)
+#guard !parted [abc,bc] (.Vptr abc.block 1) (.Vptr bc.block 0)
+#guard parted [abc,bc,text 3 0x3000 [0] false] (.Vptr abc.block 1) (.Vptr (.ofNat 3) 0)
+
+/-! ## Conditions on the run -/
 private def local_ : Asm.Instruction × Bytes := (.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24])
 -- Through a pointer to a local variable, and through an unknown one.
 #guard conditional [enter,local_,put,leave,ret]
@@ -235,7 +256,7 @@ above: RSP at offset 96 with data in [104,112), called from a frame of 16
 bytes at offset 120 with data in [128,136). -/
 
 private def inner : Abs := { Abs.entry [] with frame := 16, area := (8,16) }
-private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],false,[⟨.Pret,some inner,0,[0],false⟩],false,[]⟩
+private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],false,[⟨.Pret,some inner,0,[0],false⟩],false,[],[]⟩
 private def stackMemory : Option LCC.Mem := do
   let (m,b) := Mem.alloc Mem.empty 0 200
   Mem.storev .Mint64 m (.Vptr b (BitVec.ofNat 64 112)) (.Vptr caller'.block 0)

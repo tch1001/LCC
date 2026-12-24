@@ -75,6 +75,20 @@ theorem evalCall_le {φ ψ : Oracle} (h : OracleLe φ ψ) {t : Ty} {f f' : Optio
     | exact hs _ _
     | exact h _ _ _ _
 
+theorem fill_le {φ ψ : Oracle} (h : OracleLe φ ψ) {t s : Ty} {f f' : Option (Out Item)}
+    {a a' : Mem → List Ty → Option (Out (List Val))} (hf : Le f f')
+    (ha : ∀ m ts, Le (a m ts) (a' m ts)) :
+    Le (CSemantics.Objects.Temp.fill K φ t s f a) (CSemantics.Objects.Temp.fill K ψ t s f' a') := by
+  unfold CSemantics.Objects.Temp.fill
+  compare
+  all_goals first
+    | exact ha _ _
+    | exact h _ _ _ _
+
+theorem content_le {t : Ty} {r r' : Option (Out Block)} (h : Le r r') :
+    Le (CSemantics.Objects.Temp.content K t r) (CSemantics.Objects.Temp.content K t r') :=
+  h.bind fun _ => .refl _
+
 theorem orNull_le {n m} {r r' : Option (Out Item)} (h : Le r r') :
     Le (orNull K n m r) (orNull K n m r') := by
   unfold orNull; split <;> compare
@@ -85,12 +99,33 @@ end
 /-- The same activation with other calls. -/
 def Ctx.with (Γ : Ctx) (φ : Oracle) : Ctx := { Γ with call := φ }
 
+theorem Ctx.with_result (Γ : Ctx) (φ : Oracle) (t : Ty) : (Γ.with φ).result t = Γ.result t := rfl
+
+theorem confine_le {α} (Γ : Ctx) (φ ψ : Oracle) {r r' : Option (Out α)} (h : Le r r') :
+    Le ((Γ.with φ).confine r) ((Γ.with ψ).confine r') := by
+  change Le (Γ.confine r) (Γ.confine r')
+  unfold Ctx.confine
+  split
+  · cases r with
+    | none => exact .none _
+    | some o => cases h _ rfl; exact .refl _
+  · exact h
+
+theorem enclose_le (Γ : Ctx) (φ ψ : Oracle) {r r' : Option (Out Flow)} (h : Le r r') :
+    Le ((Γ.with φ).enclose r) ((Γ.with ψ).enclose r') := by
+  change Le (Γ.enclose r) (Γ.enclose r')
+  unfold Ctx.enclose
+  split
+  · exact h.bind fun _ => .refl _
+  · exact h
+
 variable {φ ψ : Oracle} {Γ : Ctx}
 
 mutual
 theorem eval_le (h : OracleLe φ ψ) (ρ : Scope) (e : expression) (m : Mem) :
     Le (eval (Γ.with φ) ρ m e) (eval (Γ.with ψ) ρ m e) := by
   rw [eval.eq_def, eval.eq_def (Γ.with ψ)]
+  simp only [Ctx.with_result]
   dsimp only [Ctx.with, Ctx.object]
   split
   all_goals compare
@@ -106,6 +141,7 @@ theorem eval_le (h : OracleLe φ ψ) (ρ : Scope) (e : expression) (m : Mem) :
         fun _ => orNull_le (eval_le h _ _ _)
     | exact converted_le (eval_le h _ _ _)
     | exact evalCall_le h (eval_le h _ _ _) fun _ _ => evalArgs_le h _ _ _ _
+    | exact content_le (fill_le h (eval_le h _ _ _) fun _ _ => evalArgs_le h _ _ _ _)
 termination_by sizeOf e
 decreasing_by all_goals (subst_vars; simp_wf; omega)
 
@@ -139,6 +175,11 @@ theorem test_le (h : OracleLe φ ψ) (ρ : Scope) (e : Option expression) (m : M
   split
   · exact .refl _
   · exact (value_le h _ _ _).bind fun _ => .refl _
+
+theorem deliver_le (h : OracleLe φ ψ) (ρ : Scope) (t : Ty) (e : expression) (m : Mem) :
+    Le (deliver (Γ.with φ) ρ t m e) (deliver (Γ.with ψ) ρ t m e) :=
+  Le.bind (.refl (typeOf Γ.env ρ e)) fun _ =>
+    rvalue_le (evalBinary_le (.refl _) fun _ => eval_le h _ _ _)
 
 theorem action_le (h : OracleLe φ ψ) (ρ : Scope) (e : Option expression) (m : Mem) :
     Le (action (Γ.with φ) ρ m e) (action (Γ.with ψ) ρ m e) := by
@@ -216,17 +257,28 @@ theorem run_le (h : OracleLe φ ψ) {n k : Nat} (le : n ≤ k) (R : Ty) (s : sta
   all_goals first
     | exact .refl _
     | exact (value_le h _ _ _).bind fun _ => .refl _
-    | exact (valueAt_le h _ _ _ _).bind fun _ => .refl _
     | exact run_le h le R _ _ _
-    | exact loop_le (test_le h _ _) (run_le h le R _ _) (action_le h _ _) le _
-    | exact (run_le h le R _ _ _).bind (again_le
-        (loop_le (test_le h _ _) (run_le h le R _ _) (action_le h _ _) le))
+    | (split
+       · exact (valueAt_le h _ _ _ _).bind fun _ => .refl _
+       · exact (deliver_le h _ _ _ _).bind fun _ => .refl _)
+    | exact (loop_le (fun _ => confine_le _ _ _ (test_le h _ _ _))
+          (fun _ => enclose_le _ _ _ (run_le h le R _ _ _)) (action_le h _ _) le _)
+    | exact (loop_le (fun _ => confine_le _ _ _ (test_le h _ _ _))
+          (fun _ => enclose_le _ _ _ (run_le h le R _ _ _))
+          (fun _ => confine_le _ _ _ (action_le h _ _ _)) le _)
+    | exact (enclose_le _ _ _ (run_le h le R _ _ _)).bind (again_le
+        (loop_le (fun _ => confine_le _ _ _ (test_le h _ _ _))
+          (fun _ => enclose_le _ _ _ (run_le h le R _ _ _)) (action_le h _ _) le))
     | exact (action_le h _ _ _).bind fun _ => after_le
-        (loop_le (test_le h _ _) (run_le h le R _ _) (action_le h _ _) le _)
+        (loop_le (fun _ => confine_le _ _ _ (test_le h _ _ _))
+          (fun _ => enclose_le _ _ _ (run_le h le R _ _ _))
+          (fun _ => confine_le _ _ _ (action_le h _ _ _)) le _)
     | exact Le.bind (.refl _) fun _ => Le.bind (.refl _) fun _ => (runList_le h le R _ _ _).bind
         fun _ => .refl _
     | exact Le.bind (.refl _) fun _ => Le.bind (.refl _) fun _ => (start_le h _ _).bind fun _ =>
-        (after_le (loop_le (test_le h _ _) (run_le h le R _ _) (action_le h _ _) le _)).bind
+        (after_le (loop_le (fun _ => confine_le _ _ _ (test_le h _ _ _))
+          (fun _ => enclose_le _ _ _ (run_le h le R _ _ _))
+          (fun _ => confine_le _ _ _ (action_le h _ _ _)) le _)).bind
           fun _ => .refl _
     | (refine (test_le h _ _ _).bind fun _ => ?_
        dsimp only
@@ -260,15 +312,22 @@ theorem resume_le (h : OracleLe φ ψ) {n k : Nat} (le : n ≤ k) (R : Ty) (t : 
   split
   all_goals first
     | exact .refl _
-    | exact (resume_le h le R _ _ _ _).bind (again_le
-        (loop_le (test_le h _ _) (run_le h le R _ _) (action_le h _ _) le))
-    | exact (resume_le h le R _ _ _ _).bind (again_le fun _ => (action_le h _ _ _).bind fun _ =>
-        after_le (loop_le (test_le h _ _) (run_le h le R _ _) (action_le h _ _) le _))
+    | exact (enclose_le _ _ _ (resume_le h le R _ _ _ _)).bind (again_le
+        (loop_le (fun _ => confine_le _ _ _ (test_le h _ _ _))
+          (fun _ => enclose_le _ _ _ (run_le h le R _ _ _)) (action_le h _ _) le))
+    | exact (enclose_le _ _ _ (resume_le h le R _ _ _ _)).bind (again_le fun _ =>
+        (confine_le _ _ _ (action_le h _ _ _)).bind fun _ => after_le
+        (loop_le (fun _ => confine_le _ _ _ (test_le h _ _ _))
+          (fun _ => enclose_le _ _ _ (run_le h le R _ _ _))
+          (fun _ => confine_le _ _ _ (action_le h _ _ _)) le _))
     | exact Le.bind (.refl _) fun _ => Le.bind (.refl _) fun _ =>
         (resumeList_le h le R _ _ _ _).bind fun _ => .refl _
     | exact Le.bind (.refl _) fun _ => Le.bind (.refl _) fun _ => Le.bind (.refl _) fun _ =>
-        (resume_le h le R _ _ _ _).bind fun _ => (again_le (fun _ => (action_le h _ _ _).bind fun _ =>
-          after_le (loop_le (test_le h _ _) (run_le h le R _ _) (action_le h _ _) le _)) _).bind
+        (enclose_le _ _ _ (resume_le h le R _ _ _ _)).bind fun _ => (again_le (fun _ =>
+          (confine_le _ _ _ (action_le h _ _ _)).bind fun _ => after_le
+          (loop_le (fun _ => confine_le _ _ _ (test_le h _ _ _))
+          (fun _ => enclose_le _ _ _ (run_le h le R _ _ _))
+          (fun _ => confine_le _ _ _ (action_le h _ _ _)) le _)) _).bind
             fun _ => .refl _
     | (split <;> first
         | exact .refl _
@@ -313,10 +372,12 @@ theorem runFunction_le (h : OracleLe φ ψ) {n k : Nat} (le : n ≤ k) {ce sy li
     Le (runFunction ce sy li φ n d vs m) (runFunction ce sy li ψ k d vs m) := by
   unfold runFunction
   refine Le.bind (.refl _) fun ls => Le.bind (.refl _) fun m₂ => ?_
-  let Γ : Ctx := ⟨ce, sy, li, φ, (CSemantics.Objects.allocate (d.objects ce ls) m).1⟩
+  let Γ : Ctx :=
+    ⟨ce, sy, li, φ, (CSemantics.Objects.allocate (d.objects ce ls) m).1, d.scope.temps⟩
   dsimp only
-  exact (run_le (Γ := Γ) h le _ _ _ _).bind fun _ =>
-    (finish_le (fun _ _ => resume_le (Γ := Γ) h le _ _ _ _ _) _ le _).bind fun _ => .refl _
+  exact (enclose_le Γ φ ψ (run_le (Γ := Γ) h le _ _ _ _)).bind fun _ =>
+    (finish_le (fun _ _ => enclose_le Γ φ ψ (resume_le (Γ := Γ) h le _ _ _ _ _)) _ le _).bind
+      fun _ => .refl _
 
 theorem call_le (X : Model) {ce sy li} (code : Block → Option Callee) {n k : Nat} (le : n ≤ k) :
     OracleLe (call X ce sy li code n) (call X ce sy li code k) := by
@@ -338,15 +399,15 @@ theorem tableStart_le (X : Model) {n k : Nat} (le : n ≤ k) (T : Table) (os : L
   · exact runFunction_le (call_le X I.code le) le _ _ _
   · exact .refl _
 
-theorem evalProgram_mono {n k : Nat} {src : List definition} {v : Int32}
-    (h : evalProgram n src = some v) (le : n ≤ k) : evalProgram k src = some v :=
-  (Le.bind (.refl (table src)) fun T => (tableStart_le .none le T _).bind fun _ => .refl _ :
-    Le (evalProgram n src) (evalProgram k src)) v h
+theorem evalProgram_mono {n k : Nat} {src : List definition} {v : Int32} {τ : Bool}
+    (h : evalProgram n src τ = some v) (le : n ≤ k) : evalProgram k src τ = some v :=
+  (Le.bind (.refl (table src τ)) fun T => (tableStart_le .none le T _).bind fun _ => .refl _ :
+    Le (evalProgram n src τ) (evalProgram k src τ)) v h
 
 theorem behave_mono {X : Model} {n k : Nat} {src : List definition} {o : Int32 × Trace}
-    (h : behave X n src = some o) (le : n ≤ k) : behave X k src = some o :=
-  (Le.bind (.refl (table src)) fun T => (tableStart_le X le T _).bind fun _ => .refl _ :
-    Le (behave X n src) (behave X k src)) o h
+    {τ : Bool} (h : behave X n src τ = some o) (le : n ≤ k) : behave X k src τ = some o :=
+  (Le.bind (.refl (table src τ)) fun T => (tableStart_le X le T _).bind fun _ => .refl _ :
+    Le (behave X n src τ) (behave X k src τ)) o h
 
 /-- The unit terminates with this exit value. -/
 def Returns (src : List definition) (v : Int32) : Prop := ∃ n, evalProgram n src = some v
@@ -364,12 +425,13 @@ theorem returns_iff {src : List definition} {v : Int32} :
   ⟨fun ⟨n, h⟩ => ⟨n, fun _ le => evalProgram_mono h le⟩, fun ⟨n, h⟩ => ⟨n, h n (Nat.le_refl _)⟩⟩
 
 /-- With external functions that behave like `X`, the unit makes the events
-    `t` and terminates with the exit value `v`. -/
-def Behaves (X : Model) (src : List definition) (t : Trace) (v : Int32) : Prop :=
-  ∃ n, behave X n src = some (v, t)
+    `t` and terminates with the exit value `v`. With `temps`, functions can
+    return structures. -/
+def Behaves (X : Model) (src : List definition) (t : Trace) (v : Int32) (temps : Bool := false) :
+    Prop := ∃ n, behave X n src temps = some (v, t)
 
-theorem Behaves.unique {X : Model} {src : List definition} {t u : Trace} {v w : Int32}
-    (h : Behaves X src t v) (k : Behaves X src u w) : v = w ∧ t = u := by
+theorem Behaves.unique {X : Model} {src : List definition} {t u : Trace} {v w : Int32} {τ : Bool}
+    (h : Behaves X src t v τ) (k : Behaves X src u w τ) : v = w ∧ t = u := by
   obtain ⟨n, hn⟩ := h
   obtain ⟨m, hm⟩ := k
   have a := behave_mono hn (Nat.le_max_left n m)
@@ -377,8 +439,8 @@ theorem Behaves.unique {X : Model} {src : List definition} {t u : Trace} {v w : 
   cases a.symm.trans b
   exact ⟨rfl, rfl⟩
 
-theorem behaves_iff {X : Model} {src : List definition} {t : Trace} {v : Int32} :
-    Behaves X src t v ↔ ∃ n, ∀ m, n ≤ m → behave X m src = some (v, t) :=
+theorem behaves_iff {X : Model} {src : List definition} {t : Trace} {v : Int32} {τ : Bool} :
+    Behaves X src t v τ ↔ ∃ n, ∀ m, n ≤ m → behave X m src τ = some (v, t) :=
   ⟨fun ⟨n, h⟩ => ⟨n, fun _ le => behave_mono h le⟩, fun ⟨n, h⟩ => ⟨n, h n (Nat.le_refl _)⟩⟩
 
 end LCC.Cparser.ElabProof.Objects
