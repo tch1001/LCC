@@ -20,14 +20,15 @@
   the expansion of pseudo-instructions, as the theorem of CompCert does.
   With -static the program must be complete, little-endian and in ARM state,
   and use nothing from outside but CompCert's functions for 64-bit integers,
-  which are part of the compiler. No assembler or linker is used, and
-  `Pipeline.executable_correct` says that the process behaves as C allows,
-  `Pipeline.Units.executable_correct` for several files. Without -stack, 1 MiB
-  is assumed to be enough (`executable_runnable`).
+  `putchar` and `getchar`, whose code is part of the compiler. No assembler or
+  linker is used, and `Pipeline.hosted_correct` says that the process behaves
+  as C allows, with the bytes that it writes and reads as events;
+  `Pipeline.Units.hosted_correct` for several files. Without -stack, 1 MiB
+  is assumed to be enough (`hosted_runnable`).
   The other options are the -f options of ccomp.
   The front end, the printer and this driver are not verified.
 -/
-import LCC.ARM.Machine.Units
+import LCC.ARM.Machine.HostedExecutable
 
 namespace LCC.ARM.Main
 
@@ -106,7 +107,7 @@ def write (file : String) (contents : ByteArray) : IO Unit := do
 def executable (a : Arguments) (o : Pipeline.Options) (input : String) (unit : Pipeline.Source o.cfg) : IO UInt32 := do
   let some file := a.output | fail "-static needs an output file"
   let size := (a.stack.getD 0x100000).toNat
-  match Pipeline.executable o size a.stack.isSome unit with
+  match Pipeline.hostedExecutable o size a.stack.isSome unit with
   | .error e => fail s!"{input}: {e}"
   | .ok contents =>
     if a.stack.isNone then
@@ -126,7 +127,7 @@ def executableUnits (a : Arguments) (o : Pipeline.Options) (inputs : List String
   | .ok ([], _) => fail "no input file"
   | .ok (unit :: units, warnings) =>
     warnings.forM IO.eprintln
-    match Pipeline.Units.executable o size.toNat (.add unit units) with
+    match Pipeline.Units.hostedExecutable o size.toNat (.add unit units) with
     | .error e => fail e
     | .ok contents =>
       write file contents
