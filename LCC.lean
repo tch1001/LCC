@@ -599,6 +599,7 @@ import LCC.Cfrontend.C2CObjectExpr
 import LCC.Cfrontend.C2CObjectContext
 import LCC.Cfrontend.C2CObjectMemory
 import LCC.Cfrontend.C2CObjectOrder
+import LCC.Cfrontend.C2CObjectPrune
 import LCC.Cfrontend.C2CObjectReach
 import LCC.Cfrontend.C2CObjectDen
 import LCC.Cfrontend.C2CObjectMove

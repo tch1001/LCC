@@ -24,7 +24,7 @@ end LCC
 namespace LCC.Integration
 
 open Cparser Cfrontend Driver.FrontendHook Diagnostics
-open Cparser.CSemantics (Objects.Model Objects.Behaves Objects.Calm Objects.allocator Objects.heap_other)
+open Cparser.CSemantics (Objects.Model Objects.Behaves Objects.Calm Objects.allocator Objects.heap Objects.heap_other)
 open C2CProof.Objects (Agrees Honest Plain special special_of_known Variant interned variantsOf widened baseAtom wideUnit wideUnit_behaviors AgreesAs)
 
 /-- The translation with the imports `xs`. Their atoms are new ones for the
@@ -167,13 +167,18 @@ theorem special_known {name : String} (h : special name = false) (sg : Signature
   | none => rfl
   | some f => rw [special_of_known hf] at h; contradiction
 
-/-- `malloc` is not one of these functions. -/
-theorem plain_allocator {X : Objects.Model} (h : Plain X) : Plain (Objects.allocator X) := by
+/-- `malloc` and `free` are not among these functions. -/
+theorem plain_heap {X : Objects.Model} (h : Plain X) : Plain (Objects.heap X) := by
   intro name sg sg' vs m hn hr
   have hf : ¬ C2CProof.Objects.allocating name := fun ha => by simp [special, ha] at hn
   rw [C2CProof.Objects.allocating_iff, not_or] at hf
-  simp only [Objects.allocator, beq_iff_eq, hf.2, if_false, Objects.heap_other hf.1 hf.2]
+  simp only [Objects.heap_other hf.1 hf.2]
   exact h name sg sg' vs m hn hr
+
+theorem plain_allocator {X : Objects.Model} (h : Plain X) : Plain (Objects.allocator X) := by
+  intro name sg sg' vs m hn hr
+  have := plain_heap h name sg sg' vs m hn hr
+  simp only [Objects.allocator, this]
 
 /-- Builtin functions do not matter here. -/
 theorem plain_builtins {L : CSemantics.Objects.Library}

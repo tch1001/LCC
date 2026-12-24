@@ -200,7 +200,6 @@ theorem Linked.flat (L : Linked T ge Λ' code') : Flat code' := fun _ _ hf => by
 structure AgreesAs [ExternalCalls] (X : Model) (calm : Calm) : Prop where
   natural : X.Natural
   local_ : X.Local calm
-  same : calm.same = true
   calls : ∀ {name : String} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log},
     X name sg vs m = some (v, m', Z) → ∀ (ge : Senv.T) (t : Trace) (v₁ : Val) (m₁ : Mem),
       external_call (extern name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m'
@@ -221,9 +220,10 @@ theorem AgreesAs.absolute [ExternalCalls] {X : Model} {calm : Calm} (h : AgreesA
   cases this with
   | intro _ _ hw =>
     refine ⟨?_, rfl, rfl⟩
-    rintro x rfl
-    cases hw
-    rfl
+    rcases vs with _ | ⟨x, _ | ⟨_, _⟩⟩
+    · cases hw
+    · cases x <;> cases hw <;> first | exact .inl rfl | exact .inr ⟨_, rfl, rfl⟩
+    · cases hw
 
 /-- The imports of a table for calls with arguments beyond the parameters
     ask for a model that does not look at declared types. -/
@@ -234,7 +234,7 @@ theorem Suits.plain {T : Table} {X : Model} (h : Suits T X) {i : Nat} {us : List
   h.resolve_left fun h => by rw [Table.variant, h] at hx; contradiction
 
 theorem Agrees.none [ExternalCalls] : Agrees Model.none :=
-  ⟨.none, fun _ _ _ _ _ _ _ h => (by cases h), rfl, fun h => (by cases h)⟩
+  ⟨.none, fun _ _ _ _ _ _ _ h => (by cases h), fun h => (by cases h)⟩
 
 theorem AgreesAs.none [ExternalCalls] : AgreesAs Model.none {} := Agrees.none
 
@@ -293,7 +293,7 @@ theorem Honest.of_fail {L : Library} (h : ∀ name sg as, special name → L nam
 /-- The external calls that come with a library. -/
 theorem Agrees.library (L : Library) (hL : Honest L) : @Agrees L.calls L.model := by
   letI := L.calls
-  refine ⟨L.natural, L.local, rfl, fun {name sg _ _ _ _ _} h ge t v₁ m₁ => ?_⟩
+  refine ⟨L.natural, L.local, fun {name sg _ _ _ _ _} h ge t v₁ m₁ => ?_⟩
   have other : ¬ allocating name := fun hn => by
     obtain ⟨as, a, Y, _, hr, _⟩ := Library.model_iff.mp h
     rw [hL.memory _ _ _ hn] at hr
@@ -372,9 +372,14 @@ theorem heap_calls [ExternalCalls] {X : Model} {calm : Calm} (hX : AgreesAs X ca
     · exact hX.calls ((heap_other h₁ h₂).symm.trans h) ge t v₁ m₁
 
 /-- `X` with `malloc`. Blocks from it stay when the function returns that asked for them. -/
-theorem AgreesAs.allocator [ExternalCalls] {X : Model} {calm : Calm} (hX : AgreesAs X calm) :
+theorem AgreesAs.allocator [ExternalCalls] {X : Model} {calm : Calm} (hX : AgreesAs X calm) (hc : calm.same = true) :
     AgreesAs (allocator X) ⟨true, false⟩ :=
-  ⟨allocator_natural hX.natural, allocator_local hX.local_ hX.same, rfl, fun h => heap_calls hX (allocator_heap h)⟩
+  ⟨allocator_natural hX.natural, allocator_local hX.local_ hc, fun h => heap_calls hX (allocator_heap h)⟩
+
+/-- `X` with `malloc` and `free`. -/
+theorem AgreesAs.heap [ExternalCalls] {X : Model} {calm : Calm} (hX : AgreesAs X calm) :
+    AgreesAs (heap X) ⟨false, false⟩ :=
+  ⟨heap_natural hX.natural, heap_local hX.local_, heap_calls hX⟩
 
 theorem visible_inv {vs : Vars} {a b : Ident} (h : visible vs a = some b) :
     a = b ∧ a ∉ vs.map (·.2.1) := by
@@ -448,7 +453,7 @@ theorem activation {calm : Calm} (hX : AgreesAs X calm) (hP : Suits T X) (L : Li
   let A : Act := ⟨X, T.scope (xs ++ ys), Λ', code', n, ⟨T.names, Λ, callWith X T.names Λ code n, E⟩,
     ⟨T.names, Λ', callWith X T.names Λ' code' n, E'⟩, ge, e, f', f'.fn_return, r, u₂⟩
   have ok : A.Ok := by
-    refine ⟨⟨rfl, L.env.symm, L.still, L.flat, hX.natural, hX.local_.weaken (fun _ => hX.same) nofun, ?_, ?_, hcalls, ?_, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
+    refine ⟨⟨rfl, L.env.symm, L.still, L.flat, hX.natural, hX.local_.weaken (by simp) (by simp), ?_, ?_, hcalls, ?_, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
       (call_rel hX.natural L.flat hg n).mono hw₂, hE₂⟩, code, hg.mono hw₂, rfl⟩, rfl, L.atom, ?_⟩
     · intro id t a b ha hb
       simp only [A, Table.scope] at ha
