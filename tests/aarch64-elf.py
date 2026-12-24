@@ -113,7 +113,7 @@ def reference(source, native, data, limit):
                 r = subprocess.run([native], input=data, stdout=subprocess.PIPE, timeout=limit)
             except subprocess.TimeoutExpired:
                 continue
-            return compiler, (r.stdout, r.returncode & 255)
+            return compiler, (r.stdout, r.returncode if r.returncode >= 0 else 128 - r.returncode)
     raise RuntimeError("no native compiler accepts it")
 
 
