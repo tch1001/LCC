@@ -639,7 +639,6 @@ import LCC.X86.AsmexpandProof.Heap
 import LCC.X86.AsmexpandProof.Static.Builtin
 import LCC.X86.AsmexpandProof.Static.Copy
 import LCC.X86.AsmexpandProof.Static.Bound
-import LCC.X86.AsmexpandProof.Static.Overflow
 import LCC.X86.AsmexpandProof.Static.Typed
 import LCC.Driver.ExpandedCompiler
 import LCC.Driver.Integration.ObjectStatic
