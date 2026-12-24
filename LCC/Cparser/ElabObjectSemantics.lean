@@ -112,6 +112,13 @@ def Source.constantAt (K : Composites) (t : Ty) (m : Mem) : Source → Option (O
       converted K (.Tfloat .F64 Ctypes.noattr) t (some (.value v, m, []))
   | .null => converted K pointerToVoid t (nullItem K m)
 
+/-- The object after the accesses `ops` to `r`, an object of type `t` or a
+    pointer. The last one is the first. -/
+def evalAccesses (K : Composites) (t : Ty) (r : Option (Out Item)) :
+    List C.unary_operator → Option (Out Item)
+  | [] => r
+  | op :: ops => do evalUnary K op (← accessedType K.env t ops) (evalAccesses K t r ops)
+
 mutual
 /-- The object or value that an expression denotes, the memory after its
     side effects, and its accesses. The left operand goes first where C
@@ -156,10 +163,13 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
   | .INDEX a b => do
       evalBinary (layout Γ.env) .Oindex (← typeOf Γ.env ρ a) (← typeOf Γ.env ρ b) none
         (eval Γ ρ m a) fun m => eval Γ ρ m b
+  | .BUILTIN_OFFSETOF n ws => do return (.value (← constant ρ (.BUILTIN_OFFSETOF n ws)).2, m, [])
   | .MEMBEROF a f => do
-      evalUnary (layout Γ.env) (.Odot f) (← typeOf Γ.env ρ a) (eval Γ ρ m a)
+      let t ← typeOf Γ.env ρ a
+      evalAccesses (layout Γ.env) t (eval Γ ρ m a) (← accesses Γ.env false t f)
   | .MEMBEROFPTR a f => do
-      evalUnary (layout Γ.env) (.Oarrow f) (← typeOf Γ.env ρ a) (eval Γ ρ m a)
+      let t ← typeOf Γ.env ρ a
+      evalAccesses (layout Γ.env) t (eval Γ ρ m a) (← accesses Γ.env true t f)
   | .QUESTION c a b => do
       let s ← typeOf Γ.env ρ a
       let t ← typeOf Γ.env ρ b

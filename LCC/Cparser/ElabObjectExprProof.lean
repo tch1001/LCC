@@ -146,13 +146,22 @@ end
 
 /-! ## Types -/
 
-theorem TypedExpr.type : ∀ {e t}, TypedExpr W ρ e t → W.names.type t.etyp = typeOf W.env ρ e
+theorem TypedExpr.type {e t} (h : TypedExpr W ρ e t) : W.names.type t.etyp = typeOf W.env ρ e :=
+  match e, t, h with
   | _, _, .const _ _ h | _, _, .char _ _ h | _, _, .real _ _ h | _, _, .string _ h | _, _, .var _ _ h
   | _, _, .enumerator _ _ h | _, _, .sizeofExpr _ h | _, _, .sizeofType _ h | _, _, .alignof _ h
-  | _, _, .unary _ _ _ h | _, _, .binary _ _ _ _ _ h | _, _, .index _ _ h | _, _, .member _ h
-  | _, _, .arrow _ h | _, _, .cast _ _ h | _, _, .call _ _ h => h.symm
+  | _, _, .unary _ _ _ h | _, _, .binary _ _ _ _ _ h | _, _, .index _ _ h | _, _, .offsetof _ _ h
+  | _, _, .cast _ _ h | _, _, .call _ _ h => h.symm
+  | _, _, .member ht ho h | _, _, .arrow ht ho h => by
+      rw [typeOf, ht]
+      simp only [bind, Option.bind_some, ho]
+      cases h with
+      | nil h => rw [h.type, ht]; rfl
+      | cons _ hy => exact hy.symm
   | _, _, .literal ht _ hy _ _ _ => hy.trans ht.symm
-  | _, _, .generic hs h => h.type.trans (typeOf_generic hs).symm
+  | _, _, .generic hs h =>
+      have := selection_size hs
+      h.type.trans (typeOf_generic hs).symm
   | _, _, .function ht hf h => by
       obtain ⟨rfl, hd⟩ := isDeref_type hf
       rw [h.type, typeOf, ht]
@@ -160,6 +169,14 @@ theorem TypedExpr.type : ∀ {e t}, TypedExpr W ρ e t → W.names.type t.etyp =
   | _, _, .cond hs ht hr hy _ _ _ => by
       rw [typeOf, hs, ht]
       exact hy.trans hr.symm
+termination_by sizeOf e
+decreasing_by all_goals (simp_wf <;> omega)
+
+theorem TypedAccess.type {a t ops e} (h : TypedAccess W ρ a t ops e) (ht : typeOf W.env ρ a = some t) :
+    W.names.type e.etyp = accessedType W.env t ops := by
+  cases h with
+  | nil h => exact h.type.trans ht
+  | cons _ hy => exact hy.symm
 
 theorem TypedArgs.promoted {as ts} (h : TypedArgs W ρ as ts) (L : Linked W Γ Γ') (n : Nat) :
     ((ts.drop n).mapM fun e => (Γ'.type e).map Ctypes.default_argument_conversion) =
@@ -256,12 +273,10 @@ theorem TypedExpr.eval {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m :
         CSemantics.Objects.Ctx.type, L.names, ha.type, hb.type, ha.eval L, ← L.layout, ← L.env]
       simp only [hb.eval L]
       rfl
-  | member ha =>
-      rw [Objects.eval, CSemantics.Mode.eval_unop, CSemantics.Objects.Ctx.type, L.names,
-        ha.type, L.env, ha.eval L, L.layout]
-  | arrow ha =>
-      rw [Objects.eval, CSemantics.Mode.eval_unop, CSemantics.Objects.Ctx.type, L.names,
-        ha.type, L.env, ha.eval L, L.layout]
+  | offsetof hl hn => rw [CSemantics.Mode.eval_const, CSemantics.Objects.eval, Objects.eval, hl, hn]; rfl
+  | member ht ho h | arrow ht ho h =>
+      rw [Objects.eval, h.eval L ht m, ← L.env, ht]
+      simp only [bind, Option.bind_some, ho]
   | cond hs ht hr hy hc ha hb =>
       rw [Objects.eval, CSemantics.Mode.eval_conditional, CSemantics.Objects.Ctx.type,
         CSemantics.Objects.Ctx.type, CSemantics.Objects.Ctx.type, L.names, ha.type hs, hb.type ht,
@@ -298,6 +313,18 @@ theorem TypedExpr.eval {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m :
       have := selection_size hs
       rw [h.eval L, eval_generic (L.env ▸ hs)]
 termination_by (sizeOf e, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
+theorem TypedAccess.eval {a t ops e} (h : TypedAccess W ρ a t ops e) (L : Linked W Γ Γ')
+    (ht : typeOf W.env ρ a = some t) (m : Mem) :
+    CSemantics.Mode.eval Γ.temps Γ' m e = evalAccesses (layout Γ.env) t (eval Γ ρ m a) ops := by
+  match ops, h with
+  | [], .nil h => exact h.eval L m
+  | _ :: _, .cons h hy =>
+      rw [CSemantics.Mode.eval_unop, CSemantics.Objects.Ctx.type, L.names, h.type ht, h.eval L ht m,
+        L.env, L.layout]
+      rfl
+termination_by (sizeOf a, ops.length + 1)
 decreasing_by all_goals (simp_wf <;> omega)
 
 theorem TypedOperand.eval {n e t} (h : TypedOperand W ρ n e t) (L : Linked W Γ Γ') (m : Mem) :

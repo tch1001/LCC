@@ -230,6 +230,52 @@ def fields (ce : Ctypes.composite_env) : Ty → Option Ctypes.members
 def memberType (ce : Ctypes.composite_env) (t : Ty) (f : String) : Option Ty := do
   ok (Ctypes.field_type (field f) (← fields ce t))
 
+/-- The name of the member number `i` among those that are structures or
+    unions without a name and a tag. It is no identifier. -/
+def anonymous (i : Nat) : String := s!"<anon>_{i}"
+
+/-- The members of an anonymous member count as members of the structure or
+    union around it (6.7.2.1). The names on the way from the type `t` to its
+    member `f`, the last one first. `n` bounds the nesting. -/
+def path (ce : Ctypes.composite_env) (f : String) : Nat → Ty → Option (List String)
+  | 0, _ => none
+  | n+1, t => do
+      let ms ← fields ce t
+      if ms.any (Ctypes.name_member · == field f) then return [f]
+      (List.range ms.length).findSome? fun i => do
+        return (← path ce f n (← memberType ce t (anonymous i))) ++ [anonymous i]
+
+def way (ce : Ctypes.composite_env) (t : Ty) (f : String) : Option (List String) :=
+  path ce f (Ctypes.rank_type ce t + 1) t
+
+/-- The offset of a member. -/
+def memberOffset (ce : Ctypes.composite_env) (t : Ty) (f : String) : Option Int := do
+  let ms ← fields ce t
+  let r ← match t with
+    | .Tstruct .. => ok (Ctypes.field_offset ce (field f) ms)
+    | _ => ok (Ctypes.union_field_offset ce (field f) ms)
+  match r with
+  | (d, .Full) => some d
+  | _ => none
+
+/-- The type of `e.f` or `e->f` for an expression of type `t`. -/
+def accessType (ce : Ctypes.composite_env) (t : Ty) : C.unary_operator → Option Ty
+  | .Odot f => memberType ce t f
+  | .Oarrow f => do memberType ce (← ok (Ctyping.type_deref t)) f
+  | _ => none
+
+/-- The type after the accesses `ops`, of which the last one is the first. -/
+def accessedType (ce : Ctypes.composite_env) (t : Ty) : List C.unary_operator → Option Ty
+  | [] => some t
+  | op :: ops => do accessType ce (← accessedType ce t ops) op
+
+/-- The accesses that `e.f` stands for, or `e->f` with `arrow`. -/
+def accesses (ce : Ctypes.composite_env) (arrow : Bool) (t : Ty) (f : String) :
+    Option (List C.unary_operator) := do
+  let fs ← way ce (← if arrow then ok (Ctyping.type_deref t) else some t) f
+  let g ← fs.getLast?
+  return fs.dropLast.map .Odot ++ [if arrow then .Oarrow g else .Odot g]
+
 /-- The type of a string literal is an array with room for the final zero. -/
 def stringType (cs : List char_code) : Ty :=
   .Tarray (machineType .IChar) (cs.length + 1) Ctypes.noattr
@@ -387,6 +433,7 @@ def constant (ρ : Scope) : expression → Option (Ty × Val)
   | .EXPR_SIZEOF a => do return size (Ctypes.sizeof ρ.env (← sized ρ.env (typeOf ρ.env ρ a)))
   | .TYPE_SIZEOF n => do return size (Ctypes.sizeof ρ.env (← sized ρ.env (typeName ρ n)))
   | .ALIGNOF n => do return size (Ctypes.alignof ρ.env (← sized ρ.env (typeName ρ n)))
+  | .BUILTIN_OFFSETOF n ws => do return size (← offsetIn ρ (← sized ρ.env (typeName ρ n)) ws)
   | .UNARY op a =>
       match Scalars.unary op with
       | .value u => do
@@ -423,6 +470,21 @@ def constant (ρ : Scope) : expression → Option (Ty × Val)
 termination_by e => (sizeOf e, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
+/-- The offset of the part that the designators of `offsetof` select. -/
+def offsetIn (ρ : Scope) (t : Ty) (ws : List initwhat) : Option Int :=
+  match ws with
+  | [] => some 0
+  | .INFIELD_INIT f :: ws => do
+      let (u, n) ← (← way ρ.env t f).foldrM (init := (t, 0)) fun g (u, n) => do
+        return (← memberType ρ.env u g, n + (← memberOffset ρ.env u g))
+      return n + (← offsetIn ρ u ws)
+  | .ATINDEX_INIT e :: ws => do
+      let .Tarray u _ _ := t | none
+      let i ← integer (← constant ρ e)
+      return i * Ctypes.sizeof ρ.env u + (← offsetIn ρ u ws)
+termination_by (sizeOf ws, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
 /-- The type of an expression, before an array or function becomes a
     pointer. C fixes it without evaluation. -/
 def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
@@ -435,7 +497,7 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       | some (.object t _) => some t
       | some (.constant _) => some int
       | _ => none
-  | .EXPR_SIZEOF _ | .TYPE_SIZEOF _ | .ALIGNOF _ => some Ctyping.size_t
+  | .EXPR_SIZEOF _ | .TYPE_SIZEOF _ | .ALIGNOF _ | .BUILTIN_OFFSETOF .. => some Ctyping.size_t
   | .UNARY op a => do
       let t ← typeOf ce ρ a
       match op with
@@ -457,9 +519,12 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       | .assign | .update _ => some s
   | .INDEX a b => do
       ok (Ctyping.type_deref (← ok (Ctyping.type_binop .Oadd (← typeOf ce ρ a) (← typeOf ce ρ b))))
-  | .MEMBEROF a f => do memberType ce (← typeOf ce ρ a) f
+  | .MEMBEROF a f => do
+      let t ← typeOf ce ρ a
+      accessedType ce t (← accesses ce false t f)
   | .MEMBEROFPTR a f => do
-      memberType ce (← ok (Ctyping.type_deref (← typeOf ce ρ a))) f
+      let t ← typeOf ce ρ a
+      accessedType ce t (← accesses ce true t f)
   | .QUESTION _ a b => do branchType (← typeOf ce ρ a) (← typeOf ce ρ b) a b
   | .CAST n (.SINGLE_INIT _) => typeName ρ n
   | .CAST (ss, d) (.COMPOUND_INIT is) => do
@@ -587,8 +652,24 @@ def Scope.tagFor (ρ : Scope) (su : Ctypes.struct_or_union) (x : String) : Optio
       else if ρ.part = 0 then none else some fresh
   | some .enumeration => if ρ.part = 0 then none else some fresh
 
-/-- The fields that a list of declarators declares. Bit-fields and unnamed
-    fields are not supported. -/
+/-- A specifier that defines a structure or union without a tag. -/
+def isUntagged (ss : List spec_elem) : Bool := ss.any fun
+  | .SpecType (.Tstruct_union _ none (some _) _) => true
+  | _ => false
+
+/-- The atom of an unnamed member until it gets its number. -/
+def unnamed : Ident := field ""
+
+/-- Number the anonymous members from `i` on. -/
+def numberMembers (i : Nat) : Ctypes.members → Ctypes.members
+  | [] => []
+  | .Member_plain x t :: ms =>
+      if x = unnamed then .Member_plain (field (anonymous i)) t :: numberMembers (i + 1) ms
+      else .Member_plain x t :: numberMembers i ms
+  | m :: ms => m :: numberMembers i ms
+
+/-- The fields that a list of declarators declares. Bit-fields are not
+    supported. -/
 def fieldNames (ρ : Scope) (t : Ty) (c : Quals) :
     List (Option name × Option expression) → Option Ctypes.members
   | [] => some []
@@ -615,7 +696,7 @@ def define (ρ : Scope) (s : spec_elem) : Option (Scope × Defs × spec_elem) :=
       | some gs => do
           let (σ, id) ← ρ.tagFor (structKind su) x
           let (σ, ds, ms) ← defineFields (σ.past 1) gs
-          let d := .Composite id (structKind su) ms Ctypes.noattr
+          let d := .Composite id (structKind su) (numberMembers 0 ms) Ctypes.noattr
           return ({ σ with env := ← ok (Ctypes.add_composite_definitions σ.env [d]) }, ds ++ [d], s)
   | .SpecType (.Tenum x (some is) []) => do
       let σ ← enumerators ρ 0 is
@@ -641,10 +722,12 @@ decreasing_by all_goals (simp_wf <;> omega)
 def defineFields (ρ : Scope) (gs : List field_group) : Option (Scope × Defs × Ctypes.members) :=
   match gs with
   | [] => some (ρ, [], [])
-  | .Field_group ss ns _ :: gs => do
-      let (ρ, ds, ss) ← defineAll ρ ss
+  | .Field_group ss' ns _ :: gs => do
+      let (ρ, ds, ss) ← defineAll ρ ss'
       let (t, c) ← plainType ρ false ss
-      let ms ← fieldNames ρ t c ns
+      let ms ← match ns with
+        | [(none, none)] => if isUntagged ss' then some [.Member_plain unnamed t] else none
+        | ns => fieldNames ρ t c ns
       let (ρ, es, ms') ← defineFields ρ gs
       return (ρ, ds ++ es, ms ++ ms')
   | _ => none

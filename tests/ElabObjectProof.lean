@@ -85,6 +85,7 @@ private def file (path : String) (expected : Int) : IO Unit := do
 #eval file "tests/c/35_logic_shortcircuit.c" 36
 
 -- Types, initializers and definitions.
+#eval file "tests/elab/anonymous.c" 120
 #eval file "tests/elab/asserted.c" 18
 #eval file "tests/elab/blank.c" 11
 #eval file "tests/elab/blockdecl.c" 44
@@ -98,6 +99,7 @@ private def file (path : String) (expected : Int) : IO Unit := do
 #eval file "tests/elab/generic.c" 157
 #eval file "tests/elab/hint.c" 2
 #eval file "tests/elab/nested.c" 41
+#eval file "tests/elab/offsets.c" 100
 #eval file "tests/elab/oldstyle.c" 3
 #eval file "tests/elab/promoted.c" 107
 #eval file "tests/elab/proto.c" 4
@@ -189,6 +191,8 @@ private def reject (name text : String) : IO Unit := do
 #eval reject "incomplete.c" "struct p; int main(void) { return sizeof(struct p); }"
 #eval reject "void-value.c" "void f(void) { } int main(void) { return f(); }"
 
+#eval reject "unnamed-tagged.c" "struct p { struct q { int x; }; int y; }; int main(void) { struct p a = {1}; return a.y; }"
+#eval reject "no-anonymous-field.c" "struct p { struct { int x; }; int y; }; int main(void) { struct p a = {1}; return a.z; }"
 #eval reject "narrow-prototype.c" "int f(char x) { return x; } int main(void) { int f(); return f(1); }"
 #eval reject "wide-escape.c" "int main(void) { return u'\\x10000'; }"
 
@@ -262,6 +266,8 @@ int main(void) { struct p s = {1, 2}; int x = 5, y = 3; int *u = &x; " ++ s ++ "
 #eval altered "association.c" "int main(void) { return _Generic(1.0f, float: 1, default: 2); }" "int main(void) { return _Generic(1.0, float: 1, default: 2); }"
 #eval altered "old-style.c" "int f(a, b) int a, b; { return a; } int main(void) { return f(1, 2); }" "int f(b, a) int a, b; { return a; } int main(void) { return f(1, 2); }"
 #eval altered "old-width.c" "int f(a) char a; { return a; } int main(void) { return f(300); }" "int f(a) short a; { return a; } int main(void) { return f(300); }"
+#eval altered "anonymous.c" "struct p { struct { int x; }; struct { int y; }; } a; int main(void) { return a.x; }" "struct p { struct { int y; }; struct { int x; }; } a; int main(void) { return a.x; }"
+#eval altered "offset.c" "struct p { int x, y; }; int main(void) { return __builtin_offsetof(struct p, y); }" "struct p { int y, x; }; int main(void) { return __builtin_offsetof(struct p, y); }"
 #eval altered "prefix.c" "int main(void) { return -1 < u'a'; }" "int main(void) { return -1 < U'a'; }"
 #eval altered "characters.c" "int main(void) { return 'ab'; }" "int main(void) { return 'ba'; }"
 #eval altered "hidden.c" "static int a = 1; int b = 2; int main(void) { return b; }" "int a = 1; int b = 2; int main(void) { return b; }"

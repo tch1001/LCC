@@ -104,14 +104,22 @@ def partType (ce : Ctypes.composite_env) (t : Ty) (k : Nat) : Option Ty :=
   | .Tarray u n _ => if (k : Int) < n then some u else none
   | t => do return Ctypes.type_member (← (← fields ce t)[k]?)
 
-/-- The element or member that a designator selects. -/
-def designated (ρ : Scope) (ce : Ctypes.composite_env) (t : Ty) : initwhat → Option Nat
+/-- The element or member that the designator `w` selects, with the
+    designators that are left for it. A member of an anonymous member selects
+    that one first. -/
+def designated (ρ : Scope) (ce : Ctypes.composite_env) (t : Ty) (w : initwhat) (ws : List initwhat) :
+    Option (Nat × {r : List initwhat // sizeOf r ≤ 1 + sizeOf w + sizeOf ws}) :=
+  match w with
   | .ATINDEX_INIT e => do
       guard (isArray t)
       let n ← integer (← constant ρ e)
       guard (0 ≤ n)
-      return n.toNat
-  | .INFIELD_INIT f => do (← fields ce t).findIdx? fun m => Ctypes.name_member m == field f
+      return (n.toNat, ⟨ws, by omega⟩)
+  | .INFIELD_INIT f => do
+      let fs ← way ce t f
+      let g ← fs.getLast?
+      let k ← (← fields ce t).findIdx? fun m => Ctypes.name_member m == field g
+      return (k, if fs.length = 1 then ⟨ws, by omega⟩ else ⟨.INFIELD_INIT f :: ws, by simp⟩)
 
 abbrev Items := List (List initwhat × init_expression)
 
@@ -171,7 +179,9 @@ def place (ρ : Scope) (ce : Ctypes.composite_env) (d : Nat) (t : Ty) (y : Init)
       let u ← partType ce t k
       let (x, ⟨r, h⟩) ← match ws with
         | [] => consume ρ ce d u i is
-        | w :: ws => place ρ ce d u (y.part k) (← designated ρ ce u w) ws i is
+        | w :: ws => do
+            let (j, ⟨ws', _⟩) ← designated ρ ce u w ws
+            place ρ ce d u (y.part k) j ws' i is
       let (z, ⟨q, h'⟩) ← following ρ ce d t (y.set (isUnion t) k x) k r
       return (z, ⟨q, Nat.le_trans h' h⟩)
 termination_by (1 + sizeOf i + sizeOf is + sizeOf ws, 2 * d)
@@ -203,7 +213,8 @@ def fill (ρ : Scope) (ce : Ctypes.composite_env) (d : Nat) (t : Ty) (y : Init) 
       let (z, ⟨r, _⟩) ← place ρ ce d t y 0 [] i is
       fill ρ ce d t z false r
   | (w :: ws, i) :: is => do
-      let (z, ⟨r, _⟩) ← place ρ ce d t y (← designated ρ ce t w) ws i is
+      let (k, ⟨ws', _⟩) ← designated ρ ce t w ws
+      let (z, ⟨r, _⟩) ← place ρ ce d t y k ws' i is
       fill ρ ce d t z false r
 termination_by (sizeOf js, 2 * d)
 decreasing_by all_goals (simp_wf <;> omega)
@@ -399,7 +410,7 @@ theorem place_within {n ρ ce d t y k ws i is x} {r : Rest is} (h : place ρ ce 
           exact following_within hf ((hy.split hs).set (consume_within hc hi his)) (Nat.le_trans hr his)
       | w :: ws =>
           simp only [place, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
-          obtain ⟨y', hs, u, _, k', _, ⟨x, r, hr⟩, hc, ⟨z, q, hq⟩, hf, rfl, _⟩ := h
+          obtain ⟨y', hs, u, _, ⟨j, ws', hw⟩, _, ⟨x, r, hr⟩, hc, ⟨z, q, hq⟩, hf, rfl, _⟩ := h
           exact following_within hf ((hy.split hs).set (place_within hc (hy.split hs).part hi his)) (Nat.le_trans hr his)
 termination_by (1 + sizeOf i + sizeOf is + sizeOf ws, 2 * d)
 decreasing_by all_goals (simp_wf <;> omega)
@@ -431,7 +442,7 @@ theorem fill_within {n ρ ce d t y first js x} (h : fill ρ ce d t y first js = 
       exact fill_within hf (place_within hp hy (by omega) (by omega)) (Nat.le_trans hr (by omega))
   | (w :: ws, i) :: is =>
       simp only [fill, bind, Option.bind_eq_some_iff] at h
-      obtain ⟨_, _, ⟨z, r, hr⟩, hp, hf⟩ := h
+      obtain ⟨⟨k, ws', hw⟩, _, ⟨z, r, hr⟩, hp, hf⟩ := h
       simp at hjs
       exact fill_within hf (place_within hp hy (by omega) (by omega)) (Nat.le_trans hr (by omega))
 termination_by (sizeOf js, 2 * d)
