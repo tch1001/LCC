@@ -60,8 +60,7 @@ theorem linear_heap_any (front : ForwardSimulation (@Cstrategy.semantics device.
     (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
     (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (symbols : Senv.T)
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) (possible : possible_behavior writing b) :
-    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-      (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ Exhausted f N (N + G) s.sp u := by
+    WritesUntil (Elf.zones f N s.sp) symbols s (Exhausted f N (N + G) s.sp) bytes status b := by
   obtain ⟨compiled, free, services⟩ := anyHeapLinear_inv h
   obtain ⟨mp, stacked, all⟩ := heap_mach (heap_resize compiled (by have := linearMargin_aligned free; omega) started) free
     (Nat.le_refl _) started symbols
@@ -80,8 +79,7 @@ theorem process_heap_any (h : anyHeap syms N p = .ok (f, G)) (al : N % 16 = 0)
     (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
     (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (symbols : Senv.T)
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) (possible : possible_behavior writing b) :
-    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-      (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ Exhausted f N (N + G) s.sp u :=
+    WritesUntil (Elf.zones f N s.sp) symbols s (Exhausted f N (N + G) s.sp) bytes status b :=
   let ⟨_, lowered, h⟩ := bind_ok.mp h
   letI := device.calls
   linear_heap_any ((Compiler.lower_sound syms).forward lowered) h al csem out started symbols hb possible

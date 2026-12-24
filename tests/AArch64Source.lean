@@ -39,16 +39,17 @@
   an access to one of the G bytes below its stack.
 
   If the text declares `malloc` or `free` without a definition, their code comes
-  with the loader, and Source.compileHeapExecutable or
-  Source.translateHeapExecutable write the file. The verdict ends in ", with
-  malloc": the process may end early where the arena of one gigabyte has no room.
+  with the loader, and Source.compileHeapExecutable,
+  Source.translateHeapExecutable or Source.translateHeapAny write the file. The
+  verdict has ", with malloc": the process may end early where the arena of one
+  gigabyte has no room.
 
   The checked preprocessor gets the headers of tests/preprocess/include, of
   CCOMP_INCLUDE and of the directories given with -I; gcc provides the
   transcript that it checks.
 -/
 import LCC.AArch64.Integration.SourceExecutable
-import LCC.AArch64.Integration.SourceHeapExecutable
+import LCC.AArch64.Integration.SourceHeapOverflow
 import LCC.AArch64.Integration.SourceOverflow
 import LCC.Driver.Preprocess
 
@@ -359,7 +360,9 @@ inductive Route where
   /-- `Source.translateAny_correct`, for a stack of any size. -/
   | any (margin : Nat)
   /-- `Source.translateHeapExecutable_correct`, with `malloc` and `free`. -/
-  | heap (how : Source.Enough)
+  | heap
+  /-- `Source.translateHeapAny_correct`, with both. -/
+  | anyHeap (margin : Nat)
 
 structure Static [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
   stack : Nat
@@ -369,7 +372,8 @@ structure Static [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Prepr
   equation : match route with
     | .bound => Source.translateExecutable opts [] stack .bound env name source candidate temps = some (capture, file)
     | .any G => Source.translateAny opts [] stack env name source candidate temps = some (capture, file, G)
-    | .heap how => Source.translateHeapExecutable opts [] stack how env name source candidate temps = some (capture, file)
+    | .heap => Source.translateHeapExecutable opts [] stack .bound env name source candidate temps = some (capture, file)
+    | .anyHeap G => Source.translateHeapAny opts [] stack env name source candidate temps = some (capture, file, G)
 
 def translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
     (name source candidate : String) : Except String (Static opts temps env name source candidate) :=
@@ -377,12 +381,11 @@ def translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preproc
   | some c =>
     let N := (stackSize opts (Source.whole c.tr)).toNat
     if allocates c then
-      let file (N : Nat) (how : Source.Enough) : Option (Static opts temps env name source candidate) :=
-        match h' : Source.buildHeap opts [] name N how temps c with
-        | some f => some ⟨N, .heap how, c, f, by simp [Source.translateHeapExecutable, h, h']⟩
-        | none => none
-      match file N .bound <|> file (8 * megabyte) .assumed with
-      | some x => .ok x
+      match h' : Source.buildHeap opts [] name N .bound temps c with
+      | some f => .ok ⟨N, .heap, c, f, by simp [Source.translateHeapExecutable, h, h']⟩
+      | none =>
+      match h' : Source.buildHeapAny opts [] name (8 * megabyte) temps c with
+      | some (f, G) => .ok ⟨8 * megabyte, .anyHeap G, c, f, by simp [Source.translateHeapAny, h, h']⟩
       | none => .error (missing opts temps true name c)
     else
     match h' : Source.build opts [] name N .bound temps c with
@@ -502,7 +505,8 @@ def main (args : List String) : IO UInt32 := do
         match x.route with
         | .bound => accept s!"translated {x.stack}" 0 .empty
         | .any G => accept s!"translated {x.stack}, or a fault, margin {G}" 0 .empty
-        | .heap how => accept s!"translated {x.stack}{premise how}, with malloc" 0 .empty
+        | .heap => accept s!"translated {x.stack}, with malloc" 0 .empty
+        | .anyHeap G => accept s!"translated {x.stack}, with malloc, or a fault, margin {G}" 0 .empty
       match translated opts false env path source candidate with
       | .ok x => write x
       | .error _ =>

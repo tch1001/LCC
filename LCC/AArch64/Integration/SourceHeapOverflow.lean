@@ -45,13 +45,13 @@ def translateHeapAny (opts : FrontendHook.Options) (argv : List String) (N : Nat
     it starts from the file writes `bytes`, one by one, ends with `status` and
     does nothing else, or it writes the first of these bytes and ends with an
     access to one of the `G` bytes below its stack, or in a call of `malloc`
-    for which the arena has no room. -/
+    for which the arena has no room. For the rights `zones` of the process see
+    `Executable.Rights`. -/
 structure RunsHeapAny (f : ByteArray) (N G : Nat) (bytes : List Int32) (status : Int32) : Prop where
   starts : ∃ s, Elf.Started f (N + G) s
-  only : ∀ s, Elf.Started f (N + G) s → ∀ symbols b,
-    ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b → possible_behavior writing b →
-      b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-        (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ Executable.Exhausted f N (N + G) s.sp u
+  only : ∀ s, Elf.Started f (N + G) s → ∀ zones, Executable.Rights f N G s.sp zones → ∀ symbols b,
+    ProgramBehaves (running zones symbols s) b → possible_behavior writing b →
+      WritesUntil zones symbols s (fun u => Executable.Exhausted f N (N + G) s.sp u ∧ Faults zones u) bytes status b
 
 /-- **From a raw C text with `malloc` and `free` to an executable file, for any
     memory.** Whatever the text writes before it calls `exit`, the process
@@ -71,9 +71,10 @@ theorem translateHeapAny_correct (h : translateHeapAny opts argv N env name sour
   obtain ⟨_, start, eq⟩ := Option.bind_eq_some_iff.mp built
   cases eq
   have csem := letI := device.calls; linked_csem input.execution serves_device (unitBehaves_iff.mpr ⟨_, input.typed⟩) (guarded ok)
-  refine ⟨Elf.started_exists (guarded start), fun s started symbols b hb possible => ?_⟩
+  refine ⟨Elf.started_exists (guarded start), fun s started zones rights symbols b hb possible => ?_⟩
   cases e : Pipeline.withOracles (pipeline opts argv) (whole c.tr) (fun syms p => anyHeap syms N p) <;> rw [e] at compiled <;> cases compiled
   refine Pipeline.withOracles_inv e fun _ _ _ _ _ compiled => ?_
-  exact process_heap_any compiled (guarded al) csem out started symbols hb possible
+  exact .more_rights rights.le (fun _ => rights.exhausted)
+    (fun _ h possible => process_heap_any compiled (guarded al) csem out started symbols h possible) hb possible
 
 end LCC.AArch64.Integration.Source

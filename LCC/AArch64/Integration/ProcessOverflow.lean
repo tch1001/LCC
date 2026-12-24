@@ -228,6 +228,89 @@ theorem ending_determinate {L : Semantics} (D : Determinate L) : Determinate (en
 
 /-! ## The process -/
 
+/-- A behavior of a process from the state `s`: it writes `bytes`, one by one,
+    ends with `status` and does nothing else, or it writes the first of these
+    bytes and is then in a state `Bad`, where it ends. -/
+def WritesUntil (zones : Zones) (symbols : Senv.T) (s : MState) (Bad : MState → Prop) (bytes : List Int32) (status : Int32)
+    (b : ProgramBehavior) : Prop :=
+  b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
+    (running zones symbols s).Star s (writes first) u ∧ Bad u
+
+section
+variable {small zones : Zones} {symbols : Senv.T} {s : MState} {Bad : MState → Prop} {bytes : List Int32} {status : Int32}
+
+theorem possible_improves {b b' : ProgramBehavior} {w : World} (h : behavior_improves b' b) (possible : possible_behavior w b) :
+    possible_behavior w b' := by
+  rcases h with rfl | ⟨t, rfl, b₁, rfl⟩
+  · exact possible
+  · obtain ⟨w', h, -⟩ := possible_behavior_app possible
+    exact ⟨w', h⟩
+
+/-- A process behaves like a program, or like its beginning up to a state
+    `Bad`. If the program writes `bytes` and ends with `status`, the process
+    does so too, or it writes the first bytes only and comes to such a state. -/
+theorem cut_outcome {L : Semantics} (D : Determinate (ending L)) {b b' : ProgramBehavior}
+    (source : ProgramBehaves (ending L) (.Terminates (writes bytes) status))
+    (hb' : ProgramBehaves (ending L) b') (cut : Follow.Cut zones symbols s Bad b b') (possible : possible_behavior writing b) :
+    WritesUntil zones symbols s Bad bytes status b := by
+  obtain ⟨w, writes⟩ := writes_possible bytes writing rfl
+  rcases cut with improves | ⟨t', u, rfl, begins, run, bad⟩
+  · cases terminates_only D source writes hb' (possible_improves improves possible)
+    rcases improves with rfl | ⟨_, no, _⟩
+    · exact .inl rfl
+    · cases no
+  · obtain ⟨w', possible⟩ := possible
+    obtain ⟨rest, e⟩ : ∃ rest, Integration.writes bytes = t' ++ rest := by
+      cases source with
+      | program_runs s₁ _ init run =>
+        cases run with
+        | state_terminates _ s₂ _ run final =>
+          cases hb' with
+          | program_goes_initially_wrong no => exact absurd init (no _)
+          | program_runs s₁' _ init' h =>
+            cases D.sd_initial_determ _ _ init init'
+            exact LCC.Star.begins D run final writes h begins possible
+    obtain ⟨first, rest, rfl, rfl, -⟩ := List.map_eq_append_iff.mp e
+    exact .inr ⟨first, rest, u, rfl, rfl, run, bad⟩
+
+/-- A process with more rights does the same, if it faults too where the other
+    one does. -/
+theorem WritesUntil.more_rights (le : small.Le zones) (faults : ∀ u, Bad u → Faults zones u)
+    (all : ∀ b, ProgramBehaves (running small symbols s) b → possible_behavior writing b → WritesUntil small symbols s Bad bytes status b)
+    {b : ProgramBehavior} (hb : ProgramBehaves (running zones symbols s) b) (possible : possible_behavior writing b) :
+    WritesUntil zones symbols s (fun u => Bad u ∧ Faults zones u) bytes status b := by
+  obtain ⟨b₁, h₁, keep, lift⟩ := Executable.Cut.more_rights le faults hb
+  have cut : Follow.Cut small symbols s Bad b₁ (.Terminates (writes bytes) status) := by
+    rcases all b₁ h₁ (keep _ possible) with rfl | ⟨first, rest, u, rfl, rfl, run, over⟩
+    · exact .inl (.inl rfl)
+    · exact .inr ⟨_, u, rfl, ⟨.Terminates (writes rest) status, by simp [behavior_app, writes, Eapp]⟩, run, over⟩
+  rcases lift cut with (rfl | ⟨_, no, _⟩) | ⟨t', u, rfl, ⟨b₂, e⟩, run, over, fault⟩
+  · exact .inl rfl
+  · cases no
+  · obtain ⟨rest, e⟩ : ∃ rest, writes bytes = t' ++ rest := by
+      cases b₂ <;> simp only [behavior_app, ProgramBehavior.Terminates.injEq, reduceCtorEq] at e
+      exact ⟨_, e.1⟩
+    obtain ⟨first, rest, rfl, rfl, -⟩ := List.map_eq_append_iff.mp e
+    exact .inr ⟨first, rest, u, rfl, rfl, run, over, fault⟩
+
+/-- The same for a process that always has enough memory. -/
+theorem only_more_rights (le : small.Le zones)
+    (all : ∀ b, ProgramBehaves (running small symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status)
+    (b : ProgramBehavior) :
+    ProgramBehaves (running zones symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status := by
+  constructor
+  · rintro ⟨hb, possible⟩
+    rcases WritesUntil.more_rights (Bad := fun _ => False) le (fun _ h => h.elim) (fun b h possible => .inl ((all b).mp ⟨h, possible⟩))
+      hb possible with h | ⟨_, _, _, _, _, _, no, _⟩
+    · exact h
+    · exact no.elim
+  · rintro rfl
+    obtain ⟨h, possible⟩ := (all _).mpr rfl
+    obtain ⟨b', h', rfl | ⟨_, _, no, _⟩⟩ := less_rights le h
+    · exact ⟨h', possible⟩
+    · cases no
+end
+
 section
 variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
   [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
@@ -267,15 +350,6 @@ theorem anyLinear_inv (h : anyLinear syms N q = .ok (f, G)) :
   cases h
   exact ⟨written, free, fun mp' h' => by cases stacked.symm.trans h'; exact services⟩
 
-omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
-  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
-theorem possible_improves {b b' : ProgramBehavior} {w : World} (h : behavior_improves b' b) (possible : possible_behavior w b) :
-    possible_behavior w b' := by
-  rcases h with rfl | ⟨t, rfl, b₁, rfl⟩
-  · exact possible
-  · obtain ⟨w', h, -⟩ := possible_behavior_app possible
-    exact ⟨w', h⟩
-
 attribute [local instance] Elf.caller undefinedOrigin Complements.strategyDecisions in
 /-- **A process with any stack.** The program writes `bytes` and ends with
     `status`. The process has `N` bytes of stack, and there are `G` bytes
@@ -287,8 +361,7 @@ theorem linear_any (front : ForwardSimulation (@Cstrategy.semantics device.calls
     (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
     (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (symbols : Senv.T)
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) (possible : possible_behavior writing b) :
-    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-      (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ Overflows f N (N + G) s.sp u := by
+    WritesUntil (Elf.zones f N s.sp) symbols s (Overflows f N (N + G) s.sp) bytes status b := by
   obtain ⟨compiled, free, services⟩ := anyLinear_inv h
   obtain ⟨mp, stacked, all⟩ := overflow_mach (linear_resize compiled (by have := linearMargin_aligned free; omega) started) free
     (Nat.le_refl _) started symbols
@@ -300,32 +373,14 @@ theorem linear_any (front : ForwardSimulation (@Cstrategy.semantics device.calls
   letI := SystemCalls.externalCalls
   have D := ending_determinate (mach_determinate (abi := abi.kind) (syms := syms) (p := mp))
   have source := ending_outcome mach_determinate.sd_traces (mach_services (fun h c => service_call h c) (services mp stacked) source) out
-  obtain ⟨w, writes⟩ := writes_possible bytes writing rfl
-  obtain ⟨b', hb', improves | ⟨t', u, rfl, begins, run, over⟩⟩ := all b hb
-  · cases terminates_only D source writes hb' (possible_improves improves possible)
-    rcases improves with rfl | ⟨_, no, _⟩
-    · exact .inl rfl
-    · cases no
-  · obtain ⟨w', possible⟩ := possible
-    obtain ⟨rest, e⟩ : ∃ rest, Integration.writes bytes = t' ++ rest := by
-      cases source with
-      | program_runs s₁ _ init run =>
-        cases run with
-        | state_terminates _ s₂ _ run final =>
-          cases hb' with
-          | program_goes_initially_wrong no => exact absurd init (no _)
-          | program_runs s₁' _ init' h =>
-            cases D.sd_initial_determ _ _ init init'
-            exact LCC.Star.begins D run final writes h begins possible
-    obtain ⟨first, rest, rfl, rfl, -⟩ := List.map_eq_append_iff.mp e
-    exact .inr ⟨first, rest, u, rfl, rfl, run, over⟩
+  obtain ⟨b', hb', cut⟩ := all b hb
+  exact cut_outcome D source hb' cut possible
 
 theorem process_any (h : anyStack syms N p = .ok (f, G)) (al : N % 16 = 0)
     (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
     (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (symbols : Senv.T)
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) (possible : possible_behavior writing b) :
-    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-      (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ Overflows f N (N + G) s.sp u :=
+    WritesUntil (Elf.zones f N s.sp) symbols s (Overflows f N (N + G) s.sp) bytes status b :=
   let ⟨_, lowered, h⟩ := bind_ok.mp h
   letI := device.calls
   linear_any ((Compiler.lower_sound syms).forward lowered) h al csem out started symbols hb possible
@@ -336,32 +391,18 @@ attribute [local instance] Elf.caller undefinedOrigin Complements.strategyDecisi
     below its stack. -/
 theorem linear_linux {zones : Zones}
     (front : ForwardSimulation (@Cstrategy.semantics device.calls p) (@Linear.semantics ⟨abi.kind⟩ device.calls q))
-    (h : anyLinear syms N q = .ok (f, G)) (al : N % 16 = 0)
+    (h' : anyLinear syms N q = .ok (f, G)) (al : N % 16 = 0)
     (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
     (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones) (symbols : Senv.T)
     (hb : ProgramBehaves (running zones symbols s) b) (possible : possible_behavior writing b) :
-    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-      (running zones symbols s).Star s (writes first) u ∧ Overflows f N (N + G) s.sp u ∧ Faults zones u := by
-  obtain ⟨b₁, h₁, keep, lift⟩ := Cut.more_rights (Bad := Overflows f N (N + G) s.sp) rights.le (fun _ => rights.overflows) hb
-  have cut : Follow.Cut (Elf.zones f N s.sp) symbols s (Overflows f N (N + G) s.sp) b₁ (.Terminates (writes bytes) status) := by
-    rcases linear_any front h al csem out started symbols h₁ (keep _ possible) with rfl | ⟨first, rest, u, rfl, rfl, run, over⟩
-    · exact .inl (.inl rfl)
-    · exact .inr ⟨_, u, rfl, ⟨.Terminates (writes rest) status, by simp [behavior_app, writes, Eapp]⟩, run, over⟩
-  rcases lift cut with (rfl | ⟨_, no, _⟩) | ⟨t', u, rfl, ⟨b₂, e⟩, run, over, fault⟩
-  · exact .inl rfl
-  · cases no
-  · obtain ⟨rest, e⟩ : ∃ rest, writes bytes = t' ++ rest := by
-      cases b₂ <;> simp only [behavior_app, ProgramBehavior.Terminates.injEq, reduceCtorEq] at e
-      exact ⟨_, e.1⟩
-    obtain ⟨first, rest, rfl, rfl, -⟩ := List.map_eq_append_iff.mp e
-    exact .inr ⟨first, rest, u, rfl, rfl, run, over, fault⟩
+    WritesUntil zones symbols s (fun u => Overflows f N (N + G) s.sp u ∧ Faults zones u) bytes status b :=
+  .more_rights rights.le (fun _ => rights.overflows) (fun _ h possible => linear_any front h' al csem out started symbols h possible) hb possible
 
 theorem process_linux {zones : Zones} (h : anyStack syms N p = .ok (f, G)) (al : N % 16 = 0)
     (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
     (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones) (symbols : Senv.T)
     (hb : ProgramBehaves (running zones symbols s) b) (possible : possible_behavior writing b) :
-    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-      (running zones symbols s).Star s (writes first) u ∧ Overflows f N (N + G) s.sp u ∧ Faults zones u :=
+    WritesUntil zones symbols s (fun u => Overflows f N (N + G) s.sp u ∧ Faults zones u) bytes status b :=
   let ⟨_, lowered, h⟩ := bind_ok.mp h
   letI := device.calls
   linear_linux ((Compiler.lower_sound syms).forward lowered) h al csem out started rights symbols hb possible

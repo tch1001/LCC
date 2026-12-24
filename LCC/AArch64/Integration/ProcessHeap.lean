@@ -93,35 +93,6 @@ theorem expanded_heap (loads : load p align Elf.codeStart N heapStub = some r) (
   let ⟨b', h, cut⟩ := heap_counted written started (Nat.le_refl N) loads only hb
   ⟨b', h, cut.imp fun _ bad => bad.resolve_left fun over => over.2 over.1⟩
 
-omit abi in
-/-- A process behaves like a program, or like its beginning up to a state
-    `Bad`. If the program writes `bytes` and ends with `status`, the process
-    does so too, or it writes the first bytes only and comes to such a state. -/
-theorem cut_outcome {L : Semantics} (D : Determinate (ending L)) {zones : Zones} {symbols : Senv.T} {s : MState} {Bad : MState → Prop}
-    {bytes : List Int32} {status : Int32} {b b' : ProgramBehavior} (source : ProgramBehaves (ending L) (.Terminates (writes bytes) status))
-    (hb' : ProgramBehaves (ending L) b') (cut : Follow.Cut zones symbols s Bad b b') (possible : possible_behavior writing b) :
-    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-      (running zones symbols s).Star s (writes first) u ∧ Bad u := by
-  obtain ⟨w, writes⟩ := writes_possible bytes writing rfl
-  rcases cut with improves | ⟨t', u, rfl, begins, run, bad⟩
-  · cases terminates_only D source writes hb' (possible_improves improves possible)
-    rcases improves with rfl | ⟨_, no, _⟩
-    · exact .inl rfl
-    · cases no
-  · obtain ⟨w', possible⟩ := possible
-    obtain ⟨rest, e⟩ : ∃ rest, Integration.writes bytes = t' ++ rest := by
-      cases source with
-      | program_runs s₁ _ init run =>
-        cases run with
-        | state_terminates _ s₂ _ run final =>
-          cases hb' with
-          | program_goes_initially_wrong no => exact absurd init (no _)
-          | program_runs s₁' _ init' h =>
-            cases D.sd_initial_determ _ _ init init'
-            exact LCC.Star.begins D run final writes h begins possible
-    obtain ⟨first, rest, rfl, rfl, -⟩ := List.map_eq_append_iff.mp e
-    exact .inr ⟨first, rest, u, rfl, rfl, run, bad⟩
-
 /-- **A process with `malloc` and `free`.** The program writes `bytes` and ends
     with `status`. With a kernel that writes every byte, the process does the
     same, or it writes the first bytes only and ends where `malloc` finds no
@@ -132,8 +103,7 @@ theorem process_heap {t : Trace} {n status : Int32} {bytes : List Int32}
     (loads : load p align Elf.codeStart N heapStub = some r) (only : onlyHeap p = true)
     (written : Elf.write r true = some f) (started : Elf.Started f N s) (symbols : Senv.T) {b : ProgramBehavior}
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) (possible : possible_behavior writing b) :
-    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-      (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ HeapFull (Elf.zones f N s.sp) u := by
+    WritesUntil (Elf.zones f N s.sp) symbols s (HeapFull (Elf.zones f N s.sp)) bytes status b := by
   have D := ending_determinate (counted_determinate (abi := a) (rel := r.image.relocation) (size := N) (p := p) (room := fun _ => True))
   have source := forward_simulation_same_safe_behavior (expanded_counted (abi := a) (rel := r.image.relocation) (size := N))
     (heap_service_terminates services (exact_ _)) trivial

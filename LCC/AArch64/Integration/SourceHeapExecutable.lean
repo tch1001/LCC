@@ -109,13 +109,14 @@ theorem expandHeap_exact {o : Pipeline.Options} {s : Pipeline.Source} (ho : o.ab
     room. Linux can start it with `N` bytes of stack. With a kernel that writes
     every byte, each process that it starts from the file writes `bytes`, one by
     one, ends with `status` and does nothing else, or it writes the first of
-    these bytes and ends in a call of `malloc` for which the arena has no room. -/
+    these bytes and ends in a call of `malloc` for which the arena has no room.
+    The process may have any rights `zones` that include those of the file and
+    of the stack, but not that to write at address 0, where such a call faults. -/
 structure RunsHeap (f : ByteArray) (N : Nat) (bytes : List Int32) (status : Int32) : Prop where
   starts : ∃ s, Elf.Started f N s
-  only : ∀ s, Elf.Started f N s → ∀ symbols b,
-    ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b → possible_behavior writing b →
-      b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-        (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ HeapFull (Elf.zones f N s.sp) u
+  only : ∀ s, Elf.Started f N s → ∀ zones, (Elf.zones f N s.sp).Le zones → ¬ zones.writable 0 → ∀ symbols b,
+    ProgramBehaves (running zones symbols s) b → possible_behavior writing b →
+      WritesUntil zones symbols s (fun u => HeapFull (Elf.zones f N s.sp) u ∧ Faults zones u) bytes status b
 
 theorem buildHeap_correct (built : buildHeap opts argv name N how temps c = some f)
     (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N)
@@ -126,8 +127,10 @@ theorem buildHeap_correct (built : buildHeap opts argv name N how temps c = some
   obtain ⟨q, expanded, linked⟩ := Option.bind_eq_some_iff.mp built
   obtain ⟨i, services, only, loads, written, start⟩ := linkHeap_inv linked
   have csem := linked_csem input.execution serves_device (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
-  exact ⟨Elf.started_exists start, fun s started symbols b hb possible => process_heap (expandHeap_exact rfl expanded fits csem) out
-    services loads only written started symbols hb possible⟩
+  exact ⟨Elf.started_exists start, fun s started zones le null symbols b hb possible => .more_rights le
+    (fun _ full => (⟨le, fun _ _ _ => by omega, null⟩ : Rights f N 0 s.sp zones).exhausted (.inr full))
+    (fun _ h possible => process_heap (expandHeap_exact rfl expanded fits csem) out services loads only written started symbols h possible)
+    hb possible⟩
 
 /-- **From a raw C text with `malloc` and `free` to an executable file.**
     Whatever the text writes before it calls `exit`, the process writes the
