@@ -600,6 +600,8 @@ import LCC.Cfrontend.C2CObjectContext
 import LCC.Cfrontend.C2CObjectMemory
 import LCC.Cfrontend.C2CObjectOrder
 import LCC.Cfrontend.C2CObjectPrune
+import LCC.Cfrontend.C2CObjectDrop
+import LCC.Cfrontend.C2CObjectResult
 import LCC.Cfrontend.C2CObjectReach
 import LCC.Cfrontend.C2CObjectDen
 import LCC.Cfrontend.C2CObjectMove
@@ -639,6 +641,7 @@ import LCC.X86.AsmexpandProof.Library
 import LCC.X86.AsmexpandProof.OpenCheck
 import LCC.X86.AsmexpandProof.Raw
 import LCC.X86.AsmexpandProof.Heap
+import LCC.X86.AsmexpandProof.Strict
 import LCC.X86.AsmexpandProof.Static.Builtin
 import LCC.X86.AsmexpandProof.Static.Copy
 import LCC.X86.AsmexpandProof.Static.Bound

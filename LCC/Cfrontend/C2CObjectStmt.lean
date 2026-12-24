@@ -63,13 +63,18 @@ theorem tr_ctype (ok : A.Ok) (hx : tr A.K a = some x) {t : Ctypes.type} (ht : A.
 theorem Act.Ok.names (ok : A.Ok) : A.K.names = A.Γ.names := by
   rw [ok.setting.names, ← ok.active.rel.names]
 
+/-- The calls of the activation return values of the type of the function. -/
+theorem Act.Ok.ranged (ok : A.Ok) : Ranged A.Γ.call := by
+  obtain ⟨code, _, h⟩ := ok.active.code
+  rw [h]; exact callWith_ranged ok.setting.sound _ _ _ _
+
 theorem test_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u) {b : Bool}
     (hv : test A.Γ u.left a = some (b, m₁, Z))
     (next : ∀ (z : World) (v : Val), A.start ≤ z → z.left = m₁ →
       bool_val v (typeof x.value) z.right = some b →
       Computes A (.Eval v (typeof x.value)) k z.right (O ++ events Z)) :
     Computes A x.value k u.right O := by
-  replace hv := test_plain hv
+  replace hv := test_plain ok.ranged hv
   rw [← ok.names] at hv
   obtain ⟨t, ht, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨⟨w, m₂, Y⟩, hw, hv⟩ := Option.bind_eq_some_iff.mp hv
@@ -114,12 +119,14 @@ abbrev RunOk (A : Act) (s : C.stmt) (t : statement) : Prop :=
 /-- One deterministic step of a statement. -/
 macro "only" : tactic => `(tactic| (intro t z hz; cases hz <;> simp_all [is_call_cont]))
 
-theorem do_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u)
+theorem do_exits (ok : A.Ok) (hx : dropped A.K a = some x) (hu : A.start ≤ u)
     (hv : value A.Γ u.left a = some (v, m₁, Z)) (next : Ending A k .normal m₁ (O ++ events Z)) :
     Goes A (.Sdo x.value) k u.right O := by
   refine Runs.of_statement (.step_do_1 ..) (by only) ?_
+  replace hv := value_settled hv
+  rw [← ok.names] at hv
   obtain ⟨s, hs, _⟩ := Option.bind_eq_some_iff.mp hv
-  obtain ⟨_, _, hv, _⟩ := value_plain hv hs
+  obtain ⟨_, _, hv, _⟩ := value_plain ok.ranged hv hs
   rw [← ok.names] at hv
   exact value_exits ok hx hu hv fun z v' hz hl _ =>
     Runs.value (.step_do_2 ..) (by only) (next z hz hl)
@@ -137,7 +144,7 @@ theorem operand_load {K : Composites} {t s : Ctypes.type} {r : Option (Out Item)
 theorem return_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u)
     (hv : valueAt A.Γ A.R u.left a = some (v, m₁, Z)) (next : Leaves A k v m₁ (O ++ events Z)) :
     Goes A (.Sreturn (some x.value)) k u.right O := by
-  replace hv := valueAt_plain hv
+  replace hv := valueAt_plain ok.ranged hv
   rw [← ok.names] at hv
   obtain ⟨t, ht, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨⟨w, m₂, Y⟩, hw, hv⟩ := Option.bind_eq_some_iff.mp hv

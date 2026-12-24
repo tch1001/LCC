@@ -175,8 +175,8 @@ def ripple (a : C.attributes) (t : type) : type :=
 def qualified (N : Names) : C.typ → Option type
   | .TInt k a => (N.type (.TInt k a)).map (ripple a)
   | .TFloat k a => (N.type (.TFloat k a)).map (ripple a)
-  | .TPtr t a => do return ripple a (.Tpointer (← qualified N t) noattr)
-  | .TArray t (some n) a => do return ripple a (.Tarray (← qualified N t) n noattr)
+  | .TPtr t a => do return ripple a (Cparser.CSemantics.Objects.aligned a (.Tpointer (← qualified N t) noattr))
+  | .TArray t n a => do return ripple a (Cparser.CSemantics.Objects.aligned a (.Tarray (← qualified N t) (n.getD 0) noattr))
   | .TNamed id a => (N.type (.TNamed id a)).map (ripple a)
   | .TStruct id a => (N.type (.TStruct id a)).map (ripple a)
   | .TUnion id a => (N.type (.TUnion id a)).map (ripple a)
