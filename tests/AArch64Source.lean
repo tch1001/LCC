@@ -86,6 +86,19 @@ def reason [ABI] (L : LCC.Integration.Source.Language (Int32 × Trace)) (opts : 
 def stackSize [ABI] (opts : FrontendHook.Options) (s : Pipeline.Source) : Int :=
   (Pipeline.stackSize (pipeline opts []) s).toOption.getD 0
 
+/-- What `linkedPasses` does not accept. -/
+def rejected [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (c : Capture) : String :=
+  if !unitPasses temps opts name c then "C-to-C passes" else
+  let T := Cfrontend.C2CProof.Objects.tableOf c.tr.c2cState c.tr.cAst
+    (Cfrontend.C2CProof.Objects.interned c.tr.c2cState.atoms c.tr.cAst)
+  let functions := match Cparser.CSemantics.Objects.names c.tr.cAst T.names with
+    | none => []
+    | some N => c.tr.cAst.filterMap fun g => match g.gdesc with
+      | .Gfundef f =>
+        if (Cfrontend.C2CProof.Objects.trFun { T with names := N } f).isSome then none else some f.fd_name.name
+      | _ => none
+  "C2C" ++ (if functions.isEmpty then "" else ": " ++ ", ".intercalate functions)
+
 /-- The text is evaluated once for all functions. -/
 def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
     (name source candidate : String) : Verdict opts temps env name source candidate :=
@@ -108,7 +121,7 @@ def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess
     | none =>
     match h' : compileWide (Pipeline.compile (pipeline opts [])) opts name c temps with
     | some q => .callsAssembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
-    | none => .refused (if unitPasses temps opts name c then "C2C" else "C-to-C passes")
+    | none => .refused (rejected opts temps name c)
   | none => .refused (reason (Source.linked console.model temps) opts env name source candidate)
 
 def megabyte : Nat := 1048576
@@ -145,7 +158,7 @@ def missing [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (
         | some i => match Machine.Elf.write i with
           | none => "ELF writer"
           | some f => if Machine.Elf.startable f (8 * megabyte) then "builtin functions" else "address space"
-  else "C2C"
+  else rejected opts temps name c
 
 def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
     (name source candidate : String) : Except String (File opts temps env name source candidate) :=
@@ -203,7 +216,7 @@ def translatedText [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Pre
     | none => .error <|
       if (compileWide (Pipeline.unbounded (pipeline opts [])) opts name c temps).isSome then "no static bound for the stack"
       else if (compileWide (Pipeline.compile (pipeline opts [])) opts name c temps).isSome then "expansion"
-      else if unitPasses temps opts name c then "C2C" else "C-to-C passes"
+      else rejected opts temps name c
   | none => .error (reason (Source.linked .none temps) opts env name source candidate)
 
 def printed (t : Trace) : ByteArray :=
