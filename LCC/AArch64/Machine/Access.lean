@@ -305,7 +305,8 @@ theorem Layout.loadable (lay : Layout A zones m) (h : Mem.loadv chunk m addr = s
   have valid := (Mem.load_valid_access _ _ _ _ _ h).1
   rw [size_chunk_conv] at valid
   rw [BitVec.add_assoc, ← ofInt_unsigned o, ← ofInt_add_ofNat]
-  exact lay.readable _ _ _ (Int.add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)) (valid _ (by omega)) ha
+  exact lay.readable _ _ _ (Int.add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _))
+    (Mem.perm_implies _ _ _ _ _ _ (valid _ (by omega)) (by constructor)) ha
 
 /-- The bytes of a store are writable. -/
 theorem Layout.storable (lay : Layout A zones m) (h : Mem.storev chunk m addr v = some m') (ha : Rep A addr wa) (k : Nat)

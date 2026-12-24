@@ -5,7 +5,7 @@ import LCC.AArch64.Machine.VolatileStep
 namespace LCC.AArch64.Machine
 open Asm Smallstep
 
-variable {A K : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
+variable {A : Place} {K : Place → Prop} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
   {rs rs' : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {base : Address} {i : Instruction}
   {l : List Inst}
 
@@ -56,7 +56,7 @@ theorem lower_volatile {e : Env} {pc : Address} {ef : ExternalFunction} {args : 
 /-- Notes for a debugger have no code. The mark in front of a block copy, of a
     volatile access or of a builtin without a meaning in CompCert has none
     either, and the code after it does what the mark says. -/
-theorem builtin_simulation {size' : Int} {p : Asm.Program} (lib_ok : Faithful abi zones img lib size' p)
+theorem builtin_simulation {p : Asm.Program} (extra : KnowsExtra p)
     (program : ge = LCC.Genv.globalenv p) {ef : ExternalFunction} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg}
     {vargs : List Val} {t : Trace} {vres : Val} {lbl : Label} {body : Code}
     (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
@@ -157,7 +157,7 @@ theorem builtin_simulation {size' : Int} {p : Asm.Program} (lib_ok : Faithful ab
     have hext : builtin_or_external_sem name sg _ vargs m t vres m' := hext
     rw [builtin_or_external_sem, ExtraBuiltin.unknown hx] at hext
     obtain ⟨pre, suf, code, -⟩ := find_split hinstr
-    obtain ⟨rfl, rfl, value⟩ := (lib_ok.extra (program ▸ hfun) (by rw [code]; exact List.mem_append_right _ List.mem_cons_self) hx hext).inv
+    obtain ⟨rfl, rfl, value⟩ := (extra (program ▸ hfun) (by rw [code]; exact List.mem_append_right _ List.mem_cons_self) hx hext).inv
     have pc := hrs ▸ mark_pc (ef := .EF_builtin name sg) (v := vres) (n := body.length) hpc (by
       cases res with
       | BR r => cases r <;> first | contradiction | simp
@@ -192,19 +192,19 @@ theorem builtin_simulation {size' : Int} {p : Asm.Program} (lib_ok : Faithful ab
         simp [hrs, Expanded.pass, set_res, undef_regs, destroyed_by_builtin, preg_of, Asm.set, hr, h14, h15, h16, h17, h30])
     exact finish rfl moved rfl pc
 
-theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi zones img lib size p) {st st' : State} {t : Trace}
+theorem simulation {K : Place} {size : Int} {p : Asm.Program} (lib_ok : Faithful abi zones img lib size p) {st st' : State} {t : Trace}
     (reach : Reachable abi img.relocation size p st)
     (step : Expanded.Step abi img.relocation (LCC.Genv.globalenv p) st t st')
-    (h : Matches K zones img lib (LCC.Genv.globalenv p) st s) :
-    (∃ s', Plus (Step zones) lib s t s' ∧ Matches K zones img lib (LCC.Genv.globalenv p) st' s') ∨
-      (distance st' < distance st ∧ t = E0 ∧ Matches K zones img lib (LCC.Genv.globalenv p) st' s) := by
+    (h : Matches (Extends K) zones img lib (LCC.Genv.globalenv p) st s) :
+    (∃ s', Plus (Step zones) lib s t s' ∧ Matches (Extends K) zones img lib (LCC.Genv.globalenv p) st' s') ∨
+      (distance st' < distance st ∧ t = E0 ∧ Matches (Extends K) zones img lib (LCC.Genv.globalenv p) st' s) := by
   cases step with
   | internal b ofs f i rs m rs' m' hpc hfun hinstr haligned hexec =>
     rcases internal_simulation h hpc hfun hinstr haligned hexec with r | ⟨d, r⟩
     · exact .inl r
     · exact .inr ⟨d, rfl, r⟩
   | builtin b ofs f ef args res rs m vargs t vres rs' m' lbl body hpc hfun hinstr hkept hbody hcode haligned hargs hext hrs =>
-    exact builtin_simulation lib_ok rfl h hpc hfun hinstr hkept hbody hcode haligned hargs hext hrs
+    exact builtin_simulation lib_ok.extra rfl h hpc hfun hinstr hkept hbody hcode haligned hargs hext hrs
   | external b ef args result rs m m₁ t rs' m' hpc hfun haligned hargs hstack hext hrs =>
     cases h with
     | @intro A _ _ _ st world pc stack kept =>
@@ -226,18 +226,19 @@ theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi zones i
         exact stack b' o' _ h' ha
 
 /-- The first states correspond, and the stack block is below the stack
-    pointer. -/
-theorem matches_initial {p : Asm.Program} {size : Int} {start : MState} {st : State} (loaded : Loaded zones img lib size p start)
-    (init : Expanded.InitialState size p st) : ∃ K rs m stk, st = .State rs m ∧ rs .SP = .Vptr stk (POfs.repr size) ∧
-      K stk = some (start.sp - POfs.repr size) ∧ Matches K zones img lib (LCC.Genv.globalenv p) st start := by
+    pointer. Only blocks that exist have addresses. -/
+theorem matches_first {p : Asm.Program} {size : Int} {start : MState} {st : State} (loaded : Loaded zones img lib size p start)
+    (init : Expanded.InitialState size p st) : ∃ (K : Place) (rs : Regset) (m : Mem) (stk : Block), st = .State rs m ∧ rs .SP = .Vptr stk (POfs.repr size) ∧
+      K stk = some (start.sp - POfs.repr size) ∧ Matches (· = K) zones img lib (LCC.Genv.globalenv p) st start ∧
+      ∀ b a, K b = some a → Mem.valid_block m b := by
   cases init with
   | intro m₀ m stk hmem hstack =>
-    obtain ⟨A, hstk, world, mem, layout⟩ := loaded.memory _ _ _ hmem hstack
+    obtain ⟨A, hstk, world, mem, layout, exist⟩ := loaded.memory _ _ _ hmem hstack
     have main := (world.linked ⟨⟨[], .Xvoid, cc_default⟩, []⟩ 0).symbol p.prog_main 0 start.pc (by
       simp only [Image.env, Env.symbolAt, loaded.main, Option.map_some]
       exact congrArg some (BitVec.add_zero _))
     refine ⟨A, _, m, stk, rfl, rfl, hstk,
-      .intro ⟨⟨?_, ?_, ?_, ?_⟩, mem, layout⟩ world (world.enter main ?_ rfl) ?_ fun _ _ h => h⟩
+      .intro ⟨⟨?_, ?_, ?_, ?_⟩, mem, layout⟩ world (world.enter main ?_ rfl) ?_ rfl, exist⟩
     · intro r
       cases r <;> simp only [Asm.set, reduceCtorEq, Preg.IR.injEq, if_false, if_true] <;> try trivial
       exact loaded.link
@@ -259,6 +260,12 @@ theorem matches_initial {p : Asm.Program} {size : Int} {start : MState} {st : St
       simp only [POfs.repr, I64.repr, BitVec.toNat_sub, BitVec.toNat_ofInt]
       omega
 
+theorem matches_initial {p : Asm.Program} {size : Int} {start : MState} {st : State} (loaded : Loaded zones img lib size p start)
+    (init : Expanded.InitialState size p st) : ∃ (K : Place) (rs : Regset) (m : Mem) (stk : Block), st = .State rs m ∧ rs .SP = .Vptr stk (POfs.repr size) ∧
+      K stk = some (start.sp - POfs.repr size) ∧ Matches (Extends K) zones img lib (LCC.Genv.globalenv p) st start :=
+  let ⟨K, rs, m, stk, e, sp, place, h, _⟩ := matches_first loaded init
+  ⟨K, rs, m, stk, e, sp, place, h.imp fun _ e => e ▸ fun _ _ h => h⟩
+
 /-- The machine runs the loaded program as the semantics of expanded assembly
     says. -/
 theorem machine_forward {p : Asm.Program} {size : Int} {start : MState}
@@ -266,7 +273,7 @@ theorem machine_forward {p : Asm.Program} {size : Int} {start : MState}
     ForwardSimulation (Expanded.semantics abi img.relocation size p)
       (semantics zones lib (LCC.Genv.to_senv (LCC.Genv.globalenv p)) start) := by
   refine forward_simulation_star (fun _ => rfl)
-    (fun st s => Reachable abi img.relocation size p st ∧ ∃ K, Matches K zones img lib (LCC.Genv.globalenv p) st s) ?_ ?_ distance ?_
+    (fun st s => Reachable abi img.relocation size p st ∧ ∃ K : Place, Matches (Extends K) zones img lib (LCC.Genv.globalenv p) st s) ?_ ?_ distance ?_
   · intro st init
     obtain ⟨K, _, _, _, -, -, -, m⟩ := matches_initial loaded init
     exact ⟨start, rfl, ⟨_, E0, init, .refl _⟩, K, m⟩
@@ -285,10 +292,10 @@ theorem machine_forward {p : Asm.Program} {size : Int} {start : MState}
     · exact .inr ⟨less, e, reach, K, h'⟩
 
 /-- The same for a part of an execution. The blocks stay where they are. -/
-theorem machine_star {p : Asm.Program} {size : Int} (lib_ok : Faithful abi zones img lib size p) {st st' : State} {t : Trace}
+theorem machine_star {K : Place} {p : Asm.Program} {size : Int} (lib_ok : Faithful abi zones img lib size p) {st st' : State} {t : Trace}
     (run : Star (Expanded.Step abi img.relocation) (LCC.Genv.globalenv p) st t st') {s : MState}
-    (reach : Reachable abi img.relocation size p st) (h : Matches K zones img lib (LCC.Genv.globalenv p) st s) :
-    ∃ s', Star (Step zones) lib s t s' ∧ Matches K zones img lib (LCC.Genv.globalenv p) st' s' := by
+    (reach : Reachable abi img.relocation size p st) (h : Matches (Extends K) zones img lib (LCC.Genv.globalenv p) st s) :
+    ∃ s', Star (Step zones) lib s t s' ∧ Matches (Extends K) zones img lib (LCC.Genv.globalenv p) st' s' := by
   induction run generalizing s with
   | refl => exact ⟨s, .refl _, h⟩
   | step step _ e ih =>

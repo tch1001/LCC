@@ -8,7 +8,7 @@ import LCC.AArch64.ExpandBuiltin
 namespace LCC.AArch64.Machine
 open Asm Asmgen Smallstep Expand
 
-variable {A K : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
+variable {A : Place} {K : Place → Prop} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
   {rs rs' t : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {c : Code}
 
 /-- A register for numbers. -/

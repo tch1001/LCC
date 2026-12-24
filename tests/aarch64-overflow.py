@@ -7,7 +7,8 @@ usage: aarch64-overflow.py WORK_DIR "BYTES ..." NAME=FILE.c ...
 
 WORK_DIR is that of aarch64-elf.sh. NAME.margin has the bytes below the stack
 that must not belong to the file. In the process nothing is mapped there, and
-an address there is the only place where it may fault.
+an address there is the only place where it may fault. Programs with NAME.heap
+are left out: the theorem about `malloc` wants enough stack.
 """
 import importlib.util
 import os
@@ -29,6 +30,8 @@ def main():
     same, short, bad = 0, 0, 0
     for item in sys.argv[3:]:
         name = item.split("=", 1)[0]
+        if (work / f"{name}.heap").exists():
+            continue
         image = (work / f"{name}.elf").read_bytes()
         margin = int((work / f"{name}.margin").read_text())
         given = work / f"{name}.in"

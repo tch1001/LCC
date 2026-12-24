@@ -349,7 +349,72 @@ theorem stub_cases {name : String} {sg : Signature} (h : stub (.EF_external name
   · exact .inr (.inr (by assumption))
   · contradiction
 
-/-- The words of the routines do what the semantics of system calls says. -/
+variable {A : Place} {rs : Regset} {m m₁ m' : Mem} {abi : Archi.AbiKind}
+
+/-- The words of a routine do what the semantics of system calls says. -/
+theorem stub_call {ef : ExternalFunction} {args : List Val} {res : Val} {t : Trace} {ge : Senv.T} (ok : stub ef ≠ [])
+    (st : Start A zones rs m s) (code : Stub zones s.mem s.pc (stub ef)) (hargs : extcall_arguments abi rs m (ef_sig ef) args)
+    (hy : Expanded.yield (rs .SP) m = some m₁) (hext : external_call ef ge args m₁ t res m') :
+    ∃ s', Steps zones (stub ef).length s t s' ∧ t.length ≤ 1 ∧ s'.pc = s.x 30 ∧ (∀ x, zones.fixed x → s'.mem x = s.mem x) ∧
+      Start A zones (set_pair (loc_external_result (ef_sig ef)) res (undef_caller_save_regs rs)) m' s' := by
+  obtain ⟨-, -, below⟩ := st.mem.yield (n := 16) st.layout st.regs.sp hy (by decide) fun _ _ => rfl
+  have own : zones.readable (slot s) ∧ zones.writable (slot s) := below 16 (by decide) (by decide)
+  cases ef <;> try exact absurd rfl ok
+  rename_i name sg
+  have plain : ExtraBuiltin.lookup name sg = none :=
+    ExtraBuiltin.lookup_none (by rcases stub_cases ok with rfl | rfl | rfl <;> decide) sg
+  have hext : function name sg _ _ _ _ _ _ := hext
+  rw [function_call plain] at hext
+  cases hext with
+  | intro sv l n _ call len =>
+    cases call_values (service_args call) st.regs hargs
+    have finish : ∀ {rt : Routine} {s'}, stub (.EF_external name sg) = rt.words →
+        Served zones rt s [.Event_syscall name ((sv.shown (intArgs s sg.sig_args.length)).map .EVint) (.EVint n)]
+          (sv.value (intArgs s sg.sig_args.length) n) s' →
+        ∃ s', Steps zones (stub (.EF_external name sg)).length s
+          [.Event_syscall name ((sv.shown (intArgs s sg.sig_args.length)).map .EVint) (.EVint n)] s' ∧
+          [Event.Event_syscall name ((sv.shown (intArgs s sg.sig_args.length)).map .EVint) (.EVint n)].length ≤ 1 ∧ s'.pc = s.x 30 ∧
+          (∀ x, zones.fixed x → s'.mem x = s.mem x) ∧
+          Start A zones (set_pair (loc_external_result (ef_sig (.EF_external name sg)))
+            (sv.value (intArgs s sg.sig_args.length) n) (undef_caller_save_regs rs)) m₁ s' := by
+      intro rt s' words served
+      refine ⟨s', by rw [words]; exact served.steps, Nat.le_refl _, served.pc, served.keep, ?_⟩
+      obtain ⟨mem, lay, -⟩ := st.mem.yield st.layout st.regs.sp hy (by decide) served.scratch
+      have value := service_value call (intArgs s sg.sig_args.length) n
+      refine ⟨st.regs.returned served.same.kept (value.imp (·.1) (·.1)) ?_, mem, lay⟩
+      rcases value with ⟨-, k, e⟩ | ⟨-, e⟩
+      · have := served.value k e
+        rw [e]
+        exact this
+      · rw [e]; trivial
+    rcases stub_cases ok with rfl | rfl | rfl
+    · simp only [service, if_true] at call
+      split at call <;> cases call
+      rename_i ty
+      have one : intArgs s sg.sig_args.length = [(s.x 0).setWidth 32] := by rw [(takes_ok ty).1]; rfl
+      obtain ⟨s', served⟩ := putchar_served code own n
+      refine finish (rt := putcharCode) rfl ?_ (s' := s')
+      rw [one]
+      exact served
+    · simp only [service, show ¬ ("getchar" = "putchar") by decide, if_false, if_true] at call
+      split at call <;> cases call
+      rename_i ty
+      have none : intArgs s sg.sig_args.length = [] := by rw [(takes_ok ty).1]; rfl
+      obtain ⟨s', served⟩ := getchar_served code own n
+      refine finish (rt := getcharCode) rfl ?_ (s' := s')
+      rw [none]
+      exact served
+    · simp only [service, show ¬ ("exit" = "putchar") by decide, show ¬ ("exit" = "getchar") by decide, if_false,
+        if_true] at call
+      split at call <;> cases call
+      rename_i ty
+      have one : intArgs s sg.sig_args.length = [(s.x 0).setWidth 32] := by rw [(takes_ok ty).1]; rfl
+      obtain ⟨s', served⟩ := exit_served code n
+      refine finish (rt := exitCode) rfl ?_ (s' := s')
+      rw [one]
+      exact served
+
+/-- So they are a faithful library. -/
 theorem stubs_faithful [Caller] {p : Asm.Program} {r : Loading} (hr : r.image.stub = stub) (abi : Archi.AbiKind)
     (zones : Zones) (size : Int) (h : onlyStubs p = true) :
     Faithful abi zones r.image (stubLibrary zones r) size p := by
@@ -360,62 +425,8 @@ theorem stubs_faithful [Caller] {p : Asm.Program} {r : Loading} (hr : r.image.st
     obtain ⟨a, ha', -, code⟩ := world.external b ef hf
     cases ha.symm.trans ha'
     rw [hr] at code
-    obtain ⟨-, -, below⟩ := st.mem.yield (n := 16) st.layout st.regs.sp hy (by decide) fun _ _ => rfl
-    have own : zones.readable (slot s) ∧ zones.writable (slot s) := below 16 (by decide) (by decide)
-    cases ef <;> try exact absurd rfl ok
-    rename_i name sg
-    have plain : ExtraBuiltin.lookup name sg = none :=
-      ExtraBuiltin.lookup_none (by rcases stub_cases ok with rfl | rfl | rfl <;> decide) sg
-    have hext : function name sg _ _ _ _ _ _ := hext
-    rw [function_call plain] at hext
-    cases hext with
-    | intro sv l n _ call len =>
-      cases call_values (service_args call) st.regs hargs
-      have finish : ∀ {rt : Routine} {s'}, stub (.EF_external name sg) = rt.words →
-          Served zones rt s [.Event_syscall name ((sv.shown (intArgs s sg.sig_args.length)).map .EVint) (.EVint n)]
-            (sv.value (intArgs s sg.sig_args.length) n) s' →
-          ∃ A' s', (∀ b a, A b = some a → A' b = some a) ∧ (stubLibrary zones r).run (.EF_external name sg) s
-            [.Event_syscall name ((sv.shown (intArgs s sg.sig_args.length)).map .EVint) (.EVint n)] s' ∧ s'.pc = s.x 30 ∧
-            (∀ x, zones.fixed x → s'.mem x = s.mem x) ∧
-            Start A' zones (set_pair (loc_external_result (ef_sig (.EF_external name sg)))
-              (sv.value (intArgs s sg.sig_args.length) n) (undef_caller_save_regs rs)) m₁ s' := by
-        intro rt s' words served
-        refine ⟨A, s', fun _ _ h => h, ⟨by rw [hr]; exact ok, Nat.le_refl _, by rw [hr, words]; exact served.steps, by rw [hr]; exact code⟩,
-          served.pc, served.keep, ?_⟩
-        obtain ⟨mem, lay, -⟩ := st.mem.yield st.layout st.regs.sp hy (by decide) served.scratch
-        have value := service_value call (intArgs s sg.sig_args.length) n
-        refine ⟨st.regs.returned served.same.kept (value.imp (·.1) (·.1)) ?_, mem, lay⟩
-        rcases value with ⟨-, k, e⟩ | ⟨-, e⟩
-        · have := served.value k e
-          rw [e]
-          exact this
-        · rw [e]; trivial
-      rcases stub_cases ok with rfl | rfl | rfl
-      · simp only [service, if_true] at call
-        split at call <;> cases call
-        rename_i ty
-        have one : intArgs s sg.sig_args.length = [(s.x 0).setWidth 32] := by rw [(takes_ok ty).1]; rfl
-        obtain ⟨s', served⟩ := putchar_served code own n
-        refine finish (rt := putcharCode) rfl ?_ (s' := s')
-        rw [one]
-        exact served
-      · simp only [service, show ¬ ("getchar" = "putchar") by decide, if_false, if_true] at call
-        split at call <;> cases call
-        rename_i ty
-        have none : intArgs s sg.sig_args.length = [] := by rw [(takes_ok ty).1]; rfl
-        obtain ⟨s', served⟩ := getchar_served code own n
-        refine finish (rt := getcharCode) rfl ?_ (s' := s')
-        rw [none]
-        exact served
-      · simp only [service, show ¬ ("exit" = "putchar") by decide, show ¬ ("exit" = "getchar") by decide, if_false,
-          if_true] at call
-        split at call <;> cases call
-        rename_i ty
-        have one : intArgs s sg.sig_args.length = [(s.x 0).setWidth 32] := by rw [(takes_ok ty).1]; rfl
-        obtain ⟨s', served⟩ := exit_served code n
-        refine finish (rt := exitCode) rfl ?_ (s' := s')
-        rw [one]
-        exact served
+    obtain ⟨s', steps, one, next, keep, st'⟩ := stub_call ok st code hargs hy hext
+    exact ⟨A, s', fun _ _ h => h, ⟨by rw [hr]; exact ok, one, by rw [hr]; exact steps, by rw [hr]; exact code⟩, next, keep, st'⟩
   · intro ef s s₁ s₂ t₁ t₂ h₁ h₂
     exact h₁.2.2.1.determ h₂.2.2.1 h₁.2.1 h₂.2.1
   · intro ef s s' t h

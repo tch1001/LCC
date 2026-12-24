@@ -162,8 +162,8 @@ theorem Goes.trans {st st₁ st₂ : State} {s s₁ s₂ : MState} {t t' : Trace
 theorem plus_restrict (hr : r.image.stub = stub) (part : Part less zones)
     (lib_ok : Faithful abi zones r.image (stubLibrary zones r) size p) {st st' : State} {t : Trace}
     (run : Plus (Expanded.Step abi r.image.relocation) (LCC.Genv.globalenv p) st t st') {s : MState}
-    (reach : Reachable abi r.image.relocation size p st) (h : Matches K zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st s) :
-    (∃ s', Goes less st s t st' s' ∧ Matches K zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st' s') ∨ Stops less zones s t := by
+    (reach : Reachable abi r.image.relocation size p st) (h : Matches (Extends K) zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st s) :
+    (∃ s', Goes less st s t st' s' ∧ Matches (Extends K) zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st' s') ∨ Stops less zones s t := by
   have plus : ∀ {s s' : MState} {t : Trace}, Plus (Step zones) (stubLibrary zones r) s t s' →
       Plus (fun _ : Unit => ProcessStep less) () s t s' ∨ Stops less zones s t := by
     have star : ∀ {s s' : MState} {t : Trace}, Star (Step zones) (stubLibrary zones r) s t s' →
@@ -184,8 +184,8 @@ theorem plus_restrict (hr : r.image.stub = stub) (part : Part less zones)
       · exact (star rest).imp (fun rest => plus_star_trans _ first rest rfl) (.before (plus_star _ first))
       · exact .inr (stops.more _)
   have one : ∀ {st st' : State} {t : Trace} {s : MState}, Expanded.Step abi r.image.relocation (LCC.Genv.globalenv p) st t st' →
-      Reachable abi r.image.relocation size p st → Matches K zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st s →
-      (∃ s', Goes less st s t st' s' ∧ Matches K zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st' s') ∨ Stops less zones s t := by
+      Reachable abi r.image.relocation size p st → Matches (Extends K) zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st s →
+      (∃ s', Goes less st s t st' s' ∧ Matches (Extends K) zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st' s') ∨ Stops less zones s t := by
     intro st st' t s step reach h
     rcases simulation lib_ok reach step h with ⟨s', run, h'⟩ | ⟨less, rfl, h'⟩
     · exact (plus run).imp_left fun run => ⟨s', .inl run, h'⟩
@@ -195,9 +195,9 @@ theorem plus_restrict (hr : r.image.stub = stub) (part : Part less zones)
     rintro st st' t step ⟨st₀, t₀, init, before⟩
     exact ⟨st₀, t₀ ** t, init, star_right _ before step rfl⟩
   have star : ∀ {st st' : State} {t : Trace} {s : MState}, Star (Expanded.Step abi r.image.relocation) (LCC.Genv.globalenv p) st t st' →
-      Reachable abi r.image.relocation size p st → Matches K zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st s →
+      Reachable abi r.image.relocation size p st → Matches (Extends K) zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st s →
       (∃ s', (t = E0 ∧ st' = st ∧ s' = s ∨ Goes less st s t st' s') ∧
-        Matches K zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st' s') ∨ Stops less zones s t := by
+        Matches (Extends K) zones r.image (stubLibrary zones r) (LCC.Genv.globalenv p) st' s') ∨ Stops less zones s t := by
     intro st st' t s run reach h
     induction run generalizing s with
     | refl => exact .inl ⟨s, .inl ⟨rfl, rfl, rfl⟩, h⟩

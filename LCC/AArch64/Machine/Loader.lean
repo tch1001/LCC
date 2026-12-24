@@ -406,7 +406,7 @@ theorem build_launch [Caller] (h : build p align lo mid data size lits stub t₀
         rcases h with ⟨rfl, h₁, h₂, -⟩ | ⟨h₁, h₂, h₃⟩
         · rw [codes _ (by omega) (by omega)]; exact value
         · rw [values _ (by omega) (by omega)]; exact value
-      refine ⟨placeAt c q, stack.trans (congrArg some hq), ?_, rel.alloc alloc, ?_⟩
+      refine ⟨placeAt c q, stack.trans (congrArg some hq), ?_, rel.alloc alloc, ?_, ?_⟩
       · rw [hl]
         refine (((checkWorld_ok world pos (show mid < 2 ^ 64 by omega) rfl).congr fun x hx => ?_).rights ?_ (fun _ => Loading.text)
           fun _ h => h).move fun b a lt h => ?_
@@ -420,8 +420,8 @@ theorem build_launch [Caller] (h : build p align lo mid data size lits stub t₀
         rw [placeOf, placeAt, if_neg ne] at h
         rw [placeAt, if_neg ne, h]
       · refine (below.alloc (data' := q.toNat + size) (by omega) dle alloc stack (by omega) (by omega)).layout pos (by omega)
-          (by omega) (by omega) (by omega) fun b o a hp ha => ?_
-        refine (fun h => ⟨Or.inr h, h⟩ : _ → _ ∧ (data ≤ (a + BitVec.ofInt 64 o).toNat ∧ (a + BitVec.ofInt 64 o).toNat < c.top ∨
+          (by omega) (by omega) (by omega) (fun x h₁ h₂ => .inl ⟨h₁, Nat.lt_of_lt_of_le h₂ code⟩) fun b o a hp ha => ?_
+        refine (Or.imp_right (fun h => ⟨Or.inr h, h⟩) : _ ∨ _ → _ ∨ _ ∧ (data ≤ (a + BitVec.ofInt 64 o).toNat ∧ (a + BitVec.ofInt 64 o).toNat < c.top ∨
           s.sp.toNat ≤ (a + BitVec.ofInt 64 o).toNat + size ∧ (a + BitVec.ofInt 64 o).toNat < s.sp.toNat)) ?_
         have inv := Mem.perm_alloc_inv _ _ _ _ _ alloc b o _ _ hp
         split at inv
@@ -429,8 +429,22 @@ theorem build_launch [Caller] (h : build p align lo mid data size lits stub t₀
           cases stack.symm.trans ha
           have : (q + BitVec.ofInt 64 o).toNat = q.toNat + o.toNat := by
             rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
-          omega
-        · exact .inl ((below.address (by omega) inv ha).imp_right (Nat.lt_of_lt_of_le · top))
+          exact .inr (.inr (by omega))
+        · exact (below.address (by omega) inv ha).imp_right fun h => .inl (h.imp_right (Nat.lt_of_lt_of_le · top))
+      · intro b a ha
+        have lt : Pos.lt b c.next.succ := by
+          refine Classical.byContradiction fun no => ?_
+          have le : Pos.le c.next.succ b := Nat.le_of_not_lt no
+          have ne : b ≠ c.next := by rintro rfl; exact Pos.lt_irrefl _ (Nat.lt_of_lt_of_le (Pos.lt_succ _) le)
+          have old : Pos.le ((Cursor.start align lo data).addAll p.prog_defs).next b := by
+            rw [show Cursor.addAll _ p.prog_defs = c from hc]
+            exact Pos.le_trans (Pos.le_succ _) le
+          have none := Cursor.addAll_new p.prog_defs (.start align lo data) old
+          rw [show Cursor.addAll _ p.prog_defs = c from hc] at none
+          rw [placeAt, if_neg ne, none] at ha
+          cases (PTree.gempty _ b).symm.trans ha
+        rw [Mem.valid_block, Mem.nextblock_alloc _ _ _ _ _ alloc, ← next']
+        exact lt
   · contradiction
 
 theorem load_launch [Caller] (h : load p align lo size stub = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :

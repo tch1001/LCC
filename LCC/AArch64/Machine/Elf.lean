@@ -9,14 +9,15 @@
   the rights of the process: those of the segments, and the stack.
 
   In front of the program there is start-up code, which calls `main` and
-  ends the process with its result.
+  ends the process with its result. A program that calls `malloc` gets a third
+  segment, which is the arena.
 
   The file that `write` produced is read again and compared with the memory
   of the loaded program, so the theorems (`started_launch`, `returned`) do not
   depend on how it was written.
 -/
 import LCC.AArch64.Machine.Ending
-import LCC.AArch64.Machine.Stubs
+import LCC.AArch64.Machine.HeapCode
 
 namespace LCC.AArch64.Machine.Elf
 open Asm Smallstep SystemCalls
@@ -100,10 +101,10 @@ def programHeader (type flags offset address stored size align : Nat) : List UIn
 
 /-- The address of the file in memory, and the size of its headers. -/
 def imageBase : Nat := 0x400000
-def headerSize : Nat := 64 + 3 * 56
+def headerSize : Nat := 64 + 4 * 56
 /-- The start-up code, and the program. -/
 def entryPoint : Nat := imageBase + headerSize
-def codeStart : Nat := entryPoint + 24
+def codeStart : Nat := entryPoint + 32
 
 /-- `bl main; mov x8, #94; svc #0` at address `a` -/
 def startWords (a main : Address) : List Word :=
@@ -121,16 +122,17 @@ def withoutZeros (mem : Memory) (a : Nat) : Nat → Nat
   | 0 => 0
   | n + 1 => if mem (BitVec.ofNat 64 (a + n)) = 0 then withoutZeros mem a n else n + 1
 
-def assemble (r : Loading) : ByteArray :=
+def assemble (r : Loading) (heap : Bool := false) : ByteArray :=
   let text := r.mid - imageBase
   let mem := r.start.mem
   let stored := withoutZeros mem r.data (r.limit - r.data)
   let start := look (storeWords ∅ (BitVec.ofNat 64 entryPoint) (startWords (BitVec.ofNat 64 entryPoint) r.start.pc))
   let head := ident ++ bytes 8 0 ++ bytes 2 2 ++ bytes 2 183 ++ bytes 4 1 ++ bytes 8 entryPoint ++ bytes 8 64 ++
-    bytes 8 0 ++ bytes 4 0 ++ bytes 2 64 ++ bytes 2 56 ++ bytes 2 3 ++ bytes 2 64 ++ bytes 2 0 ++ bytes 2 0 ++
+    bytes 8 0 ++ bytes 4 0 ++ bytes 2 64 ++ bytes 2 56 ++ bytes 2 (if heap then 4 else 3) ++ bytes 2 64 ++ bytes 2 0 ++ bytes 2 0 ++
     programHeader 1 5 0 imageBase text text 0x10000 ++
     programHeader 1 6 text r.data stored (r.limit - r.data + 16) 0x10000 ++
-    programHeader 0x6474e551 6 0 0 0 0 16
+    programHeader 0x6474e551 6 0 0 0 0 16 ++
+    (if heap then programHeader 1 6 0 heapBase 0 heapSize 0x10000 else bytes 56 0)
   dump mem r.data stored (dump mem codeStart (r.mid - codeStart) (dump start entryPoint (codeStart - entryPoint) ⟨head.toArray⟩))
 
 /-- `p` holds for all numbers below `n`. -/
@@ -168,14 +170,21 @@ def checkFile (r : Loading) (f : ByteArray) : Bool :=
     checkStart r f e && covers f e.segments r.start.mem r.lo r.mid &&
       covers f e.segments r.start.mem r.data r.limit && grants e.segments [0, 2] r.lo r.mid && grants e.segments [1, 2] r.data r.limit
 
-/-- The executable file of a loaded program. -/
-def write (r : Loading) : Option ByteArray :=
-  let f := assemble r
-  if checkFile r f then some f else none
+/-- There is an arena apart from the program. Its first eight bytes are zero.
+    Nobody may write to address 0. -/
+def checkHeap (r : Loading) (f : ByteArray) : Bool :=
+  (parse f).any fun e =>
+    decide (0 < r.data) && decide (r.mid ≤ heapBase) && decide (r.limit ≤ heapBase) && e.segments.all (fun g => decide (0 < g.address)) &&
+      covers f e.segments (fun _ => 0) heapBase (heapBase + 8) && grants e.segments [1, 2] heapBase (heapBase + heapSize)
+
+/-- The executable file of a loaded program, with an arena if it wants one. -/
+def write (r : Loading) (heap : Bool := false) : Option ByteArray :=
+  let f := assemble r heap
+  if checkFile r f && (!heap || checkHeap r f) then some f else none
 
 /-! ## Correctness -/
 
-variable {f : ByteArray} {r : Loading} {size : Nat} {s : MState}
+variable {f : ByteArray} {r : Loading} {size : Nat} {s s' : MState} {heap : Bool}
 
 theorem covers_ok {l : List Segment} {mem : Memory} {a b : Nat} (h : covers f l mem a b = true)
     (hs : ∀ g ∈ l, ∀ (x : Address) v, g.byte f x.toNat = some v → s.mem x = v) (x : Address) (lower : a ≤ x.toNat)
@@ -192,11 +201,19 @@ theorem grants_ok {l : List Segment} {bits : List Nat} {a b : Nat} (h : grants l
   obtain ⟨⟨flags, lower⟩, upper⟩ := h
   exact ⟨g, hg, upper, fun bit hb x h₁ h₂ => ⟨flags bit hb, by omega, by omega⟩⟩
 
-theorem write_ok (h : write r = some f) : checkFile r f = true := by
+theorem write_ok (h : write r heap = some f) : checkFile r f = true := by
   unfold write at h
   dsimp only at h
   split at h <;> cases h
-  assumption
+  rename_i ok
+  exact (Bool.and_eq_true _ _ ▸ ok).1
+
+theorem write_heap (h : write r true = some f) : checkHeap r f = true := by
+  unfold write at h
+  dsimp only at h
+  split at h <;> cases h
+  rename_i ok
+  exact (Bool.and_eq_true _ _ ▸ ok).2
 
 theorem bytes_covered {mem : Memory} {a : Address} {n : Nat} (small : a.toNat + n < 2 ^ 64)
     (h : ∀ x : Address, a.toNat ≤ x.toNat → x.toNat < a.toNat + n → s.mem x = mem x) {k size : Nat} (hk : k + size ≤ n) :
@@ -208,7 +225,7 @@ theorem bytes_covered {mem : Memory} {a : Address} {n : Nat} (small : a.toNat + 
   exact h _ (by omega) (by omega)
 
 /-- The start-up code of the file in memory. -/
-theorem started_stub (h : write r = some f) (started : Started f size s) :
+theorem started_stub (h : write r heap = some f) (started : Started f size s) :
     s.pc = BitVec.ofNat 64 entryPoint ∧ Stub (zones f size s.sp) s.mem s.pc (startWords s.pc r.start.pc) ∧
       target s.pc (((r.start.pc - s.pc) >>> 2).setWidth 26) = r.start.pc ∧ r.start.pc ≠ s.pc + 4 ∧ entryPoint + 12 ≤ r.lo := by
   have ok := write_ok h
@@ -222,7 +239,7 @@ theorem started_stub (h : write r = some f) (started : Started f size s) :
   rw [pc]
   have same := fun x : Address => covers_ok covered (fun g hg => (segments g hg).2) x
   have start : (BitVec.ofNat 64 entryPoint).toNat = entryPoint := by decide
-  have low : entryPoint = 4194536 := by decide
+  have low : entryPoint = 4194592 := by decide
   have here : ∀ k, k < 12 → (BitVec.ofNat 64 entryPoint + BitVec.ofNat 64 k).toNat = entryPoint + k := by
     intro k hk
     rw [BitVec.toNat_add, start, BitVec.toNat_ofNat]
@@ -250,7 +267,7 @@ theorem started_stub (h : write r = some f) (started : Started f size s) :
 
 /-- The kernel starts the file in a state from which one instruction leads to
     a state in which the program may start. -/
-theorem started_launch (h : write r = some f) (started : Started f size s) :
+theorem started_launch (h : write r heap = some f) (started : Started f size s) :
     ∃ s', ProcessStep (zones f size s.sp) s E0 s' ∧ s'.sp = s.sp ∧ s.pc ≠ caller.address ∧ s'.pc ≠ caller.address ∧
       @Launch caller r size s' := by
   obtain ⟨pc, stub, reach, ne, le⟩ := started_stub h started
@@ -273,8 +290,8 @@ theorem started_launch (h : write r = some f) (started : Started f size s) :
     have inside : Reserved r.lo r.mid (s.pc + 4) := inside
     rw [ret] at inside
     have := inside.1
-    have : (caller.address).toNat = 4194540 := by decide
-    have : entryPoint = 4194536 := by decide
+    have : (caller.address).toNat = 4194596 := by decide
+    have : entryPoint = 4194592 := by decide
     omega
 
 theorem Process.fixed {zones : Zones} {s s' : MState} {t : Trace} (h : Star (fun _ : Unit => ProcessStep zones) () s t s')
@@ -284,7 +301,7 @@ theorem Process.fixed {zones : Zones} {s s' : MState} {t : Trace} (h : Star (fun
   | step h _ _ ih => exact ih.trans (h.fixed hx)
 
 /-- After the return of `main` the process ends with its result. -/
-theorem returned (h : write r = some f) (started : Started f size s) {t : Trace} {s' : MState}
+theorem returned (h : write r heap = some f) (started : Started f size s) {t : Trace} {s' : MState}
     (run : Star (fun _ : Unit => ProcessStep (zones f size s.sp)) () s t s') (pc : s'.pc = caller.address) :
     ∃ s'', (∀ n, ¬ Ends (zones f size s.sp) s' n) ∧ ProcessStep (zones f size s.sp) s' E0 s'' ∧
       Ends (zones f size s.sp) s'' (lowByte ((s'.x 0).setWidth 32)) := by
@@ -308,7 +325,7 @@ theorem returned (h : write r = some f) (started : Started f size s) {t : Trace}
     contradiction
 
 /-- The file gives the rights that the program needs. -/
-theorem written_zones (h : write r = some f) (sp : Address) : (r.zones size sp).Le (zones f size sp) := by
+theorem written_zones (h : write r heap = some f) (sp : Address) : (r.zones size sp).Le (zones f size sp) := by
   have ok := write_ok h
   cases he : parse f with
   | none => rw [checkFile, he] at ok; contradiction
@@ -328,5 +345,43 @@ theorem written_zones (h : write r = some f) (sp : Address) : (r.zones size sp).
       · exact .inr stack
     · rintro x ⟨h₁, h₂⟩
       exact ⟨e, he, g, hg, code 0 (by simp) x h₁ h₂⟩
+
+/-- The first instruction, a call, has no effect on memory. -/
+theorem started_memory (h : write r heap = some f) (started : Started f size s) (first : ProcessStep (zones f size s.sp) s E0 s') :
+    s'.mem = s.mem := by
+  obtain ⟨-, stub, -⟩ := started_stub h started
+  have call := stub.instruction (k := 0) rfl (by simp) rfl (.quiet rfl)
+  cases (first.determ (symbols := LCC.Genv.to_senv (LCC.Genv.empty_genv [] : Asm.Genv)) call).2 rfl
+  rfl
+
+/-- The process has the arena. -/
+theorem written_heap (h : write r true = some f) (started : Started f size s) :
+    s.mem arena = 0 ∧ cellOf s.mem = 0 ∧ ¬ (zones f size s.sp).writable 0 ∧ r.mid ≤ heapBase ∧ r.limit ≤ heapBase ∧ 0 < r.data ∧
+      heapBase + heapSize + size ≤ s.sp.toNat ∧
+      ∀ x : Address, heapBase ≤ x.toNat → x.toNat < heapBase + heapSize → (zones f size s.sp).readable x ∧ (zones f size s.sp).writable x := by
+  have ok := write_heap h
+  obtain ⟨⟨e, he, -, segments⟩, -⟩ := started
+  rw [checkHeap, he] at ok
+  simp only [Option.any_some, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at ok
+  obtain ⟨⟨⟨⟨⟨data, mid⟩, limit⟩, low⟩, covered⟩, writable⟩ := ok
+  obtain ⟨g, hg, upper, own⟩ := grants_ok writable
+  have room := (segments g hg).1
+  have base : heapBase = 2 ^ 36 := rfl
+  have zero : ∀ k < 8, s.mem (arena + BitVec.ofNat 64 k) = 0 := by
+    intro k hk
+    have e : (arena + BitVec.ofNat 64 k).toNat = heapBase + k := by
+      rw [BitVec.toNat_add, arena_toNat, BitVec.toNat_ofNat]
+      omega
+    exact covers_ok covered (fun g hg => (segments g hg).2) _ (by omega) (by omega)
+  refine ⟨by simpa using zero 0 (by decide), read_word fun k hk => ?_, ?_, mid, limit, data, by omega, fun x h₁ h₂ => ?_⟩
+  · rw [zero k hk]
+    simp [byte]
+  · have null : (0 : Address).toNat = 0 := rfl
+    rintro (⟨e', he', g', hg', -, h₁, -⟩ | ⟨h₁, -⟩)
+    · cases he.symm.trans he'
+      have := low g' hg'
+      omega
+    · omega
+  · exact ⟨.inl ⟨e, he, g, hg, own 2 (by simp) x h₁ h₂⟩, .inl ⟨e, he, g, hg, own 1 (by simp) x h₁ h₂⟩⟩
 
 end LCC.AArch64.Machine.Elf

@@ -12,6 +12,10 @@ the stack pointer below the arguments. The other registers contain garbage,
 which a program may not notice. Exactly the stated
 amount of stack is there. The only system calls are write, read and
 exit_group.
+
+If there is a file NAME.heap, the program uses the `malloc` of
+`Machine.HeapCode`. Such a process may also do the beginning of what the
+program does and then write to address 0, when the arena is full.
 """
 import os
 from pathlib import Path
@@ -116,14 +120,18 @@ def reference(source, native, data, limit):
 def main():
     work = Path(sys.argv[1])
     limit = int(os.environ.get("LIMIT", "300"))
-    agree, bad = {"gcc": 0, "CompCert": 0}, 0
+    agree, full, bad = {"gcc": 0, "CompCert": 0}, [], 0
     for item in sys.argv[2:]:
         name, source = item.split("=", 1)
         given = work / f"{name}.in"
         data = given.read_bytes() if given.exists() else b""
         try:
             compiler, expected = reference(source, work / f"{name}.native", data, limit)
-            actual = process((work / f"{name}.elf").read_bytes(), int((work / f"{name}.stack").read_text()), data, limit)
+            faults = [] if (work / f"{name}.heap").exists() else None
+            actual = process((work / f"{name}.elf").read_bytes(), int((work / f"{name}.stack").read_text()), data, limit, faults)
+            if faults and faults[0] == 0 and actual[1] is None and expected[0].startswith(actual[0]):
+                full.append(name)
+                continue
             if actual != expected:
                 n = next((k for k, (a, b) in enumerate(zip(*(x[0] for x in (expected, actual)))) if a != b), 0)
                 raise RuntimeError(f"expected {expected[1]}, {expected[0][max(n - 40, 0):n + 80]!r}\n"
@@ -136,6 +144,8 @@ def main():
             bad += 1
             print(f"{name}: {e}")
     print(f"{agree['gcc']} executable files agree with gcc, {agree['CompCert']} with x86-64 CompCert, {bad} do not")
+    if full:
+        print(f"{len(full)} do the beginning of it, until malloc has no memory: {' '.join(full)}")
     return bad != 0
 
 

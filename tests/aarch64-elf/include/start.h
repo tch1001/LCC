@@ -354,8 +354,31 @@ static long write(int file, const void *data, unsigned long n)
   return n;
 }
 
-/* Memory comes from an array and is reused by blocks of the same size. */
+/* Memory comes from an array and is reused by blocks of the same size. With
+   NATIVE_HEAP it comes from the `malloc` of the compiler. */
 
+#ifdef NATIVE_HEAP
+void *malloc(unsigned long);
+void free(void *);
+
+static void *lib_malloc(unsigned long n)
+{
+  int k = 4;
+  char *p;
+  while ((1UL << k) < n + 16) k++;
+  p = malloc(1UL << k);
+  *(long *) p = k;
+  return p + 16;
+}
+
+static void lib_free(void *p)
+{
+  if (p) free((char *) p - 16);
+}
+
+#define malloc lib_malloc
+#define free lib_free
+#else
 #ifndef HEAP
 #define HEAP 0x200000
 #endif
@@ -389,6 +412,7 @@ static void free(void *p)
     lib_free_blocks[k] = p;
   }
 }
+#endif
 
 static void *calloc(unsigned long n, unsigned long size)
 {
