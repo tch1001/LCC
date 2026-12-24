@@ -200,12 +200,12 @@ driver below): `linked X temps`, and `objects` for the exit value alone.
 ## Tests
 
 - `tests/ElabObjectProof.lean`: 25 unchanged corpus files and 23 files of `tests/elab` with their gcc
-  results at six budgets and a relocated copy, six more files that are checked without a value, 14 small
-  programs (values compared with gcc), 18 programs without a value (15 undefined, 3 because of bit-fields),
-  34 invalid or unsupported units, 53 altered programs in both directions, 10 changes made in the typed tree. 28 was
+  results at six budgets and a relocated copy, six more files that are checked without a value, 28 small
+  programs (values compared with gcc), 20 programs without a value (3 of them because of bit-fields),
+  44 invalid or unsupported units, 62 altered programs in both directions, 10 changes made in the typed tree. 28 was
   run once on both sides: 92, as with gcc, in about ten minutes each, so it is not part of the test.
-- `tests/ElabObjectResults.lean`: 34 units with structures as results or compound literals, with their
-  gcc values and texts at six budgets, 7 undefined ones, 9 altered ones, and the defect above.
+- `tests/ElabObjectResults.lean`: 37 units with structures as results or compound literals, with their
+  gcc values and texts at six budgets, 7 undefined ones, 10 altered ones, and the defect above.
 - `tests/elab-objects.sh`: every program of `tests/c`, preprocessed with the system headers and the flags of
   the compiler. `validateTemps` accepts 71 and refuses 22 51 61 63-66 68 72 75 76 80 82. The script then makes
   random units with `tests/elab-random.py` (types, initializers, assignments through members and pointers,
