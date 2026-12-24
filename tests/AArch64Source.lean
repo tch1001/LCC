@@ -2,7 +2,10 @@
   Compiles an unedited C file for AArch64 with the functions of the theorems
   that go from the raw text to expanded assembly.
 
-    aarch64-source (linux|apple) FILE.c        (from the project root)
+    aarch64-source (linux|apple) FILE.c [FLAG ...]     (from the project root)
+
+  The flags are -DNAME=VALUE, -funstructured-switch and -fpacked-structs;
+  -fstruct-passing and -std=c11 are on.
 
   Prints what the theorems say that the program prints, and returns its exit
   status. The verdict goes to stderr:
@@ -76,8 +79,24 @@ def verdict [ABI] (X : Cparser.CSemantics.Objects.Model) (opts : FrontendHook.Op
 def printed (t : Trace) : ByteArray :=
   (Cparser.CSemantics.Objects.Console.printed t).foldl (fun a n => a.push (.ofNat n)) .empty
 
+/-- A flag in the options of the compiler and in the initial macros. -/
+def flag (env : Preprocess.Env) (flags : Clflags) (f : String) :
+    IO (Preprocess.Env × Clflags) := do
+  match f with
+  | "-fstruct-passing" | "-std=c11" => return (env, flags)
+  | "-funstructured-switch" => return (env, { flags with option_funstructured_switch := true })
+  | "-fpacked-structs" => return (env, { flags with option_fpacked_structs := true })
+  | f =>
+    let [name, value] := (f.drop 2).toString.splitOn "=" | throw (.userError s!"unknown flag {f}")
+    unless f.startsWith "-D" do throw (.userError s!"unknown flag {f}")
+    let env := match value.toNat? with
+      | some n => { env with predefined := env.predefined ++ [(name, n)] }
+      | none => { env with aliases := env.aliases ++ [(name, value)] }
+    return (env, { flags with prepro_options := f :: flags.prepro_options })
+
 def main (args : List String) : IO UInt32 := do
-  let [target, path] := args | throw (.userError "usage: aarch64-source (linux|apple) FILE.c")
+  let target :: path :: rest := args
+    | throw (.userError "usage: aarch64-source (linux|apple) FILE.c [FLAG ...]")
   let (abi, wchar) ← match target with
     | "linux" => pure (Archi.AbiKind.AAPCS64, "unsigned")
     | "apple" => pure (Archi.AbiKind.Apple, "int")
@@ -94,6 +113,7 @@ def main (args : List String) : IO UInt32 := do
   let flags : Clflags :=
     { use_standard_headers := false, option_std := "c11", option_fstruct_passing := true
       prepro_options := ["-nostdinc", "-I" ++ fixtures, "-I" ++ runtime].reverse }
+  let (env, flags) ← rest.foldlM (fun (env, flags) f => flag env flags f) (env, flags)
   let command := (LCC.Frontend.preprocess_command LCC.Configuration.defaultConfig flags path).map fun a =>
     if a.startsWith "-D__COMPCERT_WCHAR_TYPE__=" then "-D__COMPCERT_WCHAR_TYPE__=" ++ wchar else a
   let cmd :: args := command | throw (.userError "empty preprocessing command")
