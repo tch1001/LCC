@@ -199,7 +199,9 @@ private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pc
   for a in [lo-64:lo] do unless s.mem a == old a do fail "write below the measured depth"
   for a in [sp:sp+64] do unless s.mem a == old a do fail "write above the return slot"
   -- The variables and the blocks in use end with the contents of the Asm memory.
-  let used := heap.blocks.filter fun x => !heap.spare.any fun y => decide (y.1 = x.2.1)
+  -- A region used again belongs to the last block which got it.
+  let used := heap.blocks.filter fun x => !(heap.spare.any fun y => decide (y.1 = x.2.1)) &&
+    (heap.blocks.find? fun y => decide (y.2.1 = x.2.1)).any fun y => decide (y.1 = x.1)
   for (b,a,n) in V.map (fun v => (v.block,bias + v.addr,v.size)) ++ used do
     for i in [0:n] do
       match cell last b i with

@@ -29,6 +29,7 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms trace_occurrence
 #print axioms check_inhabited
 #print axioms compare_longs_rel
+#print axioms compare_clean_rel
 #print axioms Active.write
 #print axioms guarded_sound
 #print axioms survey_safe
@@ -76,7 +77,7 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms AsmexpandProof.Open.release_sem
 #print axioms Entered.provided
 #print axioms Entered.released
-#print axioms Path.answers
+#print axioms External.Path.answers
 #print axioms Answers.always
 
 /-! ## External functions which exist -/
@@ -443,7 +444,7 @@ private def copying (marks : List Nat) (code : List (Asm.Instruction × Bytes)) 
   let marks k := decide (k ∈ marks)
   let g := make code
   let asm := code.map Prod.fst
-  { g with lines := decodeLines g marks 0 0 asm (infer [⟨f,[],[],{}⟩] marks [] [] asm) }
+  { g with lines := decodeLines g false marks 0 0 asm (infer [⟨f,[],[],{}⟩] marks [] [] asm) }
 private def copies (marks : List Nat) (code : List (Asm.Instruction × Bytes)) : Bool :=
   let g := copying marks code
   closed [g] true && !closed [g] && g.sound [g] [v]
