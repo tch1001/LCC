@@ -244,6 +244,8 @@ theorem chunks_large {sz : Nat} (h : 16 ≤ sz) : chunks (sz - 16) + 1 = chunks 
   simp only [chunks, Nat.add_sub_cancel, h₁, h₂, h₃, h₄, h₅]
   omega
 
+theorem chunks_bound : ∀ sz < 64, chunks sz ≤ 8 := by decide
+
 theorem copySmall_runs (placed : Placed fixed img lib.entry mem₀ f base) (r : Ranges fixed src dst n) {rs rd : Iregsp} (fuel : Nat) :
     ∀ {os od : Ptrofs} {sz k pos : Nat} {s : MState}, chunks sz ≤ fuel → k + sz ≤ n →
       Segment f pos (Expand.copySmall fuel rs os rd od sz) → At fixed mem₀ f base pos s →
