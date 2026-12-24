@@ -116,9 +116,10 @@ theorem or_inv {α : Type} {x y : Option α} {z} (h : x.or y = some z) : x = som
   | none => exact .inr ⟨rfl,h⟩
   | some => exact .inl h
 
-/-- The table has all variables of the program. -/
+/-- The table has all variables of the program, except those which it only
+    declares. These have no contents. -/
 def Whole (p : Asm.program) (V : List Var) : Prop :=
-  ∀ b g, Genv.find_var_info (Genv.globalenv p) b = some g → ∃ v ∈ V, v.block = b
+  ∀ b g, Genv.find_var_info (Genv.globalenv p) b = some g → (∃ v ∈ V, v.block = b) ∨ g.gvar_init = []
 
 /-- Every block of a global environment has a definition. -/
 theorem every_block {p : Asm.program} {b : LCC.Block} (h : Pos.lt b (Genv.globalenv p).genv_next) :
@@ -246,7 +247,8 @@ theorem not_function {p : Asm.program} {b : LCC.Block} {f g}
 
 theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
     (entry : Entry p T V bias depth s) (limit : (depth : Int) ≤ outer) {b : LCC.Block}
-    (fresh : ∀ f ∈ T, Pos.lt f.block b) (new : ∀ v ∈ V, Pos.lt v.block b) {full heap}
+    (fresh : ∀ f ∈ T, Pos.lt f.block b) (new : ∀ v ∈ V, Pos.lt v.block b)
+    (old : ∀ {id b'}, Genv.find_symbol (Genv.globalenv p) id = some b' → Pos.lt b' b) {full heap}
     (room : (env T V b bias depth s full).Room heap) :
     ((env T V b bias depth s full).with heap).Good (Genv.globalenv p) := by
   have older : ∀ {b'}, Pos.lt b' b → heap b' = none := by
@@ -340,6 +342,14 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
       change (placed V bias v.block).or _ = _
       rw [placed_eq h.names hv]
       rfl⟩
+  · intro id b' hs hv
+    unfold World.origin
+    rw [if_neg (show ¬ b' = ((env T V b bias depth s full).with heap).w.stk from fun e : b' = b =>
+      Pos.lt_irrefl _ (e ▸ old hs))]
+    rw [show ((env T V b bias depth s full).with heap).w.place b' = (placed V bias b').or (heap b') from rfl,
+      older (old hs), none_of fun v hm e => ?_]
+    · rfl
+    · exact hv v hm ((Genv.globalenv p).genv_vars_inj ((h.variable v hm).symbol) (e ▸ hs))
   · exact fun _ => rfl
   · exact entry.code
   · exact entry.range
@@ -432,7 +442,10 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
         have := (Genv.init_mem_characterization_2 p (Genv.find_funct_ptr_iff.mpr hd) hm).2 o k q hq
         exact Int.le_of_eq this.1.symm
       | Gvar g => exact ((Genv.init_mem_characterization p (Genv.find_var_info_iff.mpr hd) hm).2.1 o k q hq).1
-  have good := h.good entry limit fresh new room
+  have old : ∀ {id b'}, Genv.find_symbol (Genv.globalenv p) id = some b' → Pos.lt b' b := fun hs => by
+    rw [Mem.alloc_result _ _ _ _ _ ha, ← Genv.init_mem_genv_next p hm]
+    exact (Genv.globalenv p).genv_symb_range hs
+  have good := h.good entry limit fresh new old room
   refine ⟨good,?_⟩
   obtain ⟨f,hf,hid,hargs,hgiven,hbrief⟩ := h.main
   obtain ⟨fn,hsym,_,_⟩ := h.function f hf
@@ -580,7 +593,11 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
       cases d with
       | Gfun f => exact ((Genv.init_mem_characterization_2 p (Genv.find_funct_ptr_iff.mpr hd) hm).2 o k q hq).2
       | Gvar g =>
-        obtain ⟨v,hv,hb'⟩ := whole hf b' g (Genv.find_var_info_iff.mpr hd)
+        rcases whole hf b' g (Genv.find_var_info_iff.mpr hd) with ⟨v,hv,hb'⟩ | none
+        rotate_left
+        · have := ((Genv.init_mem_characterization p (Genv.find_var_info_iff.mpr hd) hm).2.1 o k q hq)
+          rw [none] at this
+          exact absurd this.2.1 (Int.not_lt.mpr this.1)
         have : (placed V bias b').or (heap b') = none := hp
         rw [← hb', placed_eq h.names hv] at this
         exact nomatch this

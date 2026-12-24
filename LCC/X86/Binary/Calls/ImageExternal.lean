@@ -13,10 +13,12 @@ theorem Image.Table.entire {u : Image} {H T V} (h : u.Table T V H) (names : (pro
     Whole u.program V := by
   intro b g hg
   obtain ⟨id,hm,hs⟩ := symbol_of names (Genv.find_var_info_iff.mp hg)
-  have : id ∈ variableIds u.program := List.mem_map.mpr ⟨(id,.Gvar g),List.mem_filter.mpr ⟨hm,rfl⟩,rfl⟩
+  by_cases he : g.gvar_init = []
+  · exact .inr he
+  have : id ∈ ownIds u.program := List.mem_map.mpr ⟨(id,.Gvar g),List.mem_filter.mpr ⟨hm,by simpa using he⟩,rfl⟩
   rw [← h.whole] at this
   obtain ⟨v,hv,rfl⟩ := List.mem_map.mp this
-  refine ⟨v,hv,?_⟩
+  refine .inl ⟨v,hv,?_⟩
   have := (h.variable v hv).symbol
   rw [hs] at this
   exact (Option.some.inj this).symm

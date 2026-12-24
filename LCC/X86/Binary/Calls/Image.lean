@@ -45,6 +45,11 @@ def Image.at (u : Image) (type : Nat) (id : Ident) : Option {x : Symbol × Segme
     | none => none
     | some g => some ⟨(s,g),lookupWith_sound hs,hg⟩
 
+/-- The variables which the program defines. A variable without contents is
+    only declared (`extern`), and the image does not define it. -/
+def ownIds (p : Asm.program) : List Ident :=
+  (p.prog_defs.filter fun d => match d.2 with | .Gvar g => !g.gvar_init.isEmpty | _ => false).map Prod.fst
+
 /-- Functions are in executable segments and written variables in writable
     ones, and code is not zero-filled. -/
 def Executable (g : Segment) (s : Symbol) : Prop := g.flags = 5 ∧ s.addr + s.size ≤ g.addr + g.filed
@@ -205,7 +210,7 @@ def tables (p : Asm.program) (id : Ident) : List Nat :=
     which is not writable, and no relocation applies to them. The masks have
     to be aligned, as their instructions require. -/
 def Image.pool (u : Image) : List (Nat × Bytes) :=
-  let vs := (variableIds u.program).filterMap fun id => (u.at 1 id).map fun x => (x.val.1.addr,x.val.1.size)
+  let vs := (ownIds u.program).filterMap fun id => (u.at 1 id).map fun x => (x.val.1.addr,x.val.1.size)
   let xs := (definedIds u.program).flatMap fun id => match u.at 2 id with
     | some x => operands x.val.1.addr (x.val.2.bytes u.exe x.val.1.addr x.val.1.size) x.val.1.size 0 (tables u.program id)
     | none => []
@@ -227,7 +232,7 @@ def Image.parts (u : Image) : Parts where
   main a := ∃ s g, u.At 2 u.program.prog_main s g ∧ s.addr = a
   code a xs := (∃ id s g, id ∈ definedIds u.program ∧ u.At 2 id s g ∧ s.addr = a ∧ g.bytes u.exe s.addr s.size = xs) ∨
     (a,xs) ∈ u.pool
-  data bias a xs := ∃ id s g, id ∈ variableIds u.program ∧ u.At 1 id s g ∧ s.addr = a ∧
+  data bias a xs := ∃ id s g, id ∈ ownIds u.program ∧ u.At 1 id s g ∧ s.addr = a ∧
     relocated (relative u.exe) bias s.addr (g.bytes u.exe s.addr s.size) = xs
   fixed := u.rigid = true
   gate a name sg := ∃ x, u.Import x ∧ x.helper = none ∧ x.addr = a ∧ x.name = name ∧ x.sig = sg
@@ -372,7 +377,7 @@ structure Image.Table (u : Image) (T : List Calls.Fn) (V : List Calls.Var) (H : 
   marked : Marked T H
   complete : T.map Fn.id = definedIds u.program
   described : ∀ f ∈ T, ∃ s g, u.Fn f s g
-  whole : V.map Var.id = variableIds u.program
+  whole : V.map Var.id = ownIds u.program
   named : ∀ v ∈ V, ∃ s g, u.Var v s g
 
 /-- The marks of all lines, for proposals only. -/
@@ -390,7 +395,7 @@ def Image.table (u : Image) (H : Raw.Marks := Raw.nowhere) : Option (List Calls.
   let marks := markTable u.program H
   let merged := u.merged
   match collect (key := Fn.id) (u.describe H (!merged.isEmpty) (proposals u.program (marked marks)) ⟨u.imports,rfl⟩ ⟨u.pool,rfl⟩) (definedIds u.program),
-      collect (key := Var.id) (u.allocate merged) (variableIds u.program) with
+      collect (key := Var.id) (u.allocate merged) (ownIds u.program) with
   | some T, some V => if certified u.program T.val V.val then some (T.val,V.val) else none
   | _, _ => none
 
