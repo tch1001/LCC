@@ -1,9 +1,10 @@
-/- Machine code for 64-bit integer operations that 32-bit ARM has no
+/- Machine code for operations on 64-bit integers that 32-bit ARM has no
    instructions for. The compiler calls them by the names of CompCert's
    runtime library.
 
    The arguments are in R1 (high) and R0 (low), and in R3 and R2, or a shift
-   amount in R2. The result is in R1 and R0. -/
+   amount in R2. The result is in R1 and R0, and for conversions to floating
+   point also in D0. -/
 import LCC.ARM.Machine.Lower
 import LCC.ARM.Events
 
@@ -149,6 +150,43 @@ def remainderSigned : Dividing where
   before := [always (.core2 false 1 1 3)] ++ negate 1 1 0 ++ negate 3 3 2
   after := always (.core2 true 2 3 3) :: takeRemainder ++ negate 2 1 0
 
+/-! ## Conversions to floating point -/
+
+/-- D0 is the value of the integer in R1 and R0. The constant is 2^32. -/
+def toDouble (signed : Bool) : List Item := [
+  always (.core false 0 0),
+  always (.core false 2 1),
+  always (.fp1 .ofIntu true 0 0),
+  always (.fp1 (if signed then .ofInt else .ofIntu) true 1 1),
+  always (.alu .mov false 0 12 (.imm 4 0x41)),
+  always (.alu .orr false 12 12 (.imm 8 0xF0)),
+  always (.alu .mov false 0 3 (.imm 0 0)),
+  always (.core2 false 3 12 2),
+  always (.fp2 .mul true 1 1 2),
+  always (.fp2 .add true 1 0 0)]
+
+/-- Replace the low 11 bits of an integer with more than 53 bits by one bit,
+    so that rounding it to double precision first does not matter. -/
+def nudge (signed : Bool) : List Item := [
+  always (.alu .mov false 0 2 (.shift 1 (if signed then 2 else 1) 21)),
+  always (.alu .add false 2 2 (.imm 0 (if signed then 1 else 0))),
+  always (.cmp false 2 (.imm 0 (if signed then 2 else 1))),
+  always (.alu .mov false 0 3 (.shift 0 0 21)),
+  always (.alu .mov false 0 3 (.shift 3 1 21)),
+  always (.alu .add false 3 3 (.imm 12 8)),
+  always (.alu .sub false 3 3 (.imm 0 1)),
+  always (.alu .orr false 0 3 (reg 3)),
+  always (.alu .mov false 0 3 (.shift 3 1 11)),
+  always (.alu .mov false 0 3 (.shift 3 0 11)),
+  .inst 2 (.alu .mov false 0 0 (reg 3))]
+
+/-- The result is in D0, and in R1 and R0 for the conventions without
+    floating-point registers. -/
+def longToDouble (signed : Bool) : List Item := toDouble signed ++ [always (.core2 true 0 1 0)]
+
+/-- The result is in S0 and in R0. -/
+def longToSingle (signed : Bool) : List Item := nudge signed ++ toDouble signed ++ [always (.fp1 .cvt true 0 0), always (.core true 0 0)]
+
 /-! ## The library -/
 
 /-- A function: its words and the number of steps that it takes. -/
@@ -169,6 +207,10 @@ def stubOf : standard_builtin → Option Stub
   | .BI_i64_umod => some remainderUnsigned.stub
   | .BI_i64_sdiv => some quotientSigned.stub
   | .BI_i64_smod => some remainderSigned.stub
+  | .BI_i64_utod => some (straight (longToDouble false))
+  | .BI_i64_stod => some (straight (longToDouble true))
+  | .BI_i64_utof => some (straight (longToSingle false))
+  | .BI_i64_stof => some (straight (longToSingle true))
   | _ => none
 
 /-- The code of a library function. -/

@@ -113,6 +113,12 @@ int main(void) {
   }
   return (h ^ h >> 32) & 0x7fffffff;
 }" 1081255921 true 100000
+/- Conversions of 64-bit integers. The one to single precision is wrong if
+   it goes through double precision with a rounding there. -/
+#guard everywhere "
+static double d(long long x) { return x; }
+static float f(unsigned long long x) { return x; }
+int main(void) { union { float f; int n; } u; u.f = f(0x1000001000000001ULL); return (d(-3) == -3.0) + u.n; }" 1568669698
 /- Recursion needs the unchecked form. -/
 def fib := "int fib(int n) { return n < 2 ? n : fib(n-1) + fib(n-2); } int main(void) { return fib(6); }"
 #guard everywhere fib 8 false
@@ -191,6 +197,10 @@ def accepts (change : ByteArray → ByteArray) : Bool := match written with
 #guard_msgs in #print axioms quotientSigned_does
 /-- info: 'LCC.ARM.A32.remainderSigned_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms remainderSigned_does
+/-- info: 'LCC.ARM.A32.longToDouble_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms longToDouble_does
+/-- info: 'LCC.ARM.A32.longToSingle_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms longToSingle_does
 /-- info: 'LCC.ARM.A32.stub_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms stub_does
 /-- info: 'LCC.ARM.A32.runtime_faithful' depends on axioms: [propext, Classical.choice, Quot.sound] -/

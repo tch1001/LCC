@@ -3,6 +3,7 @@
 import LCC.ARM.Machine.Program
 import LCC.ARM.Machine.Shifts
 import LCC.ARM.Machine.LongDivision
+import LCC.ARM.Machine.Conversions
 
 namespace LCC.ARM.A32
 open Asm Preg LCC.Smallstep
@@ -19,9 +20,27 @@ theorem Does.imp {post post' : MState → MState → Prop} (h : Does t l n post)
 
 /-- The registers hold these arguments, as far as they are integers. -/
 def Passed (s : MState) (sg : Signature) (args : List Val) : Prop :=
-  ∃ a c, args = [a, c] ∧ (∀ x, a = .Vlong x → join (s.x 1) (s.x 0) = x) ∧
+  (∃ a c, args = [a, c] ∧ (∀ x, a = .Vlong x → join (s.x 1) (s.x 0) = x) ∧
     (sg.sig_args = [.Xlong, .Xlong] ∧ (∀ y, c = .Vlong y → join (s.x 3) (s.x 2) = y) ∨
-      sg.sig_args = [.Xlong, .Xint] ∧ ∀ n, c = .Vint n → s.x 2 = n)
+      sg.sig_args = [.Xlong, .Xint] ∧ ∀ n, c = .Vint n → s.x 2 = n)) ∨
+  ∃ a, args = [a] ∧ sg.sig_args = [.Xlong] ∧ ∀ x, a = .Vlong x → join (s.x 1) (s.x 0) = x
+
+/-- The registers hold this result: a number also in the core registers, for
+    the conventions that return it there. -/
+def Gives (v : Val) (s : MState) : Prop :=
+  match v with
+  | .Vlong w => join (s.x 1) (s.x 0) = w
+  | .Vfloat f => s.d 0 = Float.to_bits f ∧ join (s.x 1) (s.x 0) = Float.to_bits f
+  | .Vsingle f => low (s.d 0) = Float32'.to_bits f ∧ s.x 0 = Float32'.to_bits f
+  | _ => True
+
+/-- A function with a 64-bit integer as result. -/
+theorem Gives.word {args : List Val} {v : Val} (long : (standard_builtin_sig b).sig_res = .Xlong) (h : Builtins.function cfg b args = some v)
+    (p : ∀ w, v = .Vlong w → join (s.x 1) (s.x 0) = w) : Gives v s := by
+  letI : Upper.Conf := ⟨cfg⟩
+  have type := (Upper.standard_builtin_sem b).bs_well_typed args
+  rw [show (Upper.standard_builtin_sem b).bs_sem args = some v from h, long] at type
+  cases v <;> first | exact p _ rfl | trivial
 
 theorem total_long [Upper.Conf] {f : Int64 → Int64 → Int64} {a c v : Val} {w : Int64}
     (h : (Upper.mkbuiltin_n2t .Tlong .Tlong .Xlong f).bs_sem [a, c] = some v) (hv : v = .Vlong w) :
@@ -63,8 +82,7 @@ private theorem unsigned {f : Int64 → Int64 → Int64} {a c : Val} :
       match a, c with | .Vlong x, .Vlong y => if I64.eq y I64.zero then none else some (Val.Vlong (f x y)) | _, _ => none := by
   simp only [Bool.or_false]
 
-/-- A function of the library computes what its CompCert name means. -/
-theorem stub_does (h : stubOf b = some st) : Does t st.code st.steps fun s s' =>
+private theorem integer_does (h : stubOf b = some st) (long : (standard_builtin_sig b).sig_res = .Xlong) : Does t st.code st.steps fun s s' =>
     ∀ args v w, Passed s (standard_builtin_sig b) args → Builtins.function cfg b args = some v → v = .Vlong w → join (s'.x 1) (s'.x 0) = w := by
   letI : Upper.Conf := ⟨cfg⟩
   have longs : ∀ {f : Int64 → Int64 → Int64} {s s' : MState}, join (s'.x 1) (s'.x 0) = f (join (s.x 1) (s.x 0)) (join (s.x 3) (s.x 2)) →
@@ -75,17 +93,19 @@ theorem stub_does (h : stubOf b = some st) : Does t st.code st.steps fun s s' =>
     rw [p, ha _ rfl, hc _ rfl]
   have both : ∀ {s : MState} {sg : Signature} {args}, sg.sig_args = [.Xlong, .Xlong] → Passed s sg args →
       ∃ a c, args = [a, c] ∧ (∀ x, a = .Vlong x → join (s.x 1) (s.x 0) = x) ∧ (∀ y, c = .Vlong y → join (s.x 3) (s.x 2) = y) := by
-    rintro s sg args e ⟨a, c, h, ha, ⟨-, hc⟩ | ⟨h', -⟩⟩
+    rintro s sg args e (⟨a, c, h, ha, ⟨-, hc⟩ | ⟨h', -⟩⟩ | ⟨a, -, h', -⟩)
     · exact ⟨a, c, h, ha, hc⟩
+    · cases e.symm.trans h'
     · cases e.symm.trans h'
   have amount : ∀ {s : MState} {sg : Signature} {args}, sg.sig_args = [.Xlong, .Xint] → Passed s sg args →
       ∃ a c, args = [a, c] ∧ (∀ x, a = .Vlong x → join (s.x 1) (s.x 0) = x) ∧ (∀ n, c = .Vint n → s.x 2 = n) := by
-    rintro s sg args e ⟨a, c, h, ha, ⟨h', -⟩ | ⟨-, hc⟩⟩
+    rintro s sg args e (⟨a, c, h, ha, ⟨h', -⟩ | ⟨-, hc⟩⟩ | ⟨a, -, h', -⟩)
     · cases e.symm.trans h'
     · exact ⟨a, c, h, ha, hc⟩
+    · cases e.symm.trans h'
   have small : ∀ {n : Int32}, n.toNat < 64 → (I64.repr (I32.unsigned n)).toNat = n.toNat := fun {n} h => by
     rw [I64.repr, I32.unsigned, BitVec.toNat_ofInt]; omega
-  cases b <;> cases h
+  cases b <;> cases h <;> try cases long
   case BI_i64_umulh => exact highUnsigned_does.imp fun s s' p args v w h => longs p args v w (both rfl h)
   case BI_i64_smulh => exact highSigned_does.imp fun s s' p args v w h => longs p args v w (both rfl h)
   case BI_i64_shl =>
@@ -127,6 +147,31 @@ theorem stub_does (h : stubOf b = some st) : Does t st.code st.steps fun s s' =>
     obtain ⟨x, y, rfl, rfl, ne, rfl⟩ := divided (f := I64.mods) (p := fun x y => I64.eq x (I64.repr I64.min_signed) && I64.eq y I64.mone) f hv
     rw [p (by rw [hc _ rfl]; exact ne), ha _ rfl, hc _ rfl]
 
+/-- A function of the library computes what its CompCert name means. -/
+theorem stub_does (h : stubOf b = some st) : Does t st.code st.steps fun s s' =>
+    ∀ args v, Passed s (standard_builtin_sig b) args → Builtins.function cfg b args = some v → Gives v s' := by
+  by_cases long : (standard_builtin_sig b).sig_res = .Xlong
+  · exact (integer_does (cfg := cfg) h long).imp fun s s' p args v hp hf => .word long hf fun w => p args v w hp hf
+  have one : ∀ {s : MState} {sg : Signature} {args}, sg.sig_args = [.Xlong] → Passed s sg args →
+      ∃ a, args = [a] ∧ ∀ x, a = .Vlong x → join (s.x 1) (s.x 0) = x := by
+    rintro s sg args e (⟨a, c, h, ha, ⟨h', -⟩ | ⟨h', -⟩⟩ | ⟨a, h, -, ha⟩)
+    · cases e.symm.trans h'
+    · cases e.symm.trans h'
+    · exact ⟨a, h, ha⟩
+  cases b <;> first | contradiction | cases h
+  iterate 2
+    · refine (longToDouble_does _).imp fun s s' p args v h f => ?_
+      obtain ⟨a, rfl, ha⟩ := one rfl h
+      cases a <;> cases f <;> first | trivial | skip
+      rw [ha _ rfl] at p
+      exact p
+  iterate 2
+    · refine (longToSingle_does _).imp fun s s' p args v h f => ?_
+      obtain ⟨a, rfl, ha⟩ := one rfl h
+      cases a <;> cases f <;> first | trivial | skip
+      rw [ha _ rfl] at p
+      exact p
+
 /-! ## The library -/
 
 theorem Walk.determ (h₁ : Walk t Z l base n s s₁) (h₂ : Walk t Z l base n s s₂) (small : l.length ≤ 1073741824) : s₁ = s₂ := by
@@ -161,6 +206,71 @@ variable [Caller] {size : Int} {p : Asm.Program} {address : Ident → Option Add
 
 attribute [local instance] byteOffsets
 
+omit [Caller] in
+theorem Core.hold {A : Place} {rs : Regset} {v : Val} (h : Core A rs s) (i : Ireg) (hv : Rep A v (s.x (num i))) : Core A (set rs (.IR i) v) s := by
+  refine ⟨fun j => ?_, fun f => by simpa [Asm.set] using h.d f, fun c => by simpa [Asm.set] using h.flags c⟩
+  by_cases e : j = i
+  · subst e; simpa [Asm.set] using hv
+  · simpa [Asm.set, e] using h.x j
+
+omit [Caller] in
+theorem Core.holdD {A : Place} {rs : Regset} {v : Val} (h : Core A rs s) (f : Freg) (hv : RepD A v (s.d (fnum f))) : Core A (set rs (.FR f) v) s := by
+  refine ⟨fun j => by simpa [Asm.set] using h.x j, fun g => ?_, fun c => by simpa [Asm.set] using h.flags c⟩
+  by_cases e : g = f
+  · subst e; simpa [Asm.set] using hv
+  · simpa [Asm.set, e] using h.d g
+
+omit [Caller] in
+/-- The result is in the places of the calling convention. -/
+theorem back_does {A : Place} {r : Regs} {args : List Val} {v : Val} (little : cfg.big_endian = false) (code : stubOf b = some st)
+    (value : Builtins.function cfg b args = some v) (gives : Gives v s) (base : Core A (undef_caller_save_regs r.rs) s) :
+    Stands A (returned cfg (standard_builtin_sig b) v r) s := by
+  letI : Upper.Conf := ⟨cfg⟩
+  have type := (Upper.standard_builtin_sem b).bs_well_typed args
+  rw [show (Upper.standard_builtin_sem b).bs_sem args = some v from value] at type
+  have kinds : (standard_builtin_sig b).sig_res = .Xlong ∧ returned cfg (standard_builtin_sig b) v r =
+        .of (set (set (undef_caller_save_regs r.rs) (.IR .IR1) (Val.hiword v)) (.IR .IR0) (Val.loword v)) ∨
+      ((standard_builtin_sig b).sig_res = .Xfloat ∨ (standard_builtin_sig b).sig_res = .Xsingle) ∧ returned cfg (standard_builtin_sig b) v r =
+        .of (set (undef_caller_save_regs r.rs) (.FR .FR0) v) ∨
+      (standard_builtin_sig b).sig_res = .Xfloat ∧ returned cfg (standard_builtin_sig b) v r =
+        .of (set (set (set (undef_caller_save_regs r.rs) (.FR .FR0) v) (.IR .IR0) (Expanded.core (Expanded.lower v)))
+          (.IR .IR1) (Expanded.core (Expanded.upper v .Vundef))) ∨
+      (standard_builtin_sig b).sig_res = .Xsingle ∧ returned cfg (standard_builtin_sig b) v r =
+        .of (set (set (undef_caller_save_regs r.rs) (.FR .FR0) v) (.IR .IR0) (Expanded.core (Expanded.lower v))) := by
+    unfold returned fixup_result Asmexpand.resultCopies loc_external_result loc_result useHF
+    rw [little]
+    cases b <;> cases code <;> cases cfg.abi <;> first
+      | exact .inl ⟨rfl, rfl⟩
+      | exact .inr (.inl ⟨.inl rfl, rfl⟩)
+      | exact .inr (.inl ⟨.inr rfl, rfl⟩)
+      | exact .inr (.inr (.inl ⟨rfl, rfl⟩))
+      | exact .inr (.inr (.inr ⟨rfl, rfl⟩))
+  rcases kinds with ⟨long, e⟩ | ⟨float, e⟩ | ⟨double, e⟩ | ⟨single, e⟩ <;> rw [e] <;> refine Core.of ?_
+  · rw [long] at type
+    have halves : Rep A (Val.hiword v) (s.x 1) ∧ Rep A (Val.loword v) (s.x 0) := by
+      cases v <;> try exact ⟨trivial, trivial⟩
+      rw [← show _ = _ from gives]
+      exact ⟨(high_join _ _).symm, (low_join _ _).symm⟩
+    exact (base.hold .IR1 halves.1).hold .IR0 halves.2
+  · refine base.holdD .FR0 ?_
+    rcases float with h | h <;> rw [h] at type <;> cases v <;> first | trivial | exact gives.1
+  · rw [double] at type
+    cases v <;> try contradiction
+    · refine ((base.holdD .FR0 ?_).hold .IR0 ?_).hold .IR1 ?_ <;> exact trivial
+    · rename_i f
+      have l : s.x 0 = low (Float.to_bits f) := by rw [← gives.2, low_join]
+      have h : s.x 1 = high (Float.to_bits f) := by rw [← gives.2, high_join]
+      refine ((base.holdD (v := .Vfloat f) .FR0 gives.1).hold .IR0 (Rep.core ?_)).hold .IR1 (Rep.core ?_)
+      · exact (congrArg (Rep A _) l).mpr (upper_lower (A := A) (v := .Vfloat f) rfl)
+      · rw [show s.x (num .IR1) = _ from h]
+        simp only [Expanded.upper, Rep, Float32'.to_of_bits]
+        simp [high, I64.hiword]
+  · rw [single] at type
+    cases v <;> try contradiction
+    · refine (base.holdD .FR0 ?_).hold .IR0 ?_ <;> exact trivial
+    · rename_i f
+      exact (base.holdD (v := .Vsingle f) .FR0 gives.1).hold .IR0 gives.2
+
 theorem runtime_faithful (little : cfg.big_endian = false)
     (known : ∀ b ef, (Genv.globalenv p).find_funct_ptr b = some (.External ef) → stub ef ≠ none) :
     Faithful cfg (Events.external_call cfg calls) size p Z address (runtime cfg.target Z entry) where
@@ -187,61 +297,50 @@ theorem runtime_faithful (little : cfg.big_endian = false)
     | intro value =>
       obtain ⟨s', walk, pc, keeps, post⟩ := stub_does (t := cfg.target) (cfg := cfg) code Z s
       refine ⟨A, s', fun _ _ h => h, ⟨rfl, st, hst', walk⟩, pc, fun x _ => by rw [keeps.mem], ?_⟩
-      have copies : fixup_arguments cfg .incoming (standard_builtin_sig bi) = [] ∧ fixup_result cfg .outgoing (standard_builtin_sig bi) = [] := by
-        unfold fixup_arguments fixup_result Asmexpand.argumentCopies Asmexpand.resultCopies useHF
+      have copies : fixup_arguments cfg .incoming (standard_builtin_sig bi) = [] := by
+        unfold fixup_arguments Asmexpand.argumentCopies useHF
         rw [little]
-        cases bi <;> cases code <;> cases cfg.abi <;> exact ⟨rfl, rfl⟩
+        cases bi <;> cases code <;> cases cfg.abi <;> rfl
       have same : r' = r := by
         rw [hr]
         change Expanded.moves (fixup_arguments cfg .incoming (standard_builtin_sig bi)) r = r
-        rw [copies.1]; rfl
+        rw [copies]; rfl
       subst same
       clear hr
       have passed : Passed s (standard_builtin_sig bi) args := by
-        have locs : ∃ q, loc_arguments cfg (standard_builtin_sig bi) = [.Twolong (.R .R1) (.R .R0), q] ∧
-            ((standard_builtin_sig bi).sig_args = [.Xlong, .Xlong] ∧ q = .Twolong (.R .R3) (.R .R2) ∨
-              (standard_builtin_sig bi).sig_args = [.Xlong, .Xint] ∧ q = .One (.R .R2)) := by
+        have locs : loc_arguments cfg (standard_builtin_sig bi) = [.Twolong (.R .R1) (.R .R0), .Twolong (.R .R3) (.R .R2)] ∧
+              (standard_builtin_sig bi).sig_args = [.Xlong, .Xlong] ∨
+            loc_arguments cfg (standard_builtin_sig bi) = [.Twolong (.R .R1) (.R .R0), .One (.R .R2)] ∧
+              (standard_builtin_sig bi).sig_args = [.Xlong, .Xint] ∨
+            loc_arguments cfg (standard_builtin_sig bi) = [.Twolong (.R .R1) (.R .R0)] ∧ (standard_builtin_sig bi).sig_args = [.Xlong] := by
           unfold loc_arguments useHF
           rw [little]
-          cases bi <;> cases code <;> cases cfg.abi <;> first | exact ⟨_, rfl, .inl ⟨rfl, rfl⟩⟩ | exact ⟨_, rfl, .inr ⟨rfl, rfl⟩⟩
-        obtain ⟨q, locs, second⟩ := locs
+          cases bi <;> cases code <;> cases cfg.abi <;> first | exact .inl ⟨rfl, rfl⟩ | exact .inr (.inl ⟨rfl, rfl⟩) | exact .inr (.inr ⟨rfl, rfl⟩)
         change (loc_arguments cfg (standard_builtin_sig bi)).mapM (extcall_arg_pair cfg r'.rs m) = some args at hargs
         have long : ∀ {h l : Val} {x y : BitVec 32}, Rep A h x → Rep A l y → ∀ w, Val.longofwords h l = .Vlong w → join x y = w := by
           intro h l x y hx hy w e
           cases h <;> first | cases e | skip
           cases l <;> cases e
           rw [show x = _ from hx, show y = _ from hy, ofwords_join]
-        rw [locs] at hargs
-        rcases second with ⟨two, rfl⟩ | ⟨two, rfl⟩ <;> cases hargs
-        · exact ⟨_, _, rfl, long (start.regs.core.x .IR1) (start.regs.core.x .IR0), .inl ⟨two, long (start.regs.core.x .IR3) (start.regs.core.x .IR2)⟩⟩
-        · refine ⟨_, _, rfl, long (start.regs.core.x .IR1) (start.regs.core.x .IR0), .inr ⟨two, fun n e => ?_⟩⟩
+        have first := long (start.regs.core.x .IR1) (start.regs.core.x .IR0)
+        rcases locs with ⟨locs, two⟩ | ⟨locs, two⟩ | ⟨locs, one⟩ <;> rw [locs] at hargs <;> cases hargs
+        · exact .inl ⟨_, _, rfl, first, .inl ⟨two, long (start.regs.core.x .IR3) (start.regs.core.x .IR2)⟩⟩
+        · refine .inl ⟨_, _, rfl, first, .inr ⟨two, fun n e => ?_⟩⟩
           have := start.regs.core.x .IR2
           rwa [show r'.rs (.IR .IR2) = .Vint n from e] at this
-      have result : loc_external_result cfg (standard_builtin_sig bi) = .Twolong (.IR .IR1) (.IR .IR0) := by
-        unfold loc_external_result loc_result
-        rw [little]
-        cases bi <;> cases code <;> rfl
-      have back : returned cfg (standard_builtin_sig bi) v r' =
-          .of (set (set (undef_caller_save_regs r'.rs) (.IR .IR1) (Val.hiword v)) (.IR .IR0) (Val.loword v)) := by
-        rw [returned, copies.2, result]; rfl
-      change Start A Z (returned cfg (standard_builtin_sig bi) v r') m s'
-      rw [back]
-      have halves : Rep A (Val.hiword v) (s'.x 1) ∧ Rep A (Val.loword v) (s'.x 0) := by
-        cases v <;> try exact ⟨trivial, trivial⟩
-        rename_i w
-        have := post args _ w passed value rfl
-        rw [← this]
-        exact ⟨(high_join _ _).symm, (low_join _ _).symm⟩
-      refine ⟨Core.of ⟨fun i => ?_, fun f => ?_, fun c => ?_⟩, by rw [keeps.mem]; exact start.mem, start.layout⟩
-      · cases i <;> first
-          | exact halves.2
-          | exact halves.1
-          | exact (congrArg (Rep A _) (keeps.x _ (by decide))).mpr (start.regs.core.x _)
-          | exact trivial
-      · cases f <;> first
-          | exact (congrArg (RepD A _) (keeps.d _ (by decide))).mpr (start.regs.core.d _)
-          | exact trivial
-      · cases c <;> exact .undef _
+        · exact .inr ⟨_, rfl, one, first⟩
+      have base : Core A (undef_caller_save_regs r'.rs) s' := by
+        refine ⟨fun i => ?_, fun f => ?_, fun c => ?_⟩
+        · cases i <;> first
+            | exact (congrArg (Rep A _) (keeps.x _ (by decide))).mpr (start.regs.core.x _)
+            | exact trivial
+        · cases f <;> first
+            | exact (congrArg (RepD A _) (keeps.d _ (by decide))).mpr (start.regs.core.d _)
+            | exact trivial
+        · cases c <;> exact .undef _
+      refine ⟨?_, by rw [keeps.mem]; exact start.mem, start.layout⟩
+      change Stands A (returned cfg (standard_builtin_sig bi) v r') s'
+      exact back_does little code value (post args v passed value) base
 
 /-! ## The code of the library in memory
 
