@@ -10,10 +10,22 @@ namespace LCC.AArch64
 variable [abi : ABI]
 
 /-- `Machine.config` as set by the driver: char is unsigned on Linux and
-    signed on macOS. -/
-def Cparser.Machine.config : LCC.Cparser.Machine.t := match abi.kind with
-  | .AAPCS64 => LCC.Cparser.Machine.aarch64
-  | .Apple => LCC.Cparser.Machine.aarch64_apple
+    signed on macOS. Everything else does not depend on the ABI, also by
+    computation. -/
+def Cparser.Machine.config : LCC.Cparser.Machine.t :=
+  { LCC.Cparser.Machine.aarch64 with
+    char_signed := match abi.kind with
+      | .AAPCS64 => false
+      | .Apple => true
+    wchar_ikind := match abi.kind with
+      | .AAPCS64 => .IUInt
+      | .Apple => .IInt }
+
+theorem Cparser.Machine.config_eq : config = match abi.kind with
+    | .AAPCS64 => LCC.Cparser.Machine.aarch64
+    | .Apple => LCC.Cparser.Machine.aarch64_apple := by
+  unfold config
+  split <;> rfl
 
 namespace CBuiltins
 

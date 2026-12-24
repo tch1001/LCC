@@ -58,6 +58,18 @@ theorem Refines.of_backward {source code : Semantics} (sim : BackwardSimulation 
       subst wrong
       exact ⟨behavior_app _ b, behavior_app_assoc ..⟩
 
+/-- If the source has exactly one behavior, and it is defined, the code has
+    the same one. -/
+theorem Refines.exact {source code : Semantics} (h : Refines source code) {beh : ProgramBehavior}
+    (defined : not_wrong beh) (only : ∀ b, ProgramBehaves source b ↔ b = beh)
+    (b : ProgramBehavior) : ProgramBehaves code b ↔ b = beh := by
+  have same : ∀ b, ProgramBehaves code b → b = beh := fun b hb =>
+    (only b).mp (h.is_refinement (fun b hb => (only b).mp hb ▸ defined) b hb)
+  refine ⟨same b, ?_⟩
+  rintro rfl
+  obtain ⟨b', hb⟩ := program_behaves_exists code
+  exact same b' hb ▸ hb
+
 /-! ## The evaluation strategy of the compiler
 
   For the order of evaluation that the compiler chooses, behaviors are

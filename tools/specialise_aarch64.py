@@ -1,4 +1,5 @@
 """AArch64 parameters for tools/specialise.py."""
+import re
 
 NAME = "AArch64"
 
@@ -59,8 +60,10 @@ FRONT = {"dir": "LCC/Cfrontend", "prelude": "\n", "regexes": SHARED_ARCHI}
 
 # The unverified front end from preprocessed text to CompCert C. The copies
 # read the machine description and the builtins of the target; both depend on
-# the ABI. Tests and lemmas about the x86-64 configuration are left out.
-CPARSER = """Cutil Ceval Checks Cleanup Cprint Elab ExtendedAsm PackedStructs Parse Rename
+# the ABI. Tests and lemmas about the x86-64 configuration are left out. The
+# parser is shared: only Parse.transform_program, which the driver does not
+# use, depends on the target.
+CPARSER = """Cutil Ceval Checks Cleanup Cprint Elab ExtendedAsm PackedStructs Rename
     StructPassing SwitchNorm Transform Unblock""".split()
 IMPORTS |= {f"LCC.Cparser.{m}": f"import LCC.AArch64.Cparser.{m}" for m in CPARSER}
 IMPORTS["LCC.Cparser.Machine"] = "import LCC.AArch64.Cparser.Machine"
@@ -467,17 +470,15 @@ def FP32.of_double : Float → Float32' := AArch64.Archi.arch.to_single
       (← IO.getStdout).write ⟨(bytes.toList.map fun c => c.toNat.toUInt8).toArray⟩
     | _ => unless output.isEmpty do IO.print output
 """)]),
+    # In the source, the passes come with the parser.
     "FrontendHook": cparser("FrontendHook", "LCC/Driver/FrontendHook.lean",
-                            namespace="LCC.Driver.FrontendHook"),
+                            namespace="LCC.Driver.FrontendHook",
+                            imports=[f"LCC.AArch64.Cparser.{m}" for m in
+                                     ("Unblock", "SwitchNorm", "PackedStructs", "StructPassing", "Rename")]),
 } | {f"Cparser/{m}": cparser(m, **{"namespace": f"LCC.Cparser.{m}", "as": f"Cparser.{m}"})
      for m in CPARSER}
 # In the source the names of Cabs.lean take precedence over those of C.lean,
 # because they are in the enclosing namespace.
-MODULES["Cparser/Parse"]["prelude"] = PRELUDE + """
-namespace Cparser
-export LCC.Cparser (loc)
-end Cparser
-"""
 MODULES["Cparser/Elab"]["prelude"] = PRELUDE + """
 namespace Cparser
 export LCC.Cparser (string char_code loc floatInfo encoding structOrUnion typeSpecifier storage
@@ -499,3 +500,98 @@ MODULES["Cparser/ExtendedAsm"]["edits"] = [("x86_hooks", "aarch64_hooks", None),
 MODULES["Cparser/Elab"]["edits"] = [
     ("return (⟨.EVar id, ty⟩, env)\n            else elabExprFuel",
      "pure (⟨.EVar id, ty⟩, env)\n            else elabExprFuel")]
+
+# From the C program that Elab produces to CompCert C: the typed semantics, its
+# preservation by the C-to-C passes, and the proofs about C2C. The copies
+# differ from the source in the signedness of char, the NaN results and the
+# builtins. Modules that do not mention these are shared.
+TYPED = """TransformDriverProof CallDriverProof
+    ScalarSemantics ScalarMono ScalarShape ScalarFlat ScalarSame ScalarValues ScalarTyping
+    ObjectTypes ObjectSemantics ObjectSim ObjectRun ObjectFlat ObjectCall ObjectSame ObjectProgram
+    ObjectStart ObjectTransform ObjectDriverProof ObjectLocal ObjectLocalRun ObjectMove
+    ObjectAtoms ObjectAtomsRun""".split()
+C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2CDirect
+    C2CDirectStmt C2CDirectProgram C2CLocalExpr C2CLocalStore C2CLocalUpdate C2CLocalCore
+    C2CLocalArm C2CLocalSwitch C2CLocalStmt C2CLocalAlloc C2CLocalNames C2CPrototype
+    C2CCallMemory C2CCallExpr C2CCallEffect C2CCallNames C2CCallConvert C2CCallAction
+    C2CCallStmt C2CCallSwitch C2CCallLoop C2CCallFrame C2CScalarExpr C2CScalarOrder
+    C2CScalarMemory C2CScalarTree C2CScalarConvert C2CScalarDen C2CScalarFrame
+    C2CObjectImage C2CObjectCells C2CObjectExpr C2CObjectContext C2CObjectMemory
+    C2CObjectOrder C2CObjectTree C2CObjectReach C2CObjectMove C2CObjectWorld C2CObjectDen
+    C2CObjectValue C2CObjectStmt C2CObjectJump C2CObjectUnitTree C2CObjectFrame
+    C2CObjectFunction C2CObjectUnit C2CObjectProgram""".split()
+IMPORTS |= {f"LCC.Cparser.{m}": f"import LCC.AArch64.Cparser.{m}" for m in TYPED}
+IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.Cfrontend.{m}" for m in C2C_PROOFS}
+IMPORTS["LCC.Cfrontend.SimplLocalsproof"] = "import LCC.AArch64.SimplLocalsproof"
+IMPORTS["LCC.Driver.FrontendHook"] = "import LCC.AArch64.FrontendHook"
+
+
+# Lemmas about memory in ObjectLocal, copied with the module.
+COPIED_MEM = {"Agree", "Put", "Frame", "Dead", "mask"}
+
+
+def open_mem(m):
+    """`open Mem (..)` for names of the shared Mem and of its copied part."""
+    names = m.group(1).split()
+    parts = [("LCC.Mem", [n for n in names if n not in COPIED_MEM]),
+             ("LCC.AArch64.Mem", [n for n in names if n in COPIED_MEM])]
+    return "\n".join(f"open {space} ({' '.join(part)})" for space, part in parts if part)
+
+
+def goto_target(m):
+    """The Target of a jump, next to LCC.Target in the scope of the copies."""
+    line = m.group()
+    if line.startswith("open "):
+        return line
+    return re.sub(r"(?<![\w.])Target\b", "Cparser.CSemantics.Scalars.Target", line)
+
+
+def source_proof(source, **more):
+    spec = cparser(source, f"LCC/{source}.lean", nested=True, **more)
+    if "Object" in source:
+        spec["regexes"] = [*spec["regexes"], (r"(?m)^.*(?<![\w.])Target\b.*$", goto_target)]
+    spec["regexes"] = [*SHARED_ARCHI, *spec["regexes"],
+                       # The passes of x86-64 are in scope with the shared parser.
+                       (rf"(?<![\w.])({'|'.join(CPARSER)})\.(?=[a-z_])", r"AArch64.Cparser.\1."),
+                       (r"\bDriver\.FrontendHook\b", "FrontendHook"),
+                       (r"(?m)^open Ctypes \(", "open LCC.Ctypes ("),
+                       (r"(?m)^open Mem \(([^()]*)\)$", open_mem),
+                       (r"\bfrom LCC\.AArch64\.Cfrontend\.C2C\b", "from LCC.AArch64.C2C"),
+                       # Shared parts of the typed semantics.
+                       (r"(?m)^open Cparser\.CSemantics\.(?!Scalars|Objects)", "open LCC.Cparser.CSemantics."),
+                       (r"\bfrom LCC\.Cfrontend\.(?=C2C\w)", "from LCC.AArch64.Cfrontend."),
+                       (r"\bfrom LCC\.Cparser\.", "from LCC.AArch64.Cparser.")]
+    # With these, names and `open` also find the shared namespaces that the
+    # source is in.
+    around = "LCC.Cparser LCC.Cparser.CSemantics" if source.startswith("Cparser") else ""
+    spec["prelude"] = f"""
+open {f"LCC {around}".rstrip()}
+variable [abi : LCC.AArch64.ABI]
+set_option linter.unusedSectionVars false
+"""
+    return spec
+
+
+MODULES |= {f"Cparser/{m}": source_proof(f"Cparser/{m}") for m in TYPED}
+MODULES |= {f"Cfrontend/{m}": source_proof(f"Cfrontend/{m}") for m in C2C_PROOFS}
+# The runs of the driver's front end. Its options are those of FrontendHook.
+IMPORTS["LCC.Driver.FrontendHookProof"] = "import LCC.AArch64.FrontendHookProof"
+MODULES["FrontendHookProof"] = source_proof("Driver/FrontendHookProof")
+MODULES["Integration/Capture"] = source_proof("Driver/Integration/Capture", edits=[
+    ("import LCC.Driver.Integration.Expanded\n", ""),
+    ("def frontend (opts : Pipeline.Options) : Options :=\n"
+     "  { flags := opts.flags, diagnostics := opts.diagnostics }\n\n", ""),
+    ("(frontend opts)", "opts", None), ("Pipeline.Options", "Options", None)])
+# The termination proofs apply these lemmas without the ABI.
+MODULES["Cfrontend/C2CStmt"]["edits"] = [
+    (f"private theorem {name}_size", f"omit abi in\nprivate theorem {name}_size")
+    for name in ("default", "case", "sequence", "switch")]
+MODULES["Cparser/ObjectLocal"]["edits"] = [
+    ("\nnamespace LCC.AArch64.Mem\n", "\nnamespace LCC.AArch64.Mem\nopen LCC.Mem\n")]
+MODULES["Cparser/ObjectMove"]["edits"] = [("\nnamespace Mem\n", "\nnamespace Mem\nopen LCC.Mem\n")]
+# The type of plain char depends on the ABI.
+MODULES["Cfrontend/C2CScalarMemory"]["edits"] = [
+    ("  cases k <;> exact ⟨_, rfl, rfl, fun _ => rfl⟩\n",
+     "  cases abi with\n  | mk a => cases a <;> cases k <;> exact ⟨_, rfl, rfl, fun _ => rfl⟩\n")]
+MODULES["Cfrontend/C2CObjectUnit"]["edits"] = [
+    ("\nnamespace LCC.AArch64.Csyntax\n", "\nnamespace LCC.AArch64.Csyntax\nopen LCC.Csyntax\n")]

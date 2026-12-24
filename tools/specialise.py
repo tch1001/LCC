@@ -147,9 +147,16 @@ def specialise(target, name):
         return target.IMPORTS.get(module, f"import {module}") + "\n"
 
     text = re.sub(r"^import (\S+)\n", imported, text, flags=re.M)
-    text = replace(text, "\nnamespace LCC\n",
-                   f"\nnamespace LCC.{target.NAME}\n{spec.get('prelude', target.PRELUDE)}", 1, source)
-    text = replace(text, "\nend LCC\n", f"\nend LCC.{target.NAME}\n", 1, source)
+    if spec.get("nested"):  # one or more namespaces LCC.X become LCC.<Target>.X
+        text, moved = re.subn(r"(?m)^(namespace|end) LCC(?=[.\n])", rf"\1 LCC.{target.NAME}", text)
+        if not moved:
+            raise Failure(f"{source}: no namespace")
+        head = max(m.end() for m in re.finditer(r"(?m)^import .*\n", text))
+        text = f"{text[:head]}{spec['prelude']}{text[head:]}"
+    else:
+        text = replace(text, "\nnamespace LCC\n",
+                       f"\nnamespace LCC.{target.NAME}\n{spec.get('prelude', target.PRELUDE)}", 1, source)
+        text = replace(text, "\nend LCC\n", f"\nend LCC.{target.NAME}\n", 1, source)
     if shared:
         text = replace(text, f"\nnamespace {name}\n",
                        f"\nnamespace {name}\n\nexport LCC.{name} ({' '.join(shared)})\n", 1, source)

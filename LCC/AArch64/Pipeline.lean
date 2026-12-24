@@ -28,6 +28,10 @@ structure Source where
   /-- Registers reserved by a pragma, which the allocator must not use. -/
   reserved : List Mreg
 
+def source (t : FrontendHook.Translation) : Source :=
+  ⟨t.csyntax, t.c2cState.atoms, t.c2cState.decl_atom,
+    t.c2cState.pragmaMetadata.reserved_registers⟩
+
 def message (atoms : Atoms.Table) (m : Errmsg) : String :=
   String.join (m.map fun
     | .MSG s => s
@@ -39,8 +43,7 @@ def message (atoms : Atoms.Table) (m : Errmsg) : String :=
 def parse (o : Options) (name text : String) : Except (List String) (Source × List String) :=
   letI : ABI := ⟨o.abi⟩
   match FrontendHook.run { flags := o.flags, diagnostics := o.diagnostics } name text with
-  | r@(.ok (t, _)) => .ok (⟨t.csyntax, t.c2cState.atoms, t.c2cState.decl_atom,
-      t.c2cState.pragmaMetadata.reserved_registers⟩, FrontendHook.diagnosticLines r)
+  | r@(.ok (t, _)) => .ok (source t, FrontendHook.diagnosticLines r)
   | r => .error (FrontendHook.diagnosticLines r)
 
 /-- `Asmgen.symbol_is_aligned` and `symbol_is_relocatable` as extracted. -/
