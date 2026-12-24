@@ -184,6 +184,8 @@ structure Linked (T : Table) (ge : genv) (Λ' : Layout) (code' : Block → Optio
   code : ∀ {b c}, code' b = some c → Found T ge b c
   variant : ∀ {i us x}, T.variant i us = some x → Imports T.names Λ' code'
     (fun b => Genv.find_symbol ge.genv_genv x.atom = some b) i us x.fn
+  absolute : ∀ i ∈ T.absolutes, ∀ {b}, Λ'.symbol i = some b →
+    ∃ u, code' b = some (.external "__builtin_fabs" u) ∧ T.names.type u = some absoluteType
 
 variable {T : Table} {ge : genv} {Λ Λ' : Layout} {code code' : Block → Option Callee}
 
@@ -200,6 +202,23 @@ structure Agrees [ExternalCalls] (X : Model) : Prop where
   calls : ∀ {name : String} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log},
     X name sg vs m = some (v, m', Z) → ∀ (ge : Senv.T) (t : Trace) (v₁ : Val) (m₁ : Mem),
       external_call (extern name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m'
+
+theorem Agrees.absolute [ExternalCalls] {X : Model} (h : Agrees X) (ge : Senv.T) : Absolute X := by
+  intro vs m v m₁ Z hX
+  have := (h.calls hX ge _ _ _).mpr ⟨rfl, rfl, rfl⟩
+  have hs : extern "__builtin_fabs" (signature_of_type [.Tfloat .F64 noattr] (.Tfloat .F64 noattr) cc_default) =
+      .EF_builtin "__builtin_fabs" (standard_builtin_sig .BI_fabs) := rfl
+  rw [hs] at this
+  have hl : lookup_builtin_function "__builtin_fabs" (standard_builtin_sig .BI_fabs) =
+      some (.BI_standard .BI_fabs) := rfl
+  simp only [external_call, builtin_or_external_sem, hl] at this
+  generalize ht : events Z = t at this
+  cases this with
+  | intro _ _ hw =>
+    refine ⟨?_, rfl, rfl⟩
+    rintro x rfl
+    cases hw
+    rfl
 
 /-- The imports of a table for calls with arguments beyond the parameters
     ask for a model that does not look at declared types. -/
@@ -360,7 +379,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
   let A : Act := ⟨X, T.scope (xs ++ ys), Λ', code', n, ⟨T.names, Λ, callWith X T.names Λ code n, E⟩,
     ⟨T.names, Λ', callWith X T.names Λ' code' n, E'⟩, ge, e, f', f'.fn_return, r, u₂⟩
   have ok : A.Ok := by
-    refine ⟨⟨rfl, L.env.symm, L.still, L.flat, hX.natural, hX.local_, ?_, ?_, hcalls, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
+    refine ⟨⟨rfl, L.env.symm, L.still, L.flat, hX.natural, hX.local_, ?_, ?_, hcalls, ?_, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
       (call_rel hX.natural L.flat hg n).mono hw₂, hE₂⟩, code, hg.mono hw₂, rfl⟩, rfl, L.atom, ?_⟩
     · intro id t a b ha hb
       simp only [A, Table.scope] at ha
@@ -398,6 +417,13 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
             .inr ⟨(hout _ hn).trans (PTree.gempty ..), h₉⟩⟩
       · rw [h₁] at ha
         contradiction
+    · intro g hg
+      obtain ⟨id, ty, rfl, h₀, h₁, ht⟩ := Table.scope_absolute hg
+      refine ⟨id, ty, rfl, ht, hX.absolute (Genv.to_senv ge.genv_genv), fun hb => ?_, L.absolute _ h₀⟩
+      rcases Holds.lookup hhold id.stamp with ⟨_, h₂⟩ | ⟨a', t', b', n', h₂, _⟩
+      · simp only [A, Ctx.find] at hb
+        rwa [h₂] at hb
+      · rw [h₁] at h₂; cases h₂
     · intro z hz
       obtain ⟨m, hm⟩ : ∃ m, Mem.free_list z.right (E'.map whole) = some m := by
         have hz' := SlotsRel.mono hz hE₂

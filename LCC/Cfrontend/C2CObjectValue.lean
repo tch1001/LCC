@@ -56,6 +56,14 @@ def Imports (N : Names) (Λ' : Layout) (code' : Block → Option Callee) (P : Bl
     N.type t = some (.Tfunction ts r cc) ∧ Λ'.symbol j = some b' ∧ code' b' = some (.external name t') ∧
     N.type t' = some u ∧ u = .Tfunction us r cc' ∧ P b'
 
+/-- The type of `__builtin_fabs`. -/
+def absoluteType : Ctypes.type := .Tfunction [.Tfloat .F64 noattr] (.Tfloat .F64 noattr) cc_default
+
+/-- `__builtin_fabs` clears the sign and does nothing else. -/
+def Absolute (X : Model) : Prop := ∀ {vs m v m₁ Z},
+  X "__builtin_fabs" (signature_of_type [.Tfloat .F64 noattr] (.Tfloat .F64 noattr) cc_default) vs m = some (v, m₁, Z) →
+    (∀ x, vs = [.Vfloat x] → v = .Vfloat x.abs) ∧ m₁ = m ∧ events Z = []
+
 /-- An activation of the program and its typed context in the same blocks. -/
 structure Setting (ge : genv) (r : Int32 × Trace) (X : Model) (K : Scope) (Λ' : Layout)
     (code' : Block → Option Callee) (n : Nat) (Γ' : Ctx) (e : env) : Prop where
@@ -71,6 +79,11 @@ structure Setting (ge : genv) (r : Int32 × Trace) (X : Model) (K : Scope) (Λ' 
   variant : ∀ {id : C.ident} {us a u}, K.variant id us = some (a, u) → Plain X ∧
     (∀ {b}, Γ'.find id.stamp = some b → Λ'.symbol id.stamp = some b) ∧
     Imports K.names Λ' code' (Finds ge e a u) id.stamp us u
+  absolute : ∀ {f : C.exp}, K.absolute f = true → ∃ id ty, f = .mk (.EVar id) ty ∧
+    (∃ ts r cc, K.names.type ty = some (.Tfunction ts r cc)) ∧ Absolute X ∧
+    (∀ {b}, Γ'.find id.stamp = some b → Λ'.symbol id.stamp = some b) ∧
+    ∀ {b}, Λ'.symbol id.stamp = some b → ∃ u, code' b = some (.external "__builtin_fabs" u) ∧
+      K.names.type u = some absoluteType
 
 /-- The typed run, somewhere else in its own blocks. -/
 structure Active (X : Model) (K : Scope) (Λ' : Layout) (code' : Block → Option Callee) (n : Nat) (Γ' : Ctx)
@@ -189,6 +202,27 @@ theorem site_serves (A : Active X K Λ' code' n Γ' w Γ) :
       dsimp only at hc
       rw [← hc]
       exact hX _ _ _ _ _ hn rfl
+  absolute := by
+    intro f hf
+    obtain ⟨id, ty, rfl, ht, hX, hglobal, himp⟩ := T.absolute hf
+    refine ⟨id, ty, rfl, by rw [A.rel.names, ← T.names]; exact ht, fun {b t vs m v m₁ Z} hb hc => ?_⟩
+    obtain ⟨code, hg, hcall⟩ := A.code
+    obtain ⟨b₁, hb₁, hm₁⟩ := A.rel.find _ _ hb
+    obtain ⟨t₀, h₁, h₂⟩ := himp (hglobal hb₁)
+    rw [hcall] at hc
+    cases n with
+    | zero => simp only [callWith] at hc; contradiction
+    | succ n =>
+      simp only [callWith] at hc
+      obtain ⟨c, hf, hc⟩ := Option.bind_eq_some_iff.mp hc
+      obtain ⟨b₃, hm₃, hf⟩ := hg.code b c hf
+      cases hm₁.symm.trans hm₃
+      cases h₁.symm.trans hf
+      dsimp only at hc
+      obtain ⟨_, ht, hc⟩ := Option.bind_eq_some_iff.mp hc
+      have ht : K.names.type t₀ = some t := by simpa [guard] using ht
+      rw [h₂] at ht; cases ht
+      exact ⟨⟨_, rfl⟩, hX hc⟩
 
 theorem site_arena (A : Active X K Λ' code' n Γ' w Γ) : Arena (site ge e w Γ) w ge e r where
   base := rfl

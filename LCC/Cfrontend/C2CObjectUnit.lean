@@ -115,6 +115,12 @@ theorem variantFits_inv {T : Table} {Λ : Layout} {code : Block → Option Calle
   cases of_decide_eq_true h
   exact ⟨b, b', name, t, t', ts, _, cc, cc', by simpa using hn, hb, h₁, ht, hb', h₂, h₄, h₃, h₅⟩
 
+/-- `i` is the function `__builtin_fabs` of the unit. -/
+def absoluteFits (T : Table) (Λ : Layout) (code : Block → Option Callee) (i : Nat) : Bool :=
+  match (Λ.symbol i).bind code with
+  | some (.external name u) => name = "__builtin_fabs" && T.names.type u = some absoluteType
+  | _ => false
+
 /-- The start of a unit: its names, places, functions and memory. -/
 abbrev Start := Cparser.CSemantics.Objects.Linked
 
@@ -158,6 +164,7 @@ structure Fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : C
     Genv.find_funct_ptr (globalenv tp).genv_genv b = some (.Internal f') ∧
     type_of_function f' = .Tfunction [] type_int32s cc_default
   variants : ∀ x ∈ T.variants, variantFits T I.layout I.code x
+  absolutes : ∀ i ∈ T.absolutes, absoluteFits T I.layout I.code i
 
 def fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : Csyntax.program) : Bool :=
   let ge := globalenv tp
@@ -173,7 +180,7 @@ def fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : Csyntax
         | some c => hasCode ge T c r.2.1
         | none => true) &&
       PTree.beq sameComposite tp.prog_comp_env I.names.env && quietProgram tp &&
-      T.variants.all (variantFits T I.layout I.code) &&
+      T.variants.all (variantFits T I.layout I.code) && T.absolutes.all (absoluteFits T I.layout I.code) &&
       match trFun T f, Genv.find_symbol ge.genv_genv tp.prog_main with
       | some f', some b => hasCode ge T (.defined f) b &&
         type_of_function f' = .Tfunction [] type_int32s cc_default
@@ -190,7 +197,7 @@ theorem fits_sound {T : Table} {os : List Object} {f : C.fundef} {I : Start} {tp
   split at h <;> try contradiction
   rename_i rs hrs
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₇⟩, h₆⟩, h₅⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₇⟩, h₆⟩, h₈⟩, h₅⟩ := h
   split at h₅ <;> try contradiction
   rename_i f' b hf' hb
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h₅
@@ -198,7 +205,7 @@ theorem fits_sound {T : Table} {os : List Object} {f : C.fundef} {I : Start} {tp
   | defined hg hg' =>
   rw [hf'] at hg; cases hg
   refine ⟨xs, ys, m₀, rs, hxs, hys, hm, hrs, h₁, h₂, fun r hr => ?_, sameEnv h₄, h₇, ⟨f', b, hf', hb, hg', h₅.2⟩,
-    List.all_eq_true.mp h₆⟩
+    List.all_eq_true.mp h₆, List.all_eq_true.mp h₈⟩
   have := List.all_eq_true.mp h₃ r hr
   simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
   obtain ⟨⟨h₁, h₂⟩, h₃⟩ := this
@@ -336,7 +343,7 @@ theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
     rw [hb] at hc; cases hc
     exact ⟨b', hlook hr, hswap (hof hr), fun a' ha' => by rw [ha] at ha'; cases ha'; exact hb'⟩
   constructor
-  · refine ⟨h.env.trans (congrArg (·.env) hN.symm), quietProgram_still h.still, hT, ?_, ?_, ?_, ?_⟩
+  · refine ⟨h.env.trans (congrArg (·.env) hN.symm), quietProgram_still h.still, hT, ?_, ?_, ?_, ?_, ?_⟩
     · intro i a b ha hb
       obtain ⟨c, hc, hb⟩ := Option.bind_eq_some_iff.mp hb
       obtain ⟨e, he⟩ := hs' i c hc
@@ -373,6 +380,19 @@ theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
       · simp only [imageCode, hback₁, Option.bind_some, h₂]
       · simp only [imageLayout, h₄, Option.bind_some, hc']
       · simp only [imageCode, hback₂, Option.bind_some, h₅]
+    · intro i hi b₁ hb₁
+      have hfit := h.absolutes i hi
+      unfold absoluteFits at hfit
+      split at hfit <;> try contradiction
+      rename_i name u hu
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hfit
+      obtain ⟨rfl, ht⟩ := hfit
+      obtain ⟨b, hb, hu⟩ := Option.bind_eq_some_iff.mp hu
+      obtain ⟨c, hc, hback₁, _⟩ := hnamed hb
+      dsimp only at hb
+      simp only [imageLayout, hb, Option.bind_some, hc, Option.some.injEq] at hb₁
+      subst hb₁
+      exact ⟨u, by simp only [imageCode, hback₁, Option.bind_some]; exact hu, ht⟩
   · refine ⟨opening (blocksOf rs) m m₀ h.right hfits, rfl, rfl, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩
     · intro i b hb
       obtain ⟨e, he⟩ := hs' i b hb

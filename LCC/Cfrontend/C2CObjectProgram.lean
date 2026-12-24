@@ -135,7 +135,8 @@ def tableOf (st : C2C.State) (p : C.program) (N : Names) : Table :=
   global i := (ids.lookup i).bind (atomOf st.atoms)
   literal c := match c with
     | .CStr s => st.stringTable[s]?
-    | _ => none }
+    | _ => none
+  absolutes := (ids.filter (·.2 == "__builtin_fabs")).map (·.1) }
 
 /-- A unit with the objects `os` at its start. -/
 def startOf (p : C.program) (os : List Object) (N : Names) : Option Start := do

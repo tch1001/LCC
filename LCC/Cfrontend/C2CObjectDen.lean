@@ -28,6 +28,11 @@ structure Serves (S : Site) (K : Scope) (Γ : Ctx) (good : Mem → Prop)
   variant : ∀ {id : C.ident} {us a u t b vs m v m₁ Z}, K.variant id us = some (a, u) →
     Γ.find id.stamp = some b → Γ.call b t vs m = some (v, m₁, Z) →
     ∃ b' r cc, S.find a u b' ∧ u = .Tfunction us r cc ∧ Γ.call b' u vs m = some (v, m₁, Z)
+  absolute : ∀ {f : C.exp}, K.absolute f = true → ∃ id ty, f = .mk (.EVar id) ty ∧
+    (∃ ts r cc, Γ.names.type ty = some (.Tfunction ts r cc)) ∧
+    ∀ {b t vs m v m₁ Z}, Γ.find id.stamp = some b → Γ.call b t vs m = some (v, m₁, Z) →
+      (∃ cc, t = .Tfunction [.Tfloat .F64 noattr] (.Tfloat .F64 noattr) cc) ∧
+      (∀ x, vs = [.Vfloat x] → v = .Vfloat x.abs) ∧ m₁ = m ∧ events Z = []
 
 variable {S : Site} {good : Mem → Prop} {closed : Mem → List Val → Prop} {j : Val.Meminj} {K : Scope} {Γ : Ctx} {m m₁ : Mem} {Z : Log}
 
@@ -644,6 +649,62 @@ theorem wide_fine (T : Serves S K Γ good closed) (hk : Keeps S.base m) (hm : go
   rintro σ _ σ₂ _ _ C D _ _ ⟨σa, σb, A, B, A', B', T, U, ha, hb, hd, rfl, rfl, rfl, rfl⟩ hG hd'
   exact .call ha rfl hb hd hG hd'
 
+/-- The operator converts its operand. -/
+theorem absolute_cast {t : Ctypes.type} {v w : Val} {m : Mem} (ht : absolutes t = true)
+    (h : sem_cast v t (.Tfloat .F64 noattr) m = some w) :
+    ∃ x, w = .Vfloat x ∧ sem_unary_operation .Oabsfloat v t m = some (.Vfloat x.abs) := by
+  cases t <;> try contradiction
+  case Tint sz sg a => cases sz <;> cases sg <;> cases ht <;> cases v <;> cases h <;> exact ⟨_, rfl, rfl⟩
+  case Tlong sg a => cases sg <;> cases v <;> cases h <;> exact ⟨_, rfl, rfl⟩
+  case Tfloat sz a => cases sz <;> cases v <;> cases h <;> exact ⟨_, rfl, rfl⟩
+
+/-- A call of `__builtin_fabs` is an operator. -/
+theorem absolute_fine (T : Serves S K Γ good closed) (hk : Keeps S.base m) (hm : good m) {f : C.exp}
+    (hf : K.absolute f = true) {el : exprlist} {g : expr} {s : Ctypes.type} (hg : trAbsolute el = some g)
+    (hs : Γ.type f = some s) {us : List Ctypes.type} {args : Mem → List Ctypes.type → Option (Out (List Val))}
+    (ha : ∀ m ts, Keeps S.base m → good m → FineArgs S j m el (ts ++ us) (args m ts)) :
+    Fine S j m (.right g) (evalCall Γ.names.toComposites Γ.call s (eval Γ m f) args) := by
+  obtain ⟨id, ty, rfl, ⟨ts, r, cc, ht⟩, back⟩ := T.absolute hf
+  cases ht.symm.trans hs
+  intro i m' Z hr
+  obtain ⟨⟨v, m₁, X⟩, hv', hr⟩ := bind_inv hr
+  obtain ⟨⟨i, m₂, X'⟩, hi, hv'⟩ := bind_inv hv'
+  rw [eval] at hi
+  obtain ⟨b, hb, hi⟩ := bind_inv hi
+  cases hi
+  obtain ⟨⟨w, Y'⟩, hf, hv'⟩ := bind_inv hv'
+  cases hv'
+  cases hf
+  obtain ⟨_, hr⟩ := guard_inv hr
+  dsimp only [classify_fun] at hr
+  obtain ⟨⟨vs, m₂, Y⟩, hvs, hr⟩ := bind_inv hr
+  obtain ⟨hap, hr⟩ := guard_inv hr
+  obtain ⟨⟨w, m₃, Z⟩, hw, hr⟩ := bind_inv hr
+  cases hr
+  obtain ⟨⟨_, ht⟩, hv, rfl, hZ⟩ := back hb hw
+  cases ht
+  unfold trAbsolute at hg
+  split at hg <;> try contradiction
+  split at hg <;> try contradiction
+  rename_i a hta
+  cases hg
+  refine ⟨_, rfl, ((ha _ _ hk hm _ _ _ hvs).map ?_).log ?_ ?_ ?_⟩
+  · intro σ σ' A B T hd
+    cases hd with
+    | cons hd hc hn _ =>
+      cases hn
+      rw [join_no, join_no, List.append_nil, merge_after T.local_ hd]
+      obtain ⟨x, rfl, hx⟩ := absolute_cast hta hc
+      cases hv x rfl
+      exact .unop hd hx
+  · intro b o h
+    simp only [List.nil_append, Reads.append, Reads.settle]
+    exact .inl h
+  · intro b o h
+    simp only [List.nil_append, Writes.append, Writes.settle]
+    exact .inl h
+  · simp only [List.nil_append, events_append, events_settle, hZ, List.append_nil]
+
 /-! ## Expressions -/
 
 mutual
@@ -798,16 +859,21 @@ theorem tr_fine (T : Serves S K Γ good closed) : ∀ (e : C.exp) (x : Side), tr
       exact .cast hd (by rwa [← calm_cast_left, calm_cast] at hc)
     | ECall f args =>
       rw [tr] at hx
-      obtain ⟨y, hy, hx⟩ := bind_inv hx
-      obtain ⟨g, hg, hx⟩ := bind_inv hx
       obtain ⟨el, hel, hx⟩ := bind_inv hx
       obtain ⟨t, _, hx⟩ := bind_inv hx
-      cases hx
       intro i m₁ Z hr
       beta_reduce at hr
       rw [eval] at hr
       obtain ⟨s, hs, hr⟩ := bind_inv hr
       obtain ⟨us, hus, hr⟩ := bind_inv hr
+      split at hx
+      · rename_i habs
+        obtain ⟨g, hg, hx⟩ := bind_inv hx
+        obtain ⟨rfl, _⟩ := Side.at_inv hx
+        exact absolute_fine T hk hm habs hg hs (fun m ts hk hm => tr_args T args el hel m _ hk hm) _ _ _ hr
+      obtain ⟨y, hy, hx⟩ := bind_inv hx
+      obtain ⟨g, hg, hx⟩ := bind_inv hx
+      cases hx
       rw [Ctx.type, ← hT] at hs
       cases (tr_calm hy).symm.trans hs
       unfold trCallee at hg

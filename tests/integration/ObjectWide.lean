@@ -68,6 +68,11 @@ private def body (s : String) : String :=
   == some (3, "1.414\n")
 #guard expanded (body "return (int)__builtin_fsqrt(81.0);") == some (9, "")
 #guard undefined (body "return __builtin_clz(0u);")
+-- C2C replaces calls of `__builtin_fabs` by an operator.
+#guard prints (body "return (int)__builtin_fabs(-12.5) + (int)(2 * __builtin_fabs(1));") == some (14, "")
+#guard expanded (body "double x = -2.5; x = __builtin_fabs(x - 1) + __builtin_fabs(x); return (int)x;") == some (6, "")
+#guard undefined (body "double x; return (int)__builtin_fabs(x);")
+#guard prints ((include_str "../c/67_builtin_ops.c").replace "#include <stdio.h>" "int printf(const char *, ...);") == some (0, "swap 3412 67452301 efcdab8967452301\ncounts 39 63 63\nfloat 12.5 3.5 9.0\n")
 
 /-! The order of two lines is open, also when one call has more arguments. -/
 
