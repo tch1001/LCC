@@ -13,26 +13,39 @@ namespace LCC.Driver.Preprocess
 
 open Cparser.Preprocess (Env Headers definitions)
 
-/-- The spelled names in all lines `#include`, with their delimiters, also
-    in groups that will be skipped. -/
-def included (text : String) : List String :=
-  (text.splitOn "\n").filterMap fun line =>
-    let trim (s : String) := s.trimAscii.toString
-    let line := trim line
-    if !line.startsWith "#" then none else
-    let rest := trim (line.drop 1).toString
-    if !rest.startsWith "include" then none else
-    let rest := trim (rest.drop 7).toString
-    if rest.startsWith "<" then some ((rest.splitOn ">").head! ++ ">")
-    else if rest.startsWith "\"" then
-      ((rest.splitOn "\"")[1]?).map fun name => "\"" ++ name ++ "\""
-    else none
+private def trim (s : String) : String := s.trimAscii.toString
 
-/-- The first directory with this file. -/
-def find (dirs : List System.FilePath) (name : String) : IO (Option System.FilePath) :=
-  dirs.findSomeM? fun dir => do
+/-- The spelled name after a directive with this keyword, with its delimiters. -/
+def argument (keyword line : String) : Option String :=
+  let line := trim line
+  if !line.startsWith "#" then none else
+  let rest := trim (line.drop 1).toString
+  if !rest.startsWith keyword then none else
+  let rest := trim (rest.drop keyword.length).toString
+  if rest.startsWith "<" then some ((rest.splitOn ">").head! ++ ">")
+  else if rest.startsWith "\"" then
+    ((rest.splitOn "\"")[1]?).map fun name => "\"" ++ name ++ "\""
+  else none
+
+/-- The names in all lines `#include`, also in groups that will be skipped. -/
+def included (text : String) : List String := (text.splitOn "\n").filterMap (argument "include")
+
+/-- The first directory with this file, and the directories after it. -/
+def find (name : String) : List System.FilePath → IO (Option (System.FilePath × List System.FilePath))
+  | [] => return none
+  | dir :: dirs => do
     let path := dir / name
-    return if ← path.pathExists then some path else none
+    if ← path.pathExists then return some (path, dirs) else find name dirs
+
+/-- `#include_next` is not C. It takes the header from the directories after
+    that of the file, so it is an `#include` of the full path of that header,
+    and the environment has it in this form. -/
+def rewrite (later : List System.FilePath) (text : String) : IO String := do
+  let lines ← (text.splitOn "\n").mapM fun line => do
+    let some name := argument "include_next" line | return line
+    let some (path, _) ← find ((name.drop 1).dropEnd 1).toString later | return line
+    return s!"#include <{path}>"
+  return "\n".intercalate lines
 
 /-- Read headers until no included name is new. The work list has a name with
     the directory of the file that includes it. A header that does not exist
@@ -43,7 +56,7 @@ partial def collect (dirs : List System.FilePath) :
   | [], seen => return seen.reverse.map fun (name, _, text) => (name, text)
   | (name, dir) :: todo, seen => do
     let file := ((name.drop 1).dropEnd 1).toString
-    let some path ← find (if name.startsWith "\"" then dir :: dirs else dirs) file
+    let some (path, later) ← find file (if name.startsWith "\"" then dir :: dirs else dirs)
       | collect dirs todo seen
     match seen.lookup name with
     | some (old, _) =>
@@ -51,7 +64,10 @@ partial def collect (dirs : List System.FilePath) :
         throw (IO.userError s!"{name} stands for {old} and {path}")
       collect dirs todo seen
     | none =>
-      let text ← IO.FS.readFile path
+      -- A full path is found in the first directory, but its place is that of its directory.
+      let later := if file.startsWith "/" then
+        (dirs.dropWhile fun dir => !file.startsWith (dir.toString ++ "/")).drop 1 else later
+      let text ← rewrite later (← IO.FS.readFile path)
       let here := path.parent.getD "."
       collect dirs ((included text).map (·, here) ++ todo) ((name, path, text) :: seen)
 

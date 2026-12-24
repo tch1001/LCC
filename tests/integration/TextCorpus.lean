@@ -11,10 +11,12 @@
   to `DIR/NAME.c.out`, if DIR is not `-`. The headers for stdio and stdlib
   are small test files, as in tests/PreprocessCorpus.lean. Best compiled with
   tests/lean-native.sh.
+  With SYSTEM_HEADERS=1 the headers and predefined macros are those of the
+  installed system instead.
   usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...
 -/
 import LCC.Driver.Integration.ObjectText
-import LCC.Driver.Preprocess
+import LCC.Driver.PreprocessEnv
 
 #print axioms LCC.Integration.Source.translateText_correct
 #print axioms LCC.Integration.Source.translateText_behaviors
@@ -52,7 +54,8 @@ def main (args : List String) : IO Unit := do
   let headers ← [("stdarg.h", runtime), ("stddef.h", runtime), ("stdio.h", fixtures),
       ("stdlib.h", fixtures)].mapM fun (name, dir) => do
     return ("<" ++ name ++ ">", ← IO.FS.readFile (dir ++ "/" ++ name))
-  let env : Cparser.Preprocess.Env :=
+  let system := (← IO.getEnv "SYSTEM_HEADERS").isSome
+  let small : Cparser.Preprocess.Env :=
     { headers, predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1),
         ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1), ("WAVE_LEVEL", 4)]
       aliases := [("__COMPCERT_WCHAR_TYPE__", "int"), ("WAVE_NAME", "sol")]
@@ -60,13 +63,20 @@ def main (args : List String) : IO Unit := do
   for (path, images) in units files do
     let name := (path.splitOn "/").getLast!
     let source ← IO.FS.readFile path
-    let flags : Clflags :=
+    let flags : Clflags := if system then
+        { option_std := "c11", stdlib_path := ((System.FilePath.mk runtime).parent.getD ".").toString
+          prepro_options := ["-DWAVE_LEVEL=4", "-DWAVE_NAME=sol"].reverse
+          option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
+          option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
+      else
       { use_standard_headers := false, option_std := "c11"
         prepro_options := ["-nostdinc", "-I" ++ fixtures, "-I" ++ runtime, "-DWAVE_LEVEL=4",
           "-DWAVE_NAME=sol"].reverse
         option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
         option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
     let temps := flags.option_fstruct_passing
+    let env ← if system then Driver.Preprocess.environment Configuration.defaultConfig flags path source
+      else pure small
     let cmd :: gcc := Frontend.preprocess_command Configuration.defaultConfig flags path
       | throw (IO.userError "empty preprocessing command")
     let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout

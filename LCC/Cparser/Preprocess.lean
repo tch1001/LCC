@@ -33,7 +33,7 @@ def readSource (source : String) : Option (List Directive) :=
     the output of `gcc -dM -E`. -/
 def definitions (text : String) : Option Macros := do
   let ds ← readSource text
-  let defs ← (ds.filter (· != .text [])).mapM fun
+  let defs ← (ds.filter fun | .text ts => !ts.all (·.isEmpty) | _ => true).mapM fun
     | .define name value => some (name, value)
     | _ => none
   guard ((defs.map (·.1)).Nodup)
