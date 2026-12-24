@@ -6,7 +6,7 @@ describe the largest one and its connection from raw text to machine code.
 
 | Fragment | Unchanged corpus programs | Typed side |
 | --- | --- | --- |
-| Units with objects (`ElabObject*`) | 71 of 84, see its tests | `CSemantics.Objects` |
+| Units with objects (`ElabObject*`) | 73 of 84, see its tests | `CSemantics.Objects` |
 | Integer units (`ElabScalar*`) | 01-08, 16, 17, 32, 34 | `CSemantics.Scalars` |
 | Int functions with calls (`ElabFun*`) | 01-05, 07, 08 | `CSemantics.Calls` |
 
@@ -94,7 +94,7 @@ Results with `tests/integration/TextStages.lean` (stage that refuses a file) and
 | CompCert `test/c`, `main(void)` for `main(argc, argv)` | 24 of 24 | |
 | CompCert `test/raytracer`, `test/compression` | 22 of 26 | `main` with parameters |
 | SPASS (51 files, 69,000 lines), `main` added where there is none | 47 of 51 | `main` with parameters, a character outside of ASCII in a string, two scanners of flex (transformations) |
-| GCC `c-torture/execute`, the 842 files that `ccomp` compiles | 690 of 842 | see below |
+| GCC `c-torture/execute`, the 842 files that `ccomp` compiles | 690 of 842 | see below. Two take too long |
 
 - `tests/c`: 08 28 37 60 without a bound on the stack, 37 and 49 with `malloc`. Refused at typing: 22 51 61 63 65 68 75 76 80 82, at the
   transformations 58, at the conversion 64, at the expansion 67 (`clz`, `bswap`, … have no semantics in CompCert's Asm), in the
@@ -208,7 +208,7 @@ driver below): `linked X temps`, and `objects` for the exit value alone.
 - `tests/ElabObjectResults.lean`: 37 units with structures as results or compound literals, with their
   gcc values and texts at six budgets, 7 undefined ones, 10 altered ones, and the defect above.
 - `tests/elab-objects.sh`: every program of `tests/c`, preprocessed with the system headers and the flags of
-  the compiler. `validateTemps` accepts 71 and refuses 22 51 61 63-66 68 72 75 76 80 82. The script then makes
+  the compiler. `validateTemps` accepts 73 and refuses 22 51 61 63 65 66 68 75 76 80 82. The script then makes
   random units with `tests/elab-random.py` (types, initializers, assignments through members and pointers,
   and with `temps` structures as values) and compares the values of both semantics with gcc. More than
   4500 plain units and 3400 with `temps` were run. They found one mistake in the source semantics, a

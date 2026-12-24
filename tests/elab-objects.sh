@@ -16,10 +16,9 @@ LEAN_JOB="${LEAN_JOB:-}"
 count="${1:-200}"
 seed="${2:-1}"
 
-# bit-fields, definitions with variable arguments, volatile objects with
-# static storage, copies and selections as builtin functions, calls without a
-# prototype, alignment
-outside="19 22 51 54 61 63 64 65 66 68 72 75 76 80 82"
+# definitions with variable arguments, volatile objects with static storage,
+# copies and selections as builtin functions, packed structures
+outside="22 51 61 63 65 66 68 75 76 80 82"
 
 [ -x "$LCC" ] || { echo "LCC unavailable: $LCC" >&2; exit 1; }
 work="$(mktemp -d "${TMPDIR:-/tmp}/elab-objects.XXXXXX")"
