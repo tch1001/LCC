@@ -49,9 +49,10 @@ structure Cursor where
 /-- The next multiple of 16 after `size` bytes and at least one more. -/
 def after (a size : Nat) : Nat := (a + size + 16) / 16 * 16
 
+/-- Library functions get room for sixteen instructions. -/
 def codeSize : Asm.Fundef → Nat
   | .Internal f => Expand.bytes f.fn_code
-  | .External _ => 0
+  | .External _ => 64
 
 def dataSize (v : Globvar Unit) : Nat := (init_data_list_size v.gvar_init).toNat
 
@@ -246,14 +247,13 @@ theorem apart_symm {P : Block → Int → Prop} (new : Block) (h : ∀ b b' o o'
   · exact h b b' o o' a a' ne e hp hp' ha ha'
 
 theorem Below.alloc {size : Int} {data' : Nat} (h : Below A lo mid m code data) (le : code ≤ mid) (le' : mid ≤ data)
-    (small : data < 2 ^ 64) (ha : Mem.alloc m 0 size = (m', b)) (hb : A b = some (BitVec.ofNat 64 data))
-    (room : data + size.toNat ≤ data') : Below A lo mid m' code data' := by
-  have eq : (BitVec.ofNat 64 data).toNat = data := by rw [BitVec.toNat_ofNat]; omega
+    (ha : Mem.alloc m 0 size = (m', b)) {q : Address} (hb : A b = some q) (above : data ≤ q.toNat)
+    (room : q.toNat + size.toNat ≤ data') : Below A lo mid m' code data' := by
   refine ⟨fun b' o hp => ?_, apart_symm b fun b₁ b₂ o o' a a' ne old hp hp' hA hA' => ?_⟩
   · have inv := Mem.perm_alloc_inv _ _ _ _ _ ha b' o _ _ hp
     split at inv
     · subst b'
-      exact ⟨_, hb, .inr ⟨inv.1, by rw [eq]; exact le', by rw [eq]; omega⟩⟩
+      exact ⟨_, hb, .inr ⟨inv.1, by omega, by omega⟩⟩
     · rename_i ne
       obtain ⟨a, hA, ⟨h₁, h₂, h₃, h₄⟩ | ⟨h₁, h₂, h₃⟩⟩ := h.inside b' o inv
       · exact ⟨a, hA, .inl ⟨h₁, h₂, h₃, fun hw => h₄ (Mem.perm_alloc_4 _ _ _ _ _ ha b' o _ _ hw ne)⟩⟩
@@ -265,7 +265,6 @@ theorem Below.alloc {size : Int} {data' : Nat} (h : Below A lo mid m code data) 
       cases hb.symm.trans hA
       obtain ⟨a₂, hA₂, h⟩ := h.inside b₂ o' hp'
       cases hA'.symm.trans hA₂
-      rw [eq]
       omega
     · exact h.apart _ _ _ _ _ _ ne inv hp' hA hA'
 
@@ -365,7 +364,8 @@ theorem storeData_ok (pos : 0 < lo) (pos' : 0 < mid) (small : mid < 2 ^ 64) {l :
       obtain ⟨m₃, h₂, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨m₄, h₃, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       have le₀ : c.code ≤ mid := Nat.le_trans mono₁ le
-      have below' := below.alloc le₀ ge₂ (by omega) ha place' data
+      have eq : (BitVec.ofNat 64 c.data).toNat = c.data := by rw [BitVec.toNat_ofNat]; omega
+      have below' := below.alloc le₀ ge₂ ha place' (Nat.le_of_eq eq.symm) (by rw [eq]; exact data)
       have layout := below'.layout pos pos' le₀ small (by omega)
       have size : ((dataSize v : Nat) : Int) = init_data_list_size v.gvar_init :=
         Int.toNat_of_nonneg (init_data_list_size_pos _)

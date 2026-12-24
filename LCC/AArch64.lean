@@ -32,12 +32,11 @@ import LCC.AArch64.Compiler
 import LCC.AArch64.Selectionaux
 import LCC.AArch64.PrintAsm
 import LCC.AArch64.ExpandedBackend
+import LCC.AArch64.MachineCompiler
 import LCC.AArch64.ExpandedLink
 import LCC.AArch64.Complements
 import LCC.AArch64.Pipeline
 import LCC.AArch64.PipelineProof
 import LCC.AArch64.Initializersproof
 import LCC.AArch64.InterpRuntime
-import LCC.AArch64.Machine.CopyStep
-import LCC.AArch64.MachineBackend
 import LCC.AArch64.Integration.SourceText

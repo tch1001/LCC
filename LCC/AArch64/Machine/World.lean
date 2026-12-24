@@ -14,6 +14,8 @@ variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {m m' : Mem} {
 structure Image where
   address : Ident → Option Address
   literal : Bool → BitVec 64 → Option Address
+  /-- The code of a library function, if it is loaded with the program. -/
+  stub : ExternalFunction → List Word := fun _ => []
 
 namespace Image
 
@@ -25,9 +27,60 @@ def relocation (img : Image) : Relocation :=
 
 end Image
 
+/-- Registers that hold an argument are not used by the copy. -/
+def argumentOk : BuiltinArg Preg → Bool
+  | .BA (.IR r) => r != .X16 && r != .X30
+  | .BA_addrstack _ => true
+  | _ => false
+
+/-- The first label of a code sequence, with the number of instructions before it. -/
+def firstLabel : Code → Option (Label × Nat)
+  | [] => none
+  | .Plabel l :: _ => some (l, 0)
+  | _ :: c => (firstLabel c).map fun (l, n) => (l, n + 1)
+
+/-- The loop of a large copy after position `pos` jumps to its own label. -/
+def loopOk (c : Code) (pos : Nat) : Bool :=
+  match firstLabel (c.drop (pos + 1)) with
+  | some (lbl, k) => labelOffset lbl c == some (Expand.bytes (c.take (pos + 1 + k)))
+  | none => false
+
+theorem loopOk_label {c : Code} {pos k : Nat} {lbl : Label} (h : loopOk c pos = true)
+    (first : firstLabel (c.drop (pos + 1)) = some (lbl, k)) : labelOffset lbl c = some (Expand.bytes (c.take (pos + 1 + k))) := by
+  rw [loopOk, first] at h
+  exact eq_of_beq h
+
+/-- Conditions under which the copying sequence after position `pos` is
+    correct: the arguments are not in registers that it uses, the count of its
+    loop fits a word register, and its label leads to the loop. -/
+def copyOk (c : Code) (pos : Nat) (sz : Int) (args : List (BuiltinArg Preg)) : Bool :=
+  args.all argumentOk && (decide (sz < 64) || decide (sz < 2 ^ 36) && loopOk c pos)
+
+/-- The block copies in the code after position `pos` of `c`. -/
+def copiesOk (c : Code) : Nat → Code → Bool
+  | _, [] => true
+  | pos, i :: k =>
+    (match i with
+      | .Pbuiltin (.EF_memcpy sz _) args _ => copyOk c pos sz args
+      | _ => true) && copiesOk c (pos + 1) k
+
+theorem copiesOk_at {c k : Code} {pos : Nat} (h : copiesOk c pos k = true) {n : Nat} {sz al : Int}
+    {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg} (hn : k[n]? = some (.Pbuiltin (.EF_memcpy sz al) args res)) :
+    copyOk c (pos + n) sz args = true := by
+  induction k generalizing pos n with
+  | nil => simp at hn
+  | cons i k ih =>
+    simp only [copiesOk, Bool.and_eq_true] at h
+    cases n with
+    | zero => cases hn; exact h.1
+    | succ n =>
+      have := ih h.2 (by simpa using hn)
+      rwa [Nat.add_assoc, Nat.add_comm 1] at this
+
 /-- The static conditions on a function under which the proof applies. -/
 def checkCode (c : Code) : Bool :=
-  decide (Expand.bytes c < 2 ^ 64) && decide (c.length < 2 ^ 64) && carryOk c && !needsCarry c && c.all keepsStack
+  decide (Expand.bytes c < 2 ^ 64) && decide (c.length < 2 ^ 64) && carryOk c && !needsCarry c && c.all keepsStack &&
+    copiesOk c 0 c
 
 structure Placed (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
     (mem : Memory) (f : Function) (base : Address) : Prop where
@@ -37,13 +90,20 @@ structure Placed (fixed : Address → Prop) (img : Image) (library : Address →
   fixed : ∀ k, k < Expand.bytes f.fn_code → fixed (base + BitVec.ofNat 64 k)
   inside : ∀ k, k < Expand.bytes f.fn_code → base + BitVec.ofNat 64 k ≠ 0 ∧ library (base + BitVec.ofNat 64 k) = none
 
+/-- The words `l` are at address `a`. -/
+structure Stub (fixed : Address → Prop) (mem : Memory) (a : Address) (l : List Word) : Prop where
+  word : ∀ k x, l[k]? = some x → BitVec.ofNat 32 (readBytes mem (a + BitVec.ofNat 64 (4 * k)) 4) = x
+  place : ∀ k, k < l.length → (a + BitVec.ofNat 64 (4 * k)).toNat % 4 = 0 ∧ a + BitVec.ofNat 64 (4 * k) ≠ 0
+  fixed : ∀ k, k < 4 * l.length → fixed (a + BitVec.ofNat 64 k)
+
 /-- The program is loaded at the places given by `A`. -/
 structure World (A : Place) (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
     (ge : Genv) (mem : Memory) : Prop where
   symbol : ∀ id b a, LCC.Genv.find_symbol ge id = some b → img.address id = some a → A b = some a
   internal : ∀ b f, LCC.Genv.find_funct_ptr ge b = some (.Internal f) →
     ∃ base, A b = some base ∧ Placed fixed img library mem f base
-  external : ∀ b ef, LCC.Genv.find_funct_ptr ge b = some (.External ef) → ∃ a, A b = some a ∧ a ≠ 0 ∧ library a = some ef
+  external : ∀ b ef, LCC.Genv.find_funct_ptr ge b = some (.External ef) →
+    ∃ a, A b = some a ∧ a ≠ 0 ∧ library a = some ef ∧ Stub fixed mem a (img.stub ef)
   literal : ∀ dbl bits a, img.literal dbl bits = some a →
     BitVec.ofNat 64 (readBytes mem a (if dbl then 8 else 4)) = bits ∧
       ∀ k, k < (if dbl then 8 else 4) → fixed (a + BitVec.ofNat 64 k)
@@ -72,11 +132,22 @@ theorem Placed.congr (h : Placed fixed img library mem f base) (hm : ∀ x, fixe
   have := lowerCode_length hl
   omega
 
+theorem Stub.congr {a : Address} {l : List Word} (h : Stub fixed mem a l) (hm : ∀ x, fixed x → mem' x = mem x) :
+    Stub fixed mem' a l := by
+  refine ⟨fun k x hx => ?_, h.place, h.fixed⟩
+  have := (List.getElem?_eq_some_iff.mp hx).1
+  rw [readBytes_congr, h.word k x hx]
+  intro j hj
+  rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+  exact hm _ (h.fixed _ (by omega))
+
 theorem World.congr (h : World A fixed img library ge mem) (hm : ∀ x, fixed x → mem' x = mem x) :
     World A fixed img library ge mem' := by
-  refine ⟨h.symbol, fun b f hf => ?_, h.external, fun dbl bits a ha => ?_⟩
+  refine ⟨h.symbol, fun b f hf => ?_, fun b ef hf => ?_, fun dbl bits a ha => ?_⟩
   · obtain ⟨base, hb, hp⟩ := h.internal b f hf
     exact ⟨base, hb, hp.congr hm⟩
+  · obtain ⟨a, ha, nz, own, code⟩ := h.external b ef hf
+    exact ⟨a, ha, nz, own, code.congr hm⟩
   · obtain ⟨hr, hx⟩ := h.literal dbl bits a ha
     exact ⟨by rw [readBytes_congr fun k hk => hm _ (hx k hk)]; exact hr, hx⟩
 
@@ -136,11 +207,15 @@ structure Here (A : Place) (fixed : Address → Prop) (img : Image) (library : A
 theorem checkCode_some {c : Code} (h : checkCode c = true) :
     c.length < 2 ^ 64 ∧ carryOk c = true ∧ needsCarry c = false ∧ ∀ i ∈ c, keepsStack i = true := by
   simp only [checkCode, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', List.all_eq_true] at h
-  exact ⟨h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+  exact ⟨h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2⟩
+
+theorem checkCode_copies {c : Code} (h : checkCode c = true) : copiesOk c 0 c = true := by
+  simp only [checkCode, Bool.and_eq_true] at h
+  exact h.2
 
 theorem checkCode_bytes {c : Code} (h : checkCode c = true) : Expand.bytes c < 2 ^ 64 := by
   simp only [checkCode, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1.1.1
+  exact h.1.1.1.1.1
 
 theorem unsigned_toNat (o : Ptrofs) : (POfs.unsigned o).toNat = o.toNat := by
   simp [POfs.unsigned, I64.unsigned]

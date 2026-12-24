@@ -54,12 +54,6 @@ def argument (rs : Regset) : BuiltinArg Preg → Val
   | .BA_addrstack ofs => Val.offset_ptr (rs .SP) ofs
   | _ => .Vundef
 
-/-- Registers that hold an argument are not used by the copy. -/
-def argumentOk : BuiltinArg Preg → Bool
-  | .BA (.IR r) => r != .X16 && r != .X30
-  | .BA_addrstack _ => true
-  | _ => false
-
 theorem argument_eval {ge : Senv.T} {a : BuiltinArg Preg} {v : Val} (ok : argumentOk a = true)
     (h : EvalBuiltinArg ge rs (rs .SP) m a v) : v = argument rs a := by
   cases h <;> first | rfl | contradiction

@@ -3,8 +3,8 @@
 
   The target keeps all frames in one stack block of `N` bytes. The source
   has a block for each frame and unlimited stack, so the simulation follows
-  source steps whose stack usage stays within `N`. The return addresses of
-  the source are those of expanded code, and the back link of `main`, which
+  source steps whose stack usage stays within `N`, less what is reserved for
+  library functions. The return addresses of the source are those of expanded code, and the back link of `main`, which
   the target fills with a real address, is undefined in the source.
 -/
 import LCC.AArch64.ExpandInject
@@ -208,7 +208,7 @@ def Simulated (syms : Symbols) (abi : Archi.AbiKind) (p : Mach.program) (xp : As
 set_option maxHeartbeats 1000000 in
 theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
     (step : Mach.Step abi (return_address syms abi) (LCC.Genv.globalenv p) s tr s')
-    (match_ : Matches syms abi p xp N s t) (fit : usage abi p s' ≤ N) :
+    (match_ : Matches syms abi p xp N s t) (fit : usage abi p s' ≤ N - Expanded.libraryStack) :
     Simulated syms abi p xp N rel s s' tr t := by
   have sym := link.symbols
   cases step with
@@ -434,6 +434,7 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
       obtain ⟨q16, q0, qN⟩ := world.stack.bounds al pos
       have room := world.stack.usage
       simp only [usage, frameBytes_eq hfun] at fit
+      have := show 0 ≤ Expanded.libraryStack by decide
       obtain ⟨t, tm', j', δ, run, next, size, δ0, δ16, sz0, tsp, x15, fl', sh, incr, at_b, kept, sps⟩ :=
         loc.enter (rel := rel) world.shared small sp q16 qN fl (by rw [sig]; omega) world.free alloc saveSP saveRA
           (sp ▸ world.stack.parent_sp) (ra ▸ (world.stack.parent_ra world.shared.globals).1)
@@ -459,12 +460,15 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
     | @entry _ _ _ _ _ _ _ _ rs world regs fl sp pc ra =>
       obtain ⟨q16, q0, qN⟩ := world.stack.bounds al pos
       obtain ⟨ws, hargs', hws⟩ := external_args_inject regs (sp ▸ world.stack.parent_sp) world.shared.inj hargs
-      obtain ⟨j', w, tm', call', hw, sh, incr, sps⟩ :=
-        world.shared.external (Pos.le_refl _) link.senv call hws
+      have room := world.stack.usage
+      simp only [usage] at fit
+      obtain ⟨tm₁, hy, shared, spares⟩ := world.shared.yield (by omega) (by omega) world.free
+      obtain ⟨j', w, tm', call', hw, sh, incr, sps⟩ := shared.external (Pos.le_refl _) link.senv call hws
       obtain ⟨_, tsp, agree⟩ := external_result (rs := rs) (ef_sig ef) (fun _ => .lessdef_refl _) (.lessdef_refl w)
-      refine .inl ⟨_, plus_one _ (.external fb ef ws w _ _ _ _ tm' (code_pointer world.shared hfun pc)
-        (link.external _ _ hfun) (sp ▸ aligned_ptr q16 q0 (by omega)) hargs' call' rfl),
-        .done ⟨sh, world.stack.keep incr fun x _ => sps x, fun x h₁ h₂ => sps x (world.free x h₁ h₂)⟩
+      refine .inl ⟨_, plus_one _ (.external fb ef ws w _ _ tm₁ _ _ tm' (code_pointer world.shared hfun pc)
+        (link.external _ _ hfun) (sp ▸ aligned_ptr q16 q0 (by omega)) hargs' (sp ▸ hy) call' rfl),
+        .done ⟨sh, world.stack.keep incr fun x _ hx => sps x (spares x hx),
+            fun x h₁ h₂ => sps x (spares x (world.free x h₁ h₂))⟩
           (((regs.incr incr).returned (ef_sig ef) hw).through (agree_pc agree)) ?_ (tsp.trans sp)
           (congrArg (Expanded.enter _) ra)⟩
       intro c

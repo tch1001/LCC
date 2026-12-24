@@ -76,7 +76,7 @@ def segments(system, data):
 class Machine:
     def __init__(self, system, image):
         self.system, self.out, self.status = system, [], None
-        symbols = {}
+        self.symbols = symbols = {}
         for line in sh("llvm-nm", "--defined-only", image).decode().splitlines():
             addr, _, name = line.split()
             symbols[name[1:] if system == "macos" else name] = int(addr, 16)
@@ -238,30 +238,38 @@ def by_ccomp(source, base):
     return r.stdout, r.returncode if r.returncode >= 0 else 128 - r.returncode
 
 
+def reference(source, base, system, libs, limit):
+    """The compiler that accepts the source, and what the program then does."""
+    try:
+        return "clang", by_clang(source, base, system, libs, limit)
+    except RuntimeError as e:
+        if not str(e).startswith(("clang", "ld")):
+            raise
+        return "CompCert", by_ccomp(source, base)
+
+
+def library(target, work):
+    """Compile the library and CompCert's own runtime for variable arguments."""
+    libs = [work / f"libc-{target}.o", work / f"vararg-{target}.o"]
+    sh("clang", f"--target={TARGET[target]}", "-O1", "-w", "-ffreestanding", "-fno-builtin",
+       "-fno-stack-protector", "-c", "-o", libs[0], HERE / "libc.c")
+    sh("clang", f"--target={TARGET[target]}", "-c", "-o", libs[1], "-DMODEL_default",
+       "-DABI_" + ("apple" if target == "macos" else "standard"), "-DENDIANNESS_little",
+       f"-DSYS_{target}", RUNTIME / f"ccomp-{target}/runtime/aarch64/vararg.S")
+    return libs
+
+
 def main():
     system, work = sys.argv[1], Path(sys.argv[2])
     limit = int(os.environ.get("LIMIT", "60"))
-    libs = {}
-    for target in {system, "linux"}:
-        runtime = RUNTIME / f"ccomp-{target}/runtime/aarch64/vararg.S"
-        libs[target] = [work / f"libc-{target}.o", work / f"vararg-{target}.o"]
-        sh("clang", f"--target={TARGET[target]}", "-O1", "-w", "-ffreestanding", "-fno-builtin",
-           "-fno-stack-protector", "-c", "-o", libs[target][0], HERE / "libc.c")
-        sh("clang", f"--target={TARGET[target]}", "-c", "-o", libs[target][1], "-DMODEL_default",
-           "-DABI_" + ("apple" if target == "macos" else "standard"), "-DENDIANNESS_little",
-           f"-DSYS_{target}", runtime)
+    libs = {target: library(target, work) for target in {system, "linux"}}
     ok, bad = {"clang": 0, "CompCert": 0}, 0
     suffix = os.environ.get("SUFFIX", ".lean.s")
     for item in sys.argv[3:]:
         name, source = item.split("=", 1)
         source, base = Path(source), work / name
         try:
-            try:
-                reference, expected = "clang", by_clang(source, base, system, libs["linux"], limit)
-            except RuntimeError as e:
-                if not str(e).startswith(("clang", "ld")):
-                    raise
-                reference, expected = "CompCert", by_ccomp(source, base)
+            compiler, expected = reference(source, base, system, libs["linux"], limit)
             obj, image = base.with_suffix(".o"), base.with_suffix(".image")
             sh("clang", f"--target={TARGET[system]}", "-c", "-o", obj, work / (name + suffix))
             link(system, work, [obj, *libs[system]], image)
@@ -269,7 +277,7 @@ def main():
             if actual != expected:
                 raise RuntimeError(f"expected {expected[1]}, {expected[0][-200:]!r}\n"
                                    f"     got {actual[1]}, {actual[0][-200:]!r}")
-            ok[reference] += 1
+            ok[compiler] += 1
         except (RuntimeError, UcError, subprocess.TimeoutExpired) as e:
             bad += 1
             print(f"{name}: {e}")
