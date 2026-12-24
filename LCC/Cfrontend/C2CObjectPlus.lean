@@ -459,11 +459,20 @@ theorem unary_alike {op : C.unary_operator} {y : Out Item} {m : Mem} (h : Alike 
     refine ⟨t, ht, ?_⟩
     simp only [evalUnary, hv', Option.bind_eq_bind, Option.bind_some]
     exact hy
-  | Oaddrof | Odot =>
+  | Oaddrof =>
     refine item ?_ (by rintro hn; rw [hn] at hy; cases hy)
     rintro ⟨i, m₁, X⟩ hx v rfl
     rw [hx] at hy
     cases hy
+  | Odot f =>
+    obtain ⟨x, hx, _⟩ := bind_some hy
+    rcases h with ⟨ht, he⟩ | ⟨t, ha, _⟩
+    · exact ⟨s, ht.trans hs, by rw [he m x hx, ← hx]; exact hy⟩
+    · cases ha.symm.trans hs
+      obtain ⟨_, _, hy⟩ := bind_some hy
+      obtain ⟨_, _, hy⟩ := bind_some hy
+      obtain ⟨_, hy, _⟩ := bind_some hy
+      cases hy
   | Oarrow f =>
     obtain ⟨⟨v, m₁, X⟩, hv, hy⟩ := bind_some hy
     obtain ⟨hv', ho⟩ := hg _ _ _ hv
@@ -736,7 +745,7 @@ theorem direct_bits {e : C.exp} {i : Item} {m m₁ : Mem} {X : Log} (hl : direct
       cases he; exact fun b o sz sg pos width h => absurd h (key hv _ _ _ _ _ _)
     | Odot f =>
       obtain ⟨⟨j, m₂, Y⟩, _, he⟩ := bind_some he
-      cases j <;> try contradiction
+      obtain ⟨⟨_, _⟩, _, he⟩ := bind_some he
       obtain ⟨_, hv, he⟩ := bind_some he
       cases he
       have ht : Γ.names.type ty = some t := ht
@@ -812,7 +821,7 @@ theorem loaded_promotes (hφ : Ranged Γ.call) {e : C.exp} {i : Item} {m m₁ : 
       exact .inl nofun
     | Odot f =>
       obtain ⟨⟨j, m₂, Y⟩, _, he⟩ := bind_some he
-      cases j <;> try contradiction
+      obtain ⟨⟨_, _⟩, _, he⟩ := bind_some he
       obtain ⟨_, hv, he⟩ := bind_some he
       cases he
       exact .inl (member_place hv)

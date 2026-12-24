@@ -12,10 +12,13 @@ lcc=${LCC:-.lake/build/bin/lcc}
 runtime=${RUNTIME:-${COMPCERT_ROOT:-..}/runtime}
 steps=${STEPS:-100000}
 budget=${BUDGET:-1000000}
-# varargs definitions: 22 51 65 75 76, volatile globals: 61 63 80, malloc: 37 49,
-# no typed value (the first store to a bit-field of a new object): 19 54,
-# others: see docs/progress/Round3-c2c.md
-outside=${OUTSIDE-"19 22 37 49 51 54 58 61 63 64 65 66 68 72 75 76 80 82"}
+# No behaviour in CompCert C, or one with other events: varargs definitions 22 51
+# 65 75 76, volatile globals 61 63 80, the first store to a bit-field of a new
+# object 19 54, arguments for a function without a prototype 64, an address as a
+# number 72. Not covered: 37 (two calls in one expression count in the same
+# global), 58 (a switch without structure), 66 (packed structures), 68 82
+# (builtins that copy or select).
+outside=${OUTSIDE-"19 22 37 51 54 58 61 63 64 65 66 68 72 75 76 80 82"}
 files=()
 for f in ${*:-tests/c/*.c}; do
   name=$(basename "$f")
