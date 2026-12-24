@@ -80,7 +80,7 @@ headers and predefined macros that the installed `gcc -E` uses, and the text mus
 
 **The preprocessor.** Tokens know their file and line (`Place`), so `__LINE__` and `__FILE__` have the values of gcc, also in arguments and
 calls over several lines, and `#line` changes them. A file that is not UTF-8 is read as Latin-1, and characters outside of ASCII are
-refused except in comments. Refused are also `args...` in the parameters of a macro, `#pragma`, and `#line` with macros. The theorems
+refused except in comments. `tests/preprocess-random.py` compares random macros, now with `__LINE__` and `#line`, with gcc (3000 sources, none wrong). Refused are also `args...` in the parameters of a macro, `#pragma`, and `#line` with macros. The theorems
 (`translates_iff`: the relation holds exactly if the function gives the text for some budget, and `Translates.unique`) cover all of this.
 
 Results with `tests/integration/TextStages.lean` (stage that refuses a file) and `TextCorpus.lean` (images, values), compiled with
@@ -92,16 +92,16 @@ Results with `tests/integration/TextStages.lean` (stage that refuses a file) and
 | Csmith (preprocessed, without its header) | 259 of 259 | one more takes too long |
 | c-testsuite | 197 of 220 | 5 parser, 6 preprocessor, 5 by the compiler itself, 2 typing, 2 transformations, 3 conversion |
 | CompCert `test/c`, `main(void)` for `main(argc, argv)` | 24 of 24 | |
-| CompCert `test/raytracer`, `test/compression` | RAYCOMP | `main` with parameters |
+| CompCert `test/raytracer`, `test/compression` | 22 of 26 | `main` with parameters |
 | SPASS (51 files, 69,000 lines), `main` added where there is none | 47 of 51 | `main` with parameters, a character outside of ASCII in a string, two scanners of flex (transformations) |
-| GCC `c-torture/execute`, the 842 files that `ccomp` compiles | TORTURE | see below |
+| GCC `c-torture/execute`, the 842 files that `ccomp` compiles | 690 of 842 | see below |
 
 - `tests/c`: 08 28 37 60 without a bound on the stack, 37 and 49 with `malloc`. Refused at typing: 22 51 61 63 65 68 75 76 80 82, at the
   transformations 58, at the conversion 64, at the expansion 67 (`clz`, `bswap`, … have no semantics in CompCert's Asm), in the
   driver 66 (packed structures need an option). 22 51 65 75 76 define functions with variable arguments, 61 63 80
   have volatile objects with static storage, and 64 calls a function without a prototype: CompCert C gives these no behaviour, or not one.
-- GCC's programs that are refused at typing: about 35 with `va_arg`, 28 with volatile objects of static storage, 10 with vectors, and others with `packed`,
-  wide strings, `mode`, `[0]`, or `inline` functions without a definition as C99 reads them (they are written for `-fgnu89-inline`).
+- GCC's programs that are refused at typing (103): 32 with variable arguments, 24 with volatile objects, 10 with vectors, 7 with packed structures, 5 with
+  `inline` functions that have no definition as C99 reads them, 5 with an attribute after `*` in the type of a function, and others with wide strings, `mode`, or `[0]`.
 - Images of `lcc` accepted without a run, PIE and no-PIE: 42 of 84, and 37 up to `Misused`. With one run 18 more. 50 54 57 62 have no value
   under the model, so that a run would say nothing. For 39 44 45 46 the evaluator is too slow to see it. 49 is refused, because the
   check of guarded lines does not know blocks from `malloc`.
@@ -109,7 +109,8 @@ Results with `tests/integration/TextStages.lean` (stage that refuses a file) and
   but has no case. The test now looks for a value of the text first.*
 - Of the 24 programs of `test/c`: fib integr lists nbody nsievebits perlin qsort vmach without a run, binarytrees nsieve spectral up to `Misused`.
 - With functions that write: `tests/elab/strings.c`, `tests/binary/strings.c` and `tests/binary/heap.c` (`memcpy`, `strcpy`, `sprintf`, `malloc`, `free`, …),
-  from the raw text to PIE and no-PIE images, after one run.
+  from the raw text to PIE and no-PIE images, after one run. `tests/binary/declared.c` mentions `stderr`, whose address the image takes from the C library.
+- `tests/integration/check-text.sh [FILE.c ...]` does this for 12 files: 24 images are accepted, and the value of the text is that of the native run.
 - c-testsuite: all 183 that have a value under the model of the library have the output of gcc.
 - The values of accepted texts were compared with gcc (evaluation of the source): no value differs. 57 has none (undefined: a
   floating value outside the range of `int`). 60 and 69 have none, because two
