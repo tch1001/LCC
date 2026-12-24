@@ -8,6 +8,8 @@
 -/
 import LCC.Driver.Integration.ObjectTyped
 import LCC.Cfrontend.C2CObjectImports
+import LCC.X86.AsmexpandProof.OpenCheck
+import LCC.Cparser.ObjectConsole
 
 namespace LCC
 
@@ -133,5 +135,69 @@ theorem compileWide_behaviors [ExternalCalls] (h : Execution opts name text c) {
   obtain ⟨passes, unit, h₁, h₂, h₃⟩ := compileWide_iff.mp compiled
   have csem := wideUnit_behaviors unit hX (.inr hP) (h.object_linked passes hX.natural run)
   exact ⟨h₂, h₃, csem, traceResult_behaviors h₁ csem⟩
+
+/-! ## Models that do not look at declared types -/
+
+theorem plain_library {L : CSemantics.Objects.Library}
+    (h : ∀ name sg sg' as, sg.sig_res = sg'.sig_res → L name sg as = L name sg' as) : Plain L.model := by
+  intro name sg sg' vs m hr
+  unfold CSemantics.Objects.Library.model
+  rw [hr]
+  simp only [h name sg sg' _ hr]
+
+theorem plain_console : Plain CSemantics.Objects.Console.library.model := by
+  refine plain_library fun name sg sg' as hr => ?_
+  have ha : ∀ n o, CSemantics.Objects.Console.answer sg n o = CSemantics.Objects.Console.answer sg' n o := by
+    intro n o
+    unfold CSemantics.Objects.Console.answer
+    rw [hr]
+  unfold CSemantics.Objects.Console.library
+  simp only [ha]
+
+/-! ## After the expansion -/
+
+/-- The programs of `compileWide` after the expansion of pseudo
+    instructions. The second one is what the driver prints. The check runs
+    the first one before and after the expansion, with the external
+    functions of the library `L`. -/
+def compileWideExpanded (L : CSemantics.Objects.Library) (opts : Pipeline.Options) (name : String)
+    (c : Capture) (fuel : Nat) : Option (Asm.program × Asm.program) :=
+  if opts.flags.option_g then none else
+  match compileWide opts name c with
+  | none => none
+  | some (p', p) =>
+    match expand opts (withImports c.tr (importsOf c.tr)) p', expand opts c.tr p with
+    | .ok q', .ok q =>
+      if restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
+          AsmexpandProof.Open.openCheck (AsmexpandProof.Open.meaning L) fuel p' q' then some (q', q)
+      else none
+    | _, _ => none
+
+/-- **From the source to the printed Asm, with calls like `printf("%d", x)`.**
+    `q` is the driver's Asm after the expansion, and `q'` the same code with
+    an import for each kind of call. The only behaviour of `q'` is the
+    typed one, when the external functions are those of the library. -/
+theorem compileWideExpanded_behaviors {L : CSemantics.Objects.Library} (h : Execution opts name text c)
+    (hP : Plain L.model) {t : Trace} {r : Int32} (run : Objects.Behaves L.model c.typed t r) {fuel : Nat}
+    {q' q : Asm.program} (compiled : compileWideExpanded L opts name c fuel = some (q', q)) :
+    ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
+      ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q') b ↔
+        b = .Terminates t r := by
+  letI := L.calls
+  unfold compileWideExpanded at compiled
+  split at compiled <;> try contradiction
+  split at compiled <;> try contradiction
+  rename_i p' p hc
+  split at compiled <;> try contradiction
+  rename_i s' s hs' hs
+  split at compiled <;> try contradiction
+  rename_i hq
+  cases compiled
+  obtain ⟨hp, _, _, asm⟩ := compileWide_behaviors h (.library L) hP run hc
+  obtain ⟨t', r', hb, open_⟩ :=
+    AsmexpandProof.Open.openCheck_behaviors (AsmexpandProof.Open.meets_library L) hq.2
+  cases (asm _).mp hb
+  exact ⟨p, hp, hs, hq.1, open_⟩
 
 end LCC.Integration
