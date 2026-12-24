@@ -22,7 +22,7 @@ structure CtxT (w : World) (Γ Γ' : Ctx) : Prop where
   find : ∀ i b, Γ.find i = some b → ∃ b', Γ'.find i = some b' ∧ w.maps b b'
   room : ∀ i s, Γ.slots.lookup i = some s → Room w s
   valid : ∀ i s, Γ'.slots.lookup i = some s → valid_block w.right s.1
-  own : ∀ i s, Γ'.slots.lookup i = some s → ∀ o, 0 ≤ o → o < s.2 → perm w.right s.1 o .Cur .Freeable
+  own : ∀ i s, Γ'.slots.lookup i = some s → Mem.Owns w.right s.1 s.2
   once : ∀ i j s t, Γ'.slots.lookup i = some s → Γ'.slots.lookup j = some t → s.1 = t.1 → i = j
   solo : ∀ i j b, Γ.find i = some b → Γ.find j = some b → i = j
   strings : ∀ c i b, Γ.layout.literal c = some b → Γ.find i ≠ some b
@@ -33,9 +33,9 @@ theorem CtxT.mono (h : Ext w u) (k : CtxT w Γ Γ') : CtxT u Γ Γ' where
   call := k.call.mono h
   find i b e := let ⟨b', h', hb⟩ := k.find i b e; ⟨b', h', h.maps hb⟩
   room i s e := let ⟨b', hb, hp⟩ := k.room i s e
-    ⟨b', h.maps hb, fun o h₁ h₂ => h.keeps (Mem.valid_block_inject_2 hb w.inj) (hp o h₁ h₂)⟩
+    ⟨b', h.maps hb, h.keeps (Mem.valid_block_inject_2 hb w.inj) hp⟩
   valid i s e := h.right (k.valid i s e)
-  own i s e o h₁ h₂ := h.keeps (k.valid i s e) (k.own i s e o h₁ h₂)
+  own i s e := h.keeps (k.valid i s e) (k.own i s e)
   once := k.once
   solo := k.solo
   strings := k.strings
@@ -128,7 +128,7 @@ theorem fill_simT {σ : Block} (hφ : OracleT w φ ψ) {f f' : Option (Out Item)
     (hargs : ∀ p ts r cc, Cop.classify_fun t = .fun_case_f (p :: ts) r cc → ∀ m,
       args' m (p :: ts) = evalMore (some (.Vptr σ POfs.zero, m, [])) fun m => as' m ts)
     (hs : access_mode s = .By_copy) (hv : ∀ c d, w.map c ≠ some (σ, d)) (hσ : valid_block w.right σ)
-    (hp : ∀ o, 0 ≤ o → o < K.size s → perm w.right σ o .Cur .Freeable)
+    (hp : Mem.Owns w.right σ (K.size s))
     (hS' : ¬ S σ) (hT' : ¬ T σ) (hU : U σ) :
     SimT no U w (Stored σ s) (fill K φ t s f as) (evalCall K ψ t f' args') := by
   have id : ∀ b, U b → U b := fun _ h => h
@@ -163,7 +163,7 @@ theorem fill_simT {σ : Block} (hφ : OracleT w φ ψ) {f f' : Option (Out Item)
           | some x => rw [← h]; exact (hi.incr (b := c) (b' := x.1) (d := x.2) h₁).symm
         exact hv c d (key hu hS' hσ (key hu₂ hT' (hu.right hσ) hc))
       obtain ⟨u₃, hu₃, h₁, h₂, h₃⟩ := partner (S := U) (X := []) (n := K.size s) hv₂ (hw₂.right hσ)
-        (fun o h₁ h₂ => hw₂.keeps hσ (hp o h₁ h₂)) hU
+        (hw₂.keeps hσ hp) hU
       revert h₁ h₃ hu₃
       generalize Mem.alloc u₂.left 0 (K.size s) = q
       obtain ⟨m, c⟩ := q
@@ -666,7 +666,7 @@ theorem withResult_simT {ct : Ctypes.type} {i : Nat} {σ : Block} {ty : C.typ} {
   simp only [withResult, Objects.eval, hft, hus, Option.bind_eq_bind, Option.bind_some, ← hΓ.names,
     List.append_nil]
   refine fill_simT hΓ.call hf ha hS hT ?_ hcopy hv (hΓ.valid _ _ hσ)
-    (fun o h₁ h₂ => hΓ.own _ _ hσ o h₁ h₂) hS' hT' hU o ho
+    (hΓ.own _ _ hσ) hS' hT' hU o ho
   intro p ts' r' cc' hc' m
   rw [hc] at hc'; cases hc'
   simp only [Objects.evalArgs, Ctx.type, mk_etyp, ← hΓ.names, Names.type, hct, Objects.eval, site, hfind,
