@@ -146,6 +146,7 @@ import LCC.Backend.Bounds
 import LCC.Backend.Mach
 import LCC.Backend.Stacking
 import LCC.AArch64
+import LCC.AArch64.Cparser.ElabScalarProof
 import LCC.X86.Op
 import LCC.X86.Machregs
 import LCC.X86.CombineOp
@@ -563,6 +564,7 @@ import LCC.ARM.Upper.Syscalls
 import LCC.ARM.ExpandedCminor
 import LCC.ARM.Upper.Inliningaux
 import LCC.ARM.Upper.Selectionaux
+import LCC.ARM.Upper.Determinism
 import LCC.ARM.ExpandedC
 import LCC.ARM.PipelineProof
 import LCC.ARM.Machine.Encoding
