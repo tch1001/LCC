@@ -45,6 +45,7 @@ theorem Certified.aware {T V f k A pc guard emits i} (h : Certified T V f k A pc
   have none₁ : access i = none := by cases i <;> first | rfl | (cases hi; done)
   have none₂ : accessV i = none := by cases i <;> first | rfl | (cases hi; done)
   have none₃ : pooled i = none := by cases i <;> first | rfl | (cases hi; done)
+  have none₄ : strings i = none := by cases i <;> first | rfl | (cases hi; done)
   cases h <;> first
     | (rename_i blind _ _; rw [blind hA] at hi; cases hi; done)
     | (rename_i blind _; rw [blind hA] at hi; cases hi; done)
@@ -53,6 +54,7 @@ theorem Certified.aware {T V f k A pc guard emits i} (h : Certified T V f k A pc
     | exact none_some none₁ (by assumption)
     | exact none_some none₂ (by assumption)
     | exact none_some none₃ (by assumption)
+    | exact none_some none₄ (by assumption)
 
 theorem Match.visit {p : Asm.program} {T V} (h : Linked p T V) {b bias depth s}
     (entry : Entry p T V bias depth s)

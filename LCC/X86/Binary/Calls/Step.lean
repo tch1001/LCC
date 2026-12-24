@@ -232,6 +232,14 @@ def Vector.exec (k : Vector) (s : State) : State :=
     let v := float r
     { s with regs := if wide then set s.regs d (fits (Float32'.to_long v)) else set32 s.regs d (fits (Float32'.to_int v)) }
 
+/-- String moves of elements of w bytes. Every element is read after the
+    ones before it are written. Addresses increase: the direction flag is not
+    in the state and taken to be clear, as the ABI has it at every call. -/
+def transfer (w : Nat) : Nat → Word → Word → Machine.Mem → Machine.Mem
+  | 0, _, _, m => m
+  | n+1, src, dst, m => transfer w n (src + BitVec.ofNat 64 w) (dst + BitVec.ofNat 64 w)
+      (write m dst.toNat (Machine.fetch m src.toNat w))
+
 /-- One instruction, given the address of its successor. -/
 def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State :=
   let r := s.regs
@@ -317,6 +325,11 @@ def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State 
       let (v,_,o) := multiply true (r d) x
       some { t with regs := set r d v, flags := settle (mulFlags o) choice }
   | .vector k => some (k.exec t)
+  | .movs rep n =>
+    let count := if rep then (r 1).toNat else 1
+    let d := BitVec.ofNat 64 (n.bytes * count)
+    let moved := set (set r 6 (r 6 + d)) 7 (r 7 + d)
+    some { t with regs := if rep then set moved 1 0 else moved, mem := transfer n.bytes count (r 6) (r 7) s.mem }
   | .jmp c disp =>
     let taken := (c.map (holds s.flags)).getD true
     some { s with rip := if taken then next + BitVec.ofInt 64 disp else next }

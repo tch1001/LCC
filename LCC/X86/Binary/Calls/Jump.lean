@@ -3,6 +3,7 @@
    and changes the flags, which Asm keeps. -/
 import LCC.X86.Binary.Calls.Transfer
 import LCC.X86.Binary.Calls.Vectors
+import LCC.X86.Binary.Calls.Copy
 
 namespace LCC.Binary.Calls
 

@@ -35,7 +35,7 @@ def area (code : Asm.code) (frame : Nat) : Nat × Nat :=
 def needs (facts : Option Abs) (i : Asm.Instruction) : Bool :=
   match facts, access i with
   | none, _ => false
-  | some A, none => (indirect i).isSome || (scalars i).any (fun r => decide (num r ∉ A.plain)) ||
+  | some A, none => (indirect i).isSome || (strings i).isSome || (scalars i).any (fun r => decide (num r ∉ A.plain)) ||
     match accessV i with
     | some (load,_,ch,.Addrmode _ _ (.inr _)) => !load && !small ch
     | some (load,_,ch,.Addrmode b x (.inl o)) =>
@@ -99,6 +99,8 @@ def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instr
       | .Pleaq d (.Addrmode none none (.inr _)) => next (A.located d)
       | .Pmov_rs d _ => next (A.fetched .Mint64 d)
       | .Pjmptbl _ tbl => tbl.flatMap fun l => ((label_pos l 0 code).map fun t => (t.toNat,A.tabled)).toList
+      | .Prep_movsl => next (A.moved true)
+      | .Pmovsw | .Pmovsb => next (A.moved false)
       | _ =>
         match accessV i with
         | some (false,_,ch,.Addrmode (some .RSP) none (.inl o)) => next (A.spilled ch o.toNat)

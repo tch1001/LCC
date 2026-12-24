@@ -368,6 +368,21 @@ def Abs.tabled (A : Abs) : Abs :=
     short := A.short.filter fun r => decide (r ≠ 0 ∧ r ≠ 2)
     stale := true }
 
+/-- After a string move, which uses RCX, RSI and RDI. REP leaves zero in RCX. -/
+def Abs.moved (A : Abs) (rep : Bool) : Abs :=
+  let other (rs : List Reg) := (if rep then [1] else []) ++ rs.filter fun r => decide (r ≠ 1 ∧ r ≠ 6 ∧ r ≠ 7)
+  { A with
+    plain := other A.plain
+    clean := other A.clean
+    short := other A.short }
+
+/-- String moves, with REP or not, and the size of an element. -/
+def strings : Asm.Instruction → Option (Bool × Size)
+  | .Prep_movsl => some (true,.b4)
+  | .Pmovsw => some (false,.b2)
+  | .Pmovsb => some (false,.b1)
+  | _ => none
+
 inductive Access where
   | load (d : Ireg) (ch : MemoryChunk)
   | store (r : Ireg) (ch : MemoryChunk)
@@ -607,6 +622,9 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
   | constant {i m n x disp size} (form : pooled i = some (m,n,x)) (code : f.fetch pc = some ⟨size,.rip m disp⟩)
       (place : Calls.Holds f (pc+size) disp n.bytes x) (next : f.Reaches (k+1) A (pc+size)) :
       Certified T V f k A pc guard [pc] i
+  | string {i rep n size} (checked : guard = true) (form : strings i = some (rep,n))
+      (code : f.fetch pc = some ⟨size,.movs rep n⟩) (count : rep = true → (1 : Reg) ∈ A.short)
+      (next : f.Reaches (k+1) (A.moved rep) (pc+size)) : Certified T V f k A pc guard [pc] i
   | compare {i ops emits pc'} (checked : guard = true) (kind : scalars i ≠ []) (low : lower i = some ops)
       (code : f.follows ops pc = some (emits,pc')) (sp : rsp ∉ touched i ops)
       (blind : A.stale = true → consults i = false) (next : f.Reaches (k+1) (A.after i ops) pc') : Certified T V f k A pc guard emits i
@@ -745,6 +763,21 @@ def certifyData (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : 
             f.reaches (k+1) (A.fetched .Mint64 d) (pc+size)
         | none => false
       | _, _ => false
+
+def certifyString (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (i : Asm.Instruction) : Bool :=
+  match strings i, f.fetch pc with
+  | some (rep,n), some ⟨size,op⟩ => decide (op = .movs rep n ∧ (rep = true → (1 : Reg) ∈ A.short)) &&
+      f.reaches (k+1) (A.moved rep) (pc+size)
+  | _, _ => false
+
+theorem certifyString_sound {T V f k A pc i} (h : certifyString f k A pc i = true) :
+    Certified T V f k A pc true [pc] i := by
+  unfold certifyString at h
+  split at h <;> try contradiction
+  next hi hf =>
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨rfl,hc⟩,hn⟩ := h
+  exact .string rfl hi hf hc (Fn.reaches_sound hn)
 
 /-- Accesses through any register, for guarded lines. -/
 def certifyAny (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (i : Asm.Instruction) : Bool :=
@@ -888,7 +921,8 @@ def certify (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (l : Line)
   certifyPlain f k A l.pc l.emits l.instr || l.guard && certifyCompare f k A l.pc l.emits l.instr ||
     decide (l.emits = [l.pc]) &&
       (certifyStack f k A l.pc l.instr || certifyData T V f k A l.pc l.instr ||
-        certifyV V f k A l.pc l.guard l.instr || l.guard && certifyAny f k A l.pc l.instr ||
+        certifyV V f k A l.pc l.guard l.instr ||
+        l.guard && (certifyAny f k A l.pc l.instr || certifyString f k A l.pc l.instr) ||
         match f.fetch l.pc, control l.instr with
         | some i, some c => certifyControl T f k A l.pc i.size i.op l.guard c
         | _, _ => false)
@@ -1168,7 +1202,7 @@ theorem certify_sound {T V f k A l} (h : certify T V f k A l = true) :
       · exact certifyV_sound h
     · obtain ⟨hg,h⟩ := Bool.and_eq_true_iff.mp h
       rw [hg]
-      exact certifyAny_sound h
+      exact (Bool.or_eq_true_iff.mp h).elim certifyAny_sound certifyString_sound
   · split at h <;> try contradiction
     next hf hc =>
     rw [control_sound hc]
