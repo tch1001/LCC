@@ -5,6 +5,7 @@
   as an unsigned value is in the range of its type. `plain e` is `e` without
   such operators, and it has the same value.
 -/
+import LCC.Cparser.ObjectLocal
 import LCC.Cparser.ObjectRun
 
 namespace LCC.Cfrontend.C2CProof.Objects
@@ -266,11 +267,30 @@ def Alike (Γ : Ctx) (a b : C.exp) : Prop :=
   (Γ.type b = Γ.type a ∧ ∀ m r, eval Γ m a = some r → eval Γ m b = some r) ∨
   ∃ t, Γ.type a = some type_int32s ∧ Γ.type b = some t ∧ narrow t = true ∧
     ∀ m i m₁ X, eval Γ m a = some (i, m₁, X) → ∃ v, i = .value v ∧ Promotes t v ∧
-      rvalue Γ.names.toComposites t (eval Γ m b) = some (v, m₁, X)
+      load Γ.names.toComposites t (eval Γ m b) = some (v, m₁, X)
 
 /-- What an operand gives to an operator. -/
 def Gives (K : Composites) (s t : Ctypes.type) (r r' : Option (Out Item)) : Prop :=
-  ∀ v m X, rvalue K s r = some (v, m, X) → rvalue K t r' = some (v, m, X) ∧ Operand t s v
+  ∀ v m X, load K s r = some (v, m, X) → load K t r' = some (v, m, X) ∧ Operand t s v
+
+theorem Operand.look (h : Operand t s v) : look t v = look s v := by
+  rcases h with rfl | ⟨rfl, sz, sg, _, rfl, _⟩
+  · rfl
+  · unfold CSemantics.Objects.look; cases sz <;> cases sg <;> rfl
+
+theorem Gives.value {K : Composites} {r r' : Option (Out Item)} (h : Gives K s t r r') {v : Val} {m : Mem} {X : Log}
+    (hv : rvalue K s r = some (v, m, X)) : rvalue K t r' = some (v, m, X) ∧ Operand t s v := by
+  obtain ⟨_, _, hl, hk, rfl⟩ := rvalue_iff.mp hv
+  obtain ⟨hl', ho⟩ := h _ _ _ hl
+  exact ⟨rvalue_iff.mpr ⟨_, _, hl', ho.look.trans hk, rfl⟩, ho⟩
+
+theorem Gives.operand {K : Composites} {r r' : Option (Out Item)} (h : Gives K s t r r') {u : Ctypes.type} {v : Val}
+    {m : Mem} {X : Log} (hv : operand K s u r = some (v, m, X)) :
+    operand K t u r' = some (v, m, X) ∧ Operand t s v := by
+  unfold CSemantics.Objects.operand at hv ⊢
+  split
+  · exact h.value (by simpa only [if_pos ‹_›] using hv)
+  · exact h _ _ _ (by simpa only [if_neg ‹_›] using hv)
 
 theorem bind_some {α β : Type} {r : Option α} {k : α → Option β} {y : β} (h : r >>= k = some y) :
     ∃ x, r = some x ∧ k x = some y := Option.bind_eq_some_iff.mp h
@@ -320,7 +340,7 @@ theorem unary_alike {op : C.unary_operator} {y : Out Item} {m : Mem} (h : Alike 
     intro u _ hu
     rw [hu] at hy
     obtain ⟨⟨v, m₁, X⟩, hv, hy⟩ := bind_some hy
-    obtain ⟨hv', ho⟩ := hg _ _ _ hv
+    obtain ⟨hv', ho⟩ := hg.value hv
     refine ⟨t, ht, ?_⟩
     rw [hu, hv']
     simp only [Option.bind_eq_bind, Option.bind_some, ho.unary]
@@ -380,7 +400,7 @@ theorem binary_right {op : C.binary_operator} {s t t' : Ctypes.type} {u : Option
   have second : ∀ {X m} {y : Out Item}, evalSecond K t X (r m) = some y → evalSecond K t' X (r' m) = some y := by
     intro X m y hy
     obtain ⟨⟨w, m₂, Y⟩, hw, hy⟩ := bind_some hy
-    obtain ⟨hw', ho⟩ := hg _ _ _ _ hw
+    obtain ⟨hw', ho⟩ := (hg _).value hw
     simp only [evalSecond, hw', Option.bind_eq_bind, Option.bind_some, ho.bool]
     exact hy
   have value : ∀ {o}, (∀ t r, evalBinary K op s t u l r = do
@@ -393,7 +413,7 @@ theorem binary_right {op : C.binary_operator} {s t t' : Ctypes.type} {u : Option
     rw [hu] at hy ⊢
     obtain ⟨⟨v, m₁, X⟩, hv, hy⟩ := bind_some hy
     obtain ⟨⟨w, m₂, Y⟩, hw, hy⟩ := bind_some hy
-    obtain ⟨hw', ho⟩ := hg _ _ _ _ hw
+    obtain ⟨hw', ho⟩ := (hg _).value hw
     simp only [hv, hw', Option.bind_eq_bind, Option.bind_some, ho.right]
     exact hy
   have update : ∀ {q}, (∀ t r, evalBinary K op s t u l r = do
@@ -410,14 +430,14 @@ theorem binary_right {op : C.binary_operator} {s t t' : Ctypes.type} {u : Option
     rw [hu] at hy ⊢
     obtain ⟨⟨i, m₁, X⟩, hv, hy⟩ := bind_some hy
     obtain ⟨⟨w, m₂, Y⟩, hw, hy⟩ := bind_some hy
-    obtain ⟨hw', ho⟩ := hg _ _ _ _ hw
+    obtain ⟨hw', ho⟩ := (hg _).value hw
     simp only [hv, hw', Option.bind_eq_bind, Option.bind_some, ho.right]
     exact hy
   cases op with
   | Oindex =>
     obtain ⟨⟨v, m₁, X⟩, hv, hy⟩ := bind_some hy
     obtain ⟨⟨w, m₂, Y⟩, hw, hy⟩ := bind_some hy
-    obtain ⟨hw', ho⟩ := hg _ _ _ _ hw
+    obtain ⟨hw', ho⟩ := (hg _).value hw
     simp only [evalBinary, hv, hw', Option.bind_eq_bind, Option.bind_some, ho.right]
     exact hy
   | Ocomma =>
@@ -429,7 +449,7 @@ theorem binary_right {op : C.binary_operator} {s t t' : Ctypes.type} {u : Option
   | Oassign =>
     obtain ⟨⟨i, m₁, X⟩, hv, hy⟩ := bind_some hy
     obtain ⟨⟨w, m₂, Y⟩, hw, hy⟩ := bind_some hy
-    obtain ⟨hw', ho⟩ := hg _ _ _ _ hw
+    obtain ⟨hw', ho⟩ := (hg _).value hw
     simp only [evalBinary, Cparser.CSemantics.Scalars.binary, hv, hw', Option.bind_eq_bind, Option.bind_some,
       ho.cast]
     exact hy
@@ -465,7 +485,7 @@ theorem binary_left {op : C.binary_operator} {t : Ctypes.type} {u : Option Ctype
     refine ⟨s', ht, ?_⟩
     rw [hu] at hy ⊢
     obtain ⟨⟨v, m₁, X⟩, hv, hy⟩ := bind_some hy
-    obtain ⟨hv', ho⟩ := hg _ _ _ hv
+    obtain ⟨hv', ho⟩ := hg.value hv
     simp only [hv', Option.bind_eq_bind, Option.bind_some, ho.left]
     exact hy
   have update : ∀ {q}, (∀ s l, evalBinary Γ.names.toComposites op s t u l r = do
@@ -499,10 +519,16 @@ theorem binary_left {op : C.binary_operator} {t : Ctypes.type} {u : Option Ctype
     obtain ⟨hv', ho⟩ := hg _ _ _ hv
     simp only [evalBinary, hv', Option.bind_eq_bind, Option.bind_some, ho.left]
     exact hy
-  | Ocomma | Ologand | Ologor =>
+  | Ocomma =>
     refine ⟨s', ht, ?_⟩
     obtain ⟨⟨v, m₁, X⟩, hv, hy⟩ := bind_some hy
-    obtain ⟨hv', ho⟩ := hg _ _ _ hv
+    obtain ⟨hv', _⟩ := hg _ _ _ hv
+    simp only [evalBinary, Cparser.CSemantics.Scalars.binary, hv', Option.bind_eq_bind, Option.bind_some]
+    exact hy
+  | Ologand | Ologor =>
+    refine ⟨s', ht, ?_⟩
+    obtain ⟨⟨v, m₁, X⟩, hv, hy⟩ := bind_some hy
+    obtain ⟨hv', ho⟩ := hg.value hv
     simp only [evalBinary, Cparser.CSemantics.Scalars.binary, hv', Option.bind_eq_bind, Option.bind_some, ho.bool]
     exact hy
   | Oassign =>
@@ -523,7 +549,7 @@ theorem binary_left {op : C.binary_operator} {t : Ctypes.type} {u : Option Ctype
 theorem Gives.converted {t t' u : Ctypes.type} {w : Out Val} (h : Gives K t t' r r')
     (hw : converted K t u r = some w) : converted K t' u r' = some w := by
   obtain ⟨⟨v, m, X⟩, hv, hw⟩ := bind_some hw
-  obtain ⟨hv', ho⟩ := h _ _ _ hv
+  obtain ⟨hv', ho⟩ := h.operand hv
   simp only [Cparser.CSemantics.Objects.converted, hv', Option.bind_eq_bind, Option.bind_some, ho.cast]
   exact hw
 
@@ -533,7 +559,7 @@ theorem conditional_alike {q s t q' s' t' u : Ctypes.type} {c c' : Option (Out I
     (hy : evalConditional K q s t u c f g = some y) : evalConditional K q' s' t' u c' f' g' = some y := by
   obtain ⟨⟨v, m, X⟩, hv, hy⟩ := bind_some hy
   obtain ⟨d, hd, hy⟩ := bind_some hy
-  obtain ⟨hv', ho⟩ := hc _ _ _ hv
+  obtain ⟨hv', ho⟩ := hc.value hv
   simp only [evalConditional, hv', Option.bind_eq_bind, Option.bind_some, ho.bool, hd]
   dsimp only at hy
   cases d
@@ -654,7 +680,7 @@ theorem plus_alike {ty : C.typ} (h : Alike Γ a b) (ht : Γ.names.type ty = some
   cases he
   obtain ⟨t', hb', hg⟩ := h.gives hs
   cases (show Γ.names.type b.etyp = _ from hb').symm.trans hb
-  obtain ⟨hv', _⟩ := hg _ _ _ _ hv
+  have hv' := (hg _ _ _ _ hv).1
   refine ⟨v, rfl, ?_, hv'⟩
   rcases (Bool.or_eq_true _ _).mp hl with hl | hl
   · cases eq_of_beq hl
@@ -813,11 +839,12 @@ theorem valueAt_plain {u : Ctypes.type} {x : Out Val} (h : valueAt Γ u m e = so
   exact Option.bind_eq_some_iff.mpr ⟨t, ht, (hg _).converted h⟩
 
 theorem test_plain {x : Out Bool} (h : test Γ m e = some x) : test Γ m (plain Γ.names e) = some x := by
-  obtain ⟨⟨v, m₁, X⟩, hv, h⟩ := bind_some h
   obtain ⟨s, hs, h⟩ := bind_some h
-  obtain ⟨t, ht, hv, ho⟩ := value_plain hv hs
+  obtain ⟨⟨v, m₁, X⟩, hv, h⟩ := bind_some h
+  obtain ⟨t, ht, hg⟩ := (plain_alike Γ e).gives hs
+  obtain ⟨hv, ho⟩ := (hg m).value hv
   obtain ⟨b, hb, h⟩ := bind_some h
-  exact Option.bind_eq_some_iff.mpr ⟨_, hv, Option.bind_eq_some_iff.mpr ⟨t, ht,
+  exact Option.bind_eq_some_iff.mpr ⟨t, ht, Option.bind_eq_some_iff.mpr ⟨_, hv,
     Option.bind_eq_some_iff.mpr ⟨b, by rw [ho.bool]; exact hb, h⟩⟩⟩
 
 end LCC.Cfrontend.C2CProof.Objects

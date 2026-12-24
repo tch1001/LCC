@@ -24,8 +24,9 @@ namespace LCC.Integration
 open Cparser Cfrontend Driver.FrontendHook Diagnostics
 open Cparser.CSemantics (Objects.Behaves)
 open C2CProof.Objects (Honest Plain baseAtom)
-open AsmexpandProof (Raw.semantics Raw.Overflows)
-open AsmexpandProof.Static (marks wholeValues marks_nowhere)
+open AsmexpandProof (Raw.semantics Raw.Overflows Heap.semantics Heap.Overflows)
+open AsmexpandProof.Static (marks wholeValues marks_nowhere Mode Mode.semantics Mode.semantics_raw Mode.semantics_heap
+  Mode.Overflows Mode.overflows_raw Mode.overflows_heap)
 
 variable {opts : Pipeline.Options} {name text : String} {c : Capture}
 
@@ -56,12 +57,12 @@ variable {L : CSemantics.Objects.Library} {tr : Translation} {p q : Asm.program}
   (quiet : opts.flags.option_g = false) (compiled : traceResult opts tr = .ok p)
 include quiet compiled
 
-/-- **The expanded program behaves like the source**, for a Csyntax program
-    with one behaviour. -/
-theorem expanded_behaviors
-    (check : AsmexpandProof.Static.staticCheck p = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
+/-- The expanded program behaves like the source, in the semantics with or
+    without `malloc` and `free`. -/
+theorem mode_expanded_behaviors [Mode]
+    (check : AsmexpandProof.Static.staticCheck p Mode.heap = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
     (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
-    ∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r := by
+    ∀ b, ProgramBehaves (Mode.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r := by
   letI : CompilerOptions := Clflags.compilerOptions opts.flags
   letI : SelectOp.SymbolRelocationOracle := ⟨Pipeline.symbolIsRelocatable opts tr.c2cState.decl_atom⟩
   letI : Selection.IfConversionHeuristic := Backend.Selectionaux.mkIfConversionHeuristic
@@ -71,12 +72,38 @@ theorem expanded_behaviors
     Inliningaux.mkInliningOracle { flags := opts.flags, atoms := tr.c2cState.decl_atom }
   letI : Allocation.RegallocOracle := ⟨Regalloc.regalloc_with_config (allocator tr)⟩
   letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle tr.c2cState.atoms
-  have back := ExpandedCompiler.backward L (show debug () = false from quiet) (traceResult_chain compiled) check exp
-  have only : ∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b →
+  have back := ExpandedCompiler.mode_backward L (show debug () = false from quiet) (traceResult_chain compiled) check exp
+  have only : ∀ b, ProgramBehaves (Mode.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b →
       b = .Terminates t r := fun b hb =>
     (csem b).mp (backward_simulation_same_safe_behavior back (fun b hb => by rw [(csem b).mp hb]; trivial) hb)
-  obtain ⟨b, hb⟩ := program_behaves_exists (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q)
+  obtain ⟨b, hb⟩ := program_behaves_exists (Mode.semantics (AsmexpandProof.Open.meaning L) (marks p) q)
   exact fun b' => ⟨only b', fun eq => by rw [eq, ← only b hb]; exact hb⟩
+
+theorem mode_expanded_or_overflows [Mode]
+    (check : AsmexpandProof.Static.codeCheck p Mode.heap = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
+    (∀ b, ProgramBehaves (Mode.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r) ∨
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Mode.Overflows (AsmexpandProof.Open.meaning L) (marks p) q t₁ := by
+  letI : CompilerOptions := Clflags.compilerOptions opts.flags
+  letI : SelectOp.SymbolRelocationOracle := ⟨Pipeline.symbolIsRelocatable opts tr.c2cState.decl_atom⟩
+  letI : Selection.IfConversionHeuristic := Backend.Selectionaux.mkIfConversionHeuristic
+    { option_fifconversion := opts.flags.option_fifconversion
+      option_Obranchless := opts.flags.option_Obranchless }
+  letI : Inlining.InliningOracle :=
+    Inliningaux.mkInliningOracle { flags := opts.flags, atoms := tr.c2cState.decl_atom }
+  letI : Allocation.RegallocOracle := ⟨Regalloc.regalloc_with_config (allocator tr)⟩
+  letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle tr.c2cState.atoms
+  exact ExpandedCompiler.mode_terminates_or_overflows L (show debug () = false from quiet)
+    (traceResult_chain compiled) check exp fun b hb => (csem b).mp hb
+
+/-- **The expanded program behaves like the source**, for a Csyntax program
+    with one behaviour. -/
+theorem expanded_behaviors
+    (check : AsmexpandProof.Static.staticCheck p = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
+    ∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r :=
+  letI : Mode := ⟨false⟩
+  Mode.semantics_raw rfl _ _ q ▸ mode_expanded_behaviors quiet compiled check exp csem
 
 /-- **Without a bound on the stack:** the expanded program behaves like the
     source, or it runs out of stack after a part of the events. -/
@@ -84,18 +111,26 @@ theorem expanded_or_overflows
     (check : AsmexpandProof.Static.codeCheck p = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
     (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
     (∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r) ∨
-      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows (AsmexpandProof.Open.meaning L) (marks p) q t₁ := by
-  letI : CompilerOptions := Clflags.compilerOptions opts.flags
-  letI : SelectOp.SymbolRelocationOracle := ⟨Pipeline.symbolIsRelocatable opts tr.c2cState.decl_atom⟩
-  letI : Selection.IfConversionHeuristic := Backend.Selectionaux.mkIfConversionHeuristic
-    { option_fifconversion := opts.flags.option_fifconversion
-      option_Obranchless := opts.flags.option_Obranchless }
-  letI : Inlining.InliningOracle :=
-    Inliningaux.mkInliningOracle { flags := opts.flags, atoms := tr.c2cState.decl_atom }
-  letI : Allocation.RegallocOracle := ⟨Regalloc.regalloc_with_config (allocator tr)⟩
-  letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle tr.c2cState.atoms
-  exact ExpandedCompiler.terminates_or_overflows L (show debug () = false from quiet) (traceResult_chain compiled)
-    check exp fun b hb => (csem b).mp hb
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows (AsmexpandProof.Open.meaning L) (marks p) q t₁ :=
+  letI : Mode := ⟨false⟩
+  Mode.overflows_raw rfl _ _ q ▸ Mode.semantics_raw rfl _ _ q ▸ mode_expanded_or_overflows quiet compiled check exp csem
+
+/-- The same for programs with `malloc` and `free`. -/
+theorem heap_expanded_behaviors
+    (check : AsmexpandProof.Static.staticCheck p true = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
+    ∀ b, ProgramBehaves (Heap.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r :=
+  letI : Mode := ⟨true⟩
+  Mode.semantics_heap rfl _ _ q ▸ mode_expanded_behaviors quiet compiled check exp csem
+
+theorem heap_expanded_or_overflows
+    (check : AsmexpandProof.Static.codeCheck p true = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
+    (∀ b, ProgramBehaves (Heap.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r) ∨
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Heap.Overflows (AsmexpandProof.Open.meaning L) (marks p) q t₁ :=
+  letI : Mode := ⟨true⟩
+  Mode.overflows_heap rfl _ _ q ▸ Mode.semantics_heap rfl _ _ q ▸
+    mode_expanded_or_overflows quiet compiled check exp csem
 
 end
 
@@ -103,11 +138,11 @@ end
     a check. The first one is the program before the expansion, whose
     `marks` are the positions of small copies in the others. The last one is
     what the driver prints. With `temps`, functions of the unit can return
-    structures. -/
+    structures, and `late` is for `compileWide`. -/
 def compileMarked (check : Asm.program → Bool) (opts : Pipeline.Options) (name : String) (c : Capture)
-    (temps : Bool := false) : Option (Asm.program × Asm.program × Asm.program) :=
+    (temps : Bool := false) (late : Bool := true) : Option (Asm.program × Asm.program × Asm.program) :=
   if opts.flags.option_g then none else
-  match compileWide opts name c temps with
+  match compileWide opts name c temps late with
   | none => none
   | some (p', p) =>
     match expand opts (withImports c.tr (importsOf c.tr)) p', expand opts c.tr p with
@@ -136,9 +171,9 @@ def compileCode (opts : Pipeline.Options) (name : String) (c : Capture) (temps :
     Option (Asm.program × Asm.program) :=
   (compileMarked (fun p => AsmexpandProof.Static.codeCheck p && wholeValues p) opts name c temps).map (·.2)
 
-theorem compileMarked_inv {check : Asm.program → Bool} {temps : Bool} {p' q' q : Asm.program}
-    (compiled : compileMarked check opts name c temps = some (p', q', q)) :
-    opts.flags.option_g = false ∧ ∃ p, compileWide opts name c temps = some (p', p) ∧
+theorem compileMarked_inv {check : Asm.program → Bool} {temps late : Bool} {p' q' q : Asm.program}
+    (compiled : compileMarked check opts name c temps late = some (p', q', q)) :
+    opts.flags.option_g = false ∧ ∃ p, compileWide opts name c temps late = some (p', p) ∧
       expand opts (withImports c.tr (importsOf c.tr)) p' = .ok q' ∧ expand opts c.tr p = .ok q ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧ check p' = true := by
   unfold compileMarked at compiled
