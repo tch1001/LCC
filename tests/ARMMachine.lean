@@ -41,19 +41,25 @@ def source (o : Pipeline.Options) (text : String) : Except String (Pipeline.Sour
   | .error lines => .error ("\n".intercalate lines)
   | .ok (unit,_) => .ok unit
 
+/-- The same registers, but quick to read after many changes. -/
+def compact (s : MState) : MState :=
+  let x := Array.ofFn fun i : Fin 16 => s.x (BitVec.ofNat 4 i)
+  let d := Array.ofFn fun i : Fin 16 => s.d (BitVec.ofNat 4 i)
+  { s with x := fun r => x[r.toNat]!, d := fun r => d[r.toNat]! }
+
 /-- Run words until control reaches the address zero. -/
 def go (t : Target) : Nat → MState → Option Int32
   | 0, _ => none
-  | n + 1, s => if s.pc = 0 then some (s.x 0) else (advance t s).bind (go t n)
+  | n + 1, s => if s.pc = 0 then some (s.x 0) else (advance t s).bind fun s => go t n (if n % 32 = 0 then compact s else s)
 
 /-- The result of `main` in an image with `size` bytes of stack. -/
-def result (cfg : Config) (text : String) (size : Nat := 4096) (check := true) : Except String (Option Int32) := do
+def result (cfg : Config) (text : String) (size : Nat := 4096) (check := true) (steps := 20000) : Except String (Option Int32) := do
   let o : Pipeline.Options := { cfg }
   let (_, r) ← Pipeline.image o size check (← source o text)
-  return go cfg.target 20000 r.start
+  return go cfg.target steps r.start
 
-def everywhere (text : String) (n : Int32) (check := true) : Bool :=
-  configs.all fun cfg => match result cfg text 4096 check with
+def everywhere (text : String) (n : Int32) (check := true) (steps := 20000) : Bool :=
+  configs.all fun cfg => match result cfg text 4096 check steps with
     | .ok r => r == some n
     | .error _ => false
 
@@ -93,6 +99,20 @@ int main(void) {
   }
   return s & 0x7fffffff;
 }" 625127760
+/- Operations on 64-bit integers with machine code of their own. -/
+#guard everywhere "
+static long long values[3] = { -0x7fffffffffffffffLL - 1, -1000000007LL, 0x100000001LL };
+static long long q(long long a, long long b) { return a / b * 3 + a % b; }
+static unsigned long long u(unsigned long long a, unsigned long long b) { return a / b * 3 + a % b; }
+static unsigned long long s(long long a, int n) { return a << n ^ a >> n ^ (unsigned long long) a >> n; }
+int main(void) {
+  int i, j; unsigned long long h = 1;
+  for (i = 0; i < 3; i++) {
+    for (j = 1; j < 3; j++) h = h * 31 + q(values[i], values[j]) + u(values[i], values[j]);
+    h = h * 31 + s(values[i], 5) + s(values[i], 32) + s(values[i], 63) + values[i] / 1000 + (unsigned long long) values[i] / 1000;
+  }
+  return (h ^ h >> 32) & 0x7fffffff;
+}" 1081255921 true 100000
 /- Recursion needs the unchecked form. -/
 def fib := "int fib(int n) { return n < 2 ? n : fib(n-1) + fib(n-2); } int main(void) { return fib(6); }"
 #guard everywhere fib 8 false
@@ -101,7 +121,7 @@ def fib := "int fib(int n) { return n < 2 ? n : fib(n-1) + fib(n-2); } int main(
 #guard !(result ⟨.armv7m, false, .hardfloat, true, by decide⟩ "int main(void) { return 0; }").isOk
 /- Nothing outside of the program is there. -/
 #guard refused "extern int puts(const char *); int main(void) { return puts(\"x\"); }"
-#guard refused "int main(void) { volatile long long a = 7, b = 2; return a / b; }"
+#guard refused "static long long f(double x) { return x; } int main(void) { return f(2.0); }"
 /- Volatile accesses are events, for which the machine has no code yet. -/
 #guard refused "volatile int x; int main(void) { return x; }"
 
@@ -165,6 +185,18 @@ def accepts (change : ByteArray → ByteArray) : Bool := match written with
 #guard_msgs in #print axioms compile_backward
 /-- info: 'LCC.ARM.A32.buildUnits_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms buildUnits_backward
+/-- info: 'LCC.ARM.A32.highSigned_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms highSigned_does
+/-- info: 'LCC.ARM.A32.quotientSigned_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms quotientSigned_does
+/-- info: 'LCC.ARM.A32.remainderSigned_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms remainderSigned_does
+/-- info: 'LCC.ARM.A32.stub_does' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms stub_does
+/-- info: 'LCC.ARM.A32.runtime_faithful' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms runtime_faithful
+/-- info: 'LCC.ARM.A32.alone_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms alone_backward
 /-- info: 'LCC.ARM.A32.load_loaded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms load_loaded
 /-- info: 'LCC.ARM.A32.process_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/

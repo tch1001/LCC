@@ -502,6 +502,7 @@ import LCC.ARM.Machine.Walk
 import LCC.ARM.Machine.Shifts
 import LCC.ARM.Machine.Products
 import LCC.ARM.Machine.LongDivision
+import LCC.ARM.Machine.Runtime
 import LCC.ARM.Machine.LoadStore
 import LCC.ARM.Machine.Copy
 import LCC.ARM.Machine.Position

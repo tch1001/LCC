@@ -4,7 +4,8 @@
 
   `load` gives every definition an address, lowers the code to machine words,
   writes code and data into memory and returns the state in which `main`
-  starts. The proof has two parts: data correspond to `Genv.init_mem` by
+  starts. Functions of CompCert's runtime library get their code from
+  `Stubs.lean`. The proof has two parts: data correspond to `Genv.init_mem` by
   construction (`Data.lean`), and that the words of the code are where they
   belong is read back from the finished memory.
 
@@ -12,7 +13,7 @@
   it: `Launch` describes all states in which the loaded program may start.
 -/
 import LCC.ARM.Machine.Data
-import LCC.ARM.Machine.Program
+import LCC.ARM.Machine.Runtime
 
 namespace LCC.ARM.A32
 open Asm
@@ -72,6 +73,14 @@ def checkWorld [Caller] (r : Loading) (ge : Genv Asm.Fundef) (A : Place) : Bool 
   (functions ge).all (fun (b, f) => (A b).any (checkFunction r f)) &&
   (externals ge).all (fun (b, ef) => (A b).any fun a => decide (r.entry a = some ef) && a != Caller.address)
 
+/-- The code of a library function, if it has code, is at its address. -/
+def checkStub [Caller] (r : Loading) (x : Address × ExternalFunction) : Bool :=
+  match stub x.2 with
+  | none => true
+  | some st => x.1.toNat % 4 == 0 && holdsCode r.start.mem x.1 st.code && decide (r.lo ≤ x.1.toNat) &&
+    decide (x.1.toNat + 4 * st.code.length ≤ r.mid) &&
+    !(decide (x.1.toNat ≤ (Caller.address).toNat) && decide ((Caller.address).toNat < x.1.toNat + 4 * st.code.length))
+
 /-! ## Loading -/
 
 /-- The program with its code already in `t₀`. -/
@@ -87,12 +96,17 @@ def build [Caller] (p : Asm.Program) (lo mid data size : Nat) (t₀ : Table) : O
         start := { x := upd (upd (fun _ => 0) 14 Caller.address) 13 (BitVec.ofNat 32 (c.data + size)), pc := main, d := fun _ => 0
                    flags := ⟨false, false, false, false⟩, fflags := ⟨false, false, false, false⟩, mem := look t } }
     if 0 < lo ∧ lo % 16 = 0 ∧ lo ≤ mid ∧ mid ≤ data ∧ data % 16 = 0 ∧ c.code ≤ mid ∧ c.data + size < 2 ^ 32 ∧ size % 8 = 0 ∧
-        checkWorld r ge A = true then some r
+        checkWorld r ge A = true ∧ r.entries.all (checkStub r) = true then some r
     else none
 
 def storeCode (t : Table) (pc : Address) : List Item → Table
   | [] => t
   | x :: l => storeCode (put t pc 4 (x.word.setWidth 64)) (pc + 4) l
+
+def storeStub (A : Place) (t : Table) (x : Block × ExternalFunction) : Table :=
+  match A x.1, stub x.2 with
+  | some a, some st => storeCode t a st.code
+  | _, _ => t
 
 /-- Space between code and variables: a page of 64 KiB, so that they can have
     different permissions. -/
@@ -104,8 +118,8 @@ def load [Caller] (p : Asm.Program) (lo size : Nat) : Option Loading :=
   let mid := after (plan p lo 0).code 0
   let A := placeOf (plan p lo (mid + gap))
   ((functions ge).foldlM (fun t (b, f) => (A b).bind fun base =>
-      (lowerFunction (addresses ge A) base f).map (storeCode t base)) (∅ : Table)).bind
-    (build p lo mid (mid + gap) size)
+      (lowerFunction (addresses ge A) base f).map (storeCode t base)) (∅ : Table)).bind fun t =>
+    build p lo mid (mid + gap) size ((externals ge).foldl (storeStub A) t)
 
 /-! ## Correctness -/
 
@@ -276,7 +290,7 @@ theorem build_launch (little : cfg.big_endian = false) (h : build p lo mid data 
   dsimp only at h
   split at h
   · rename_i ok
-    obtain ⟨pos, loal, le, le', dal, code, room, al, world⟩ := ok
+    obtain ⟨pos, loal, le, le', dal, code, room, al, world, -⟩ := ok
     generalize hr : Loading.mk _ _ _ _ _ _ _ = r' at h world
     cases h
     subst hr
@@ -375,7 +389,7 @@ theorem load_start (h : load p lo size = some r) : Launch (r.zones size (r.start
   split at h
   · rename_i ok
     cases h
-    obtain ⟨pos, loal, le, le', dal, code, room, al, world⟩ := ok
+    obtain ⟨pos, loal, le, le', dal, code, room, al, world, -⟩ := ok
     have e : ∀ n : Nat, n < 2 ^ 32 → (BitVec.ofNat 32 n).toNat = n := fun n h => by
       rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt h
     have sp : (upd (upd (fun _ : Reg => (0 : BitVec 32)) 14 Caller.address) 13 (BitVec.ofNat 32 ((plan p lo (after (plan p lo 0).code 0 + gap)).data + size)) 13).toNat =
@@ -403,24 +417,59 @@ theorem load_start (h : load p lo size = some r) : Launch (r.zones size (r.start
 theorem load_loaded (little : cfg.big_endian = false) (h : load p lo size = some r) (hl : lib.entry = r.entry) :
     Loaded cfg size p (r.zones size (r.start.x 13)) r.address lib r.start := load_launch little h hl (load_start h)
 
-/-- A library without functions, for programs that declare none. -/
-def closed (r : Loading) : Library := ⟨r.entry, fun _ _ _ _ => False⟩
+/-! ## Library functions -/
 
-theorem closed_entry (h : load p lo size = some r) (empty : externals (Genv.globalenv p) = []) (a : Address) :
-    (closed r).entry a = none := by
+/-- All functions that the program declares are in the library. -/
+def complete (ge : Genv Asm.Fundef) : Prop := ∀ x ∈ externals ge, stub x.2 ≠ none
+
+omit [Caller] in
+theorem complete.known (h : complete ge) {ef : ExternalFunction} (hf : ge.find_funct_ptr b = some (.External ef)) : stub ef ≠ none :=
+  h _ (mem_externals hf)
+
+theorem load_entries (h : load p lo size = some r) : r.mid < 2 ^ 32 ∧ r.entries.all (checkStub r) = true ∧
+    ∀ x ∈ r.entries, ∃ b, (b, x.2) ∈ externals (Genv.globalenv p) := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
   dsimp only at h
-  split at h <;> cases h
-  simp only [closed, Loading.entry, empty, List.filterMap_nil, List.find?_nil, Option.map_none]
+  split at h
+  · rename_i ok
+    cases h
+    obtain ⟨-, -, -, -, -, -, room, -, -, stubs⟩ := ok
+    refine ⟨?_, stubs, fun x hx => ?_⟩
+    · have := (Cursor.addAll_le p.prog_defs ⟨PTree.empty _, .xH, lo, after (plan p lo 0).code 0 + gap⟩).2.1
+      change after (plan p lo 0).code 0 + gap ≤ (plan p lo (after (plan p lo 0).code 0 + gap)).data at this
+      dsimp only
+      omega
+    · obtain ⟨⟨b, ef⟩, hy, e⟩ := List.mem_filterMap.mp hx
+      obtain ⟨q, -, rfl⟩ := Option.map_eq_some_iff.mp e
+      exact ⟨b, hy⟩
+  · contradiction
 
-theorem closed_faithful {ext : ExternalCall} {address : Ident → Option Address} (size : Int)
-    (h : externals (Genv.globalenv p) = []) : Faithful cfg ext size p Z address (closed r) := by
-  refine ⟨?_, fun h => h.elim, fun h => h.elim⟩
-  intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hf
-  have := mem_externals hf
-  rw [h] at this
-  contradiction
+theorem load_stocked (h : load p lo size = some r) (all : complete (Genv.globalenv p)) {s : MState} (launch : Launch Z r size s) :
+    Stocked Z r.entry s.mem := by
+  obtain ⟨small, stubs, from_⟩ := load_entries h
+  intro a ef he
+  obtain ⟨⟨a', ef'⟩, hx, e⟩ := Option.map_eq_some_iff.mp he
+  cases e
+  have at_ : a' = a := by simpa using List.find?_some hx
+  subst at_
+  have mem := List.mem_of_find?_eq_some hx
+  obtain ⟨b, hb⟩ := from_ _ mem
+  obtain ⟨st, hst⟩ := Option.ne_none_iff_exists'.mp (all _ hb)
+  have check := List.all_eq_true.mp stubs _ mem
+  simp only [checkStub, hst, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not] at check
+  obtain ⟨⟨⟨⟨al, code⟩, lower⟩, upper⟩, out⟩ := check
+  have inside : ∀ k < 4 * st.code.length, r.lo ≤ (a' + BitVec.ofNat 32 k).toNat ∧ (a' + BitVec.ofNat 32 k).toNat < r.mid := fun k hk => by
+    rw [add_toNat upper hk small]; omega
+  refine ⟨st, hst, al, fun k x hx => ?_, fun k hk => ⟨launch.rights.text _ (inside k hk).1 (inside k hk).2, fun e => ?_⟩⟩
+  · have lt := (List.getElem?_eq_some_iff.mp hx).1
+    rw [readBytes_congr (mem := r.start.mem) fun j hj => ?_]
+    · exact holdsCode_ok code k x hx
+    · rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+      exact launch.code _ (inside _ (by omega)).1 (inside _ (by omega)).2
+  · have := add_toNat upper hk small
+    rw [e] at this
+    omega
 
 end LCC.ARM.A32

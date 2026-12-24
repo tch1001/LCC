@@ -52,8 +52,7 @@ theorem executable_correct (h : executable o size true s = .ok f) (started : A32
   obtain ⟨p,r,hp,hr,hf⟩ := executable_ok h
   obtain ⟨first,wrapped,launch⟩ := A32.Elf.started_launch (t := o.cfg.target) hf started
   letI := A32.Elf.caller
-  obtain ⟨-,empty,loads⟩ := place_ok hr
-  exact A32.process_backward (code_correct hp hr launch) (A32.closed_entry loads empty) wrapped
+  exact A32.process_backward (code_correct hp hr launch) (fun _ => rfl) wrapped
 
 /-- Without the check, `size` bytes of stack are assumed to be enough. -/
 theorem executable_runnable (h : executable o size false s = .ok f) (started : A32.Elf.Started f size start)
@@ -64,8 +63,7 @@ theorem executable_runnable (h : executable o size false s = .ok f) (started : A
   obtain ⟨p,r,hp,hr,hf⟩ := executable_ok h
   obtain ⟨first,wrapped,launch⟩ := A32.Elf.started_launch (t := o.cfg.target) hf started
   letI := A32.Elf.caller
-  obtain ⟨-,empty,loads⟩ := place_ok hr
-  exact A32.process_backward (code_runnable hp hr launch enough) (A32.closed_entry loads empty) wrapped
+  exact A32.process_backward (code_runnable hp hr launch enough) (fun _ => rfl) wrapped
 
 /-- A C program that never goes wrong, in no evaluation order, has only its
     own behaviours as a process. -/

@@ -8,6 +8,7 @@
   step.
 -/
 import LCC.ARM.Machine.World
+import LCC.ARM.Machine.Stubs
 import Std.Data.HashMap.Lemmas
 
 namespace LCC.ARM.A32
@@ -49,10 +50,12 @@ structure Cursor where
 /-- The next multiple of 16 after `size` bytes and at least one more. -/
 def after (a size : Nat) : Nat := (a + size + 16) / 16 * 16
 
-/-- Library functions get room for sixteen instructions. -/
+/-- Functions without code get room for sixteen instructions. -/
 def codeSize : Asm.Fundef → Nat
   | .Internal f => 4 * codeWords f.fn_code
-  | .External _ => 64
+  | .External ef => match stub ef with
+    | some st => 4 * st.code.length
+    | none => 64
 
 def dataSize (v : Globvar Unit) : Nat := (init_data_list_size v.gvar_init).toNat
 
