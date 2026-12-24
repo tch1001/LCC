@@ -129,7 +129,9 @@ theorem Scene.source {E : Env} {ge : genv} (good : E.Good ge) {m : LCC.Mem} {mm 
     refine ⟨by rw [length, Machine.fetch_length],fun i c z hc hz => ?_⟩
     obtain ⟨hi,rfl⟩ := fetch_inv hz
     rw [contents i c hc]
-    have := h.data.clean _ _ _ hp ((POfs.unsigned so).toNat + i) (by omega)
+    have := h.data.clean _ _ _ hp ((POfs.unsigned so).toNat + i) (by
+      rw [show (((POfs.unsigned so).toNat + i : Nat) : Int) = POfs.unsigned so + i by omega]
+      exact Mem.perm_implies _ _ _ _ _ _ (readable i hi) (.perm_any_N _))
     rw [show (((POfs.unsigned so).toNat + i : Nat) : Int) = POfs.unsigned so + i by omega,
       ← Nat.add_assoc, ← he] at this
     exact this
@@ -146,7 +148,7 @@ theorem Scene.source {E : Env} {ge : genv} (good : E.Good ge) {m : LCC.Mem} {mm 
     refine ⟨by rw [length, Machine.fetch_length],fun i c z hc hz => ?_⟩
     obtain ⟨hi,rfl⟩ := fetch_inv hz
     rw [contents i c hc, hr]
-    refine h.mem.cells _ _ _ ?_
+    refine h.mem.cells _ _ _ ?_ fun hb => (hb rfl).elim
     unfold World.addr
     rw [if_pos rfl, if_pos (by omega)]
     congr 1
@@ -177,7 +179,7 @@ theorem Scene.target {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E
       | true => exact (h.data.frozen db hj _ _ (writable 0 pos)).elim
     rw [← length] at hw
     obtain ⟨above,fr⟩ := Above.data (mm := mm) (xs := ys) good.fits hst hb hpl l1 l2 hz
-    refine ⟨h.mem.put good.fits hj hst hv hw,h.bounded.put hst,h.data.put good.fits hj hst hv.1 hw (.inl clean),
+    refine ⟨h.mem.put good.fits h.data.single hj hst hv hw,h.bounded.put hst,h.data.put good.fits hj hst hv.1 hw (.inl clean),
       ?_,h.stack.above good (above e low) low,fr formed h.frame⟩
     intro z hz hf
     have := hf _ _ _ hpl

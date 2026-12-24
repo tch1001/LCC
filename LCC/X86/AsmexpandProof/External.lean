@@ -8,7 +8,8 @@
   owes them an aligned stack pointer and, if they are variadic, a bound on
   the number of vector registers in RAX. Functions of the compiler's own
   library that CompCert knows by name, like the conversions between floats
-  and unsigned long integers, have the meaning that CompCert gives them.
+  and unsigned long integers, have the meaning that CompCert gives them, and
+  so have `malloc` and `free`.
   Steps in internal functions are those of the closed semantics.
 -/
 import LCC.X86.AsmexpandProof.Machine
@@ -145,6 +146,32 @@ def helper : ExternalFunction → Option (builtin_function × Signature)
   | .EF_runtime name sg | .EF_builtin name sg => (lookup_builtin_function name sg).map (·,sg)
   | _ => none
 
+/-- A new block with its size in a header, as `ExtcallMallocSem`. -/
+def allocate : List Val → Mem → Option (Val × Mem)
+  | [.Vlong n], m =>
+    (Mem.store Mptr (Mem.alloc m (-8) n.toNat).1 (Mem.alloc m (-8) n.toNat).2 (-8) (.Vlong n)).map fun m' =>
+      (.Vptr (Mem.alloc m (-8) n.toNat).2 POfs.zero,m')
+  | _, _ => none
+
+/-- End of a block with a header, as `ExtcallFreeSem`, but only from its
+    first byte. CompCert also accepts a header made by the program, inside
+    a block, which is no block for the C library. -/
+def release : List Val → Mem → Option (Val × Mem)
+  | [.Vlong n], m => if n = 0 then some (.Vundef,m) else none
+  | [.Vptr b o], m =>
+    if o = POfs.zero then
+      match Mem.load Mptr m b (-8) with
+      | some (.Vlong n) => (Mem.free m b (-8) n.toNat).map fun m' => (.Vundef,m')
+      | _ => none
+    else none
+  | _, _ => none
+
+/-- Functions which change the blocks of memory. -/
+def manager : ExternalFunction → Option (Signature × (List Val → Mem → Option (Val × Mem)))
+  | .EF_malloc => some (ef_sig .EF_malloc,allocate)
+  | .EF_free => some (ef_sig .EF_free,release)
+  | _ => none
+
 /-- The external function whose entry is at the program counter. -/
 def arrived (ge : genv) (rs : regset) : Option ExternalFunction :=
   match rs .PC with
@@ -159,6 +186,9 @@ def arrived (ge : genv) (rs : regset) : Option ExternalFunction :=
 def entered (ge : genv) (rs : regset) : Option (String × Signature) := (arrived ge rs).bind foreign
 
 def assisted (ge : genv) (rs : regset) : Option (builtin_function × Signature) := (arrived ge rs).bind helper
+
+def managed (ge : genv) (rs : regset) : Option (Signature × (List Val → Mem → Option (Val × Mem))) :=
+  (arrived ge rs).bind manager
 
 /-- Where an argument is when the function starts: a register, or a number of
     bytes above the return address. -/
@@ -263,6 +293,18 @@ def known (f : builtin_function) (vs : List Val) (_ : Mem) : Option (Val × Trac
 def assist (f : builtin_function) (sg : Signature) (rs : regset) (m : Mem) : Option (Asm.State × Trace) :=
   respond false (known f) sg rs m
 
+/-- A call of `malloc` or `free`, with its argument in RDI. -/
+def manage (sg : Signature) (f : List Val → Mem → Option (Val × Mem)) (rs : regset) (m : Mem) :
+    Option (Asm.State × Trace) :=
+  match rs (.IR .RSP) with
+  | .Vptr b sp =>
+    if POfs.unsigned sp % 16 = 8 then
+      match f [rs (.IR .RDI)] m, Mem.loadv Mptr m (.Vptr b sp) with
+      | some (v,m'), some ra => some (resumed (outcome sg) v ra b sp rs m',E0)
+      | _, _ => none
+    else none
+  | _ => none
+
 def tick (F : Meaning) (ge : genv) : Asm.State → Option (Asm.State × Trace)
   | .State rs m =>
     match entered ge rs with
@@ -270,7 +312,10 @@ def tick (F : Meaning) (ge : genv) : Asm.State → Option (Asm.State × Trace)
     | none =>
       match assisted ge rs with
       | some (f,sg) => assist f sg rs m
-      | none => (AsmexpandProof.tick exec ge (.State rs m)).map fun s => (s,E0)
+      | none =>
+        match managed ge rs with
+        | some (sg,f) => manage sg f rs m
+        | none => (AsmexpandProof.tick exec ge (.State rs m)).map fun s => (s,E0)
 
 def Step (F : Meaning) (ge : genv) (s : Asm.State) (t : Trace) (s' : Asm.State) : Prop :=
   tick F ge s = some (s',t)
@@ -323,6 +368,79 @@ theorem assisted_iff {ge : genv} {rs : regset} {f : builtin_function} {sg : Sign
   · rintro ⟨b,ef,h,h',hf⟩
     exact ⟨ef,arrived_iff.mpr ⟨b,h,h'⟩,hf⟩
 
+theorem managed_iff {ge : genv} {rs : regset} {x} :
+    managed ge rs = some x ↔ ∃ b ef, rs .PC = .Vptr b POfs.zero ∧
+      Genv.find_funct_ptr ge b = some (.External ef) ∧ manager ef = some x := by
+  unfold managed
+  rw [Option.bind_eq_some_iff]
+  constructor
+  · rintro ⟨ef,h,hf⟩
+    obtain ⟨b,h⟩ := arrived_iff.mp h
+    exact ⟨b,ef,h.1,h.2,hf⟩
+  · rintro ⟨b,ef,h,h',hf⟩
+    exact ⟨ef,arrived_iff.mpr ⟨b,h,h'⟩,hf⟩
+
+theorem manager_cases {ef : ExternalFunction} {x} (h : manager ef = some x) :
+    ef = .EF_malloc ∧ x = (ef_sig .EF_malloc,allocate) ∨ ef = .EF_free ∧ x = (ef_sig .EF_free,release) := by
+  cases ef <;> first | (cases h; done) | skip
+  · exact .inl ⟨rfl,(Option.some.inj h).symm⟩
+  · exact .inr ⟨rfl,(Option.some.inj h).symm⟩
+
+private theorem offset_long (n : Int64) : Vptrofs n = .Vlong n := by
+  unfold Vptrofs
+  rw [if_pos (show Archi.ptr64 = true from rfl)]
+  exact congrArg Val.Vlong (I64.repr_unsigned n)
+
+/-- These steps are CompCert's. -/
+theorem allocate_sem {ge : Senv.T} {vs : List Val} {m m' : Mem} {v : Val} (h : allocate vs m = some (v,m')) :
+    ExtcallMallocSem ge vs m E0 v m' := by
+  unfold allocate at h
+  split at h <;> try contradiction
+  next n =>
+  obtain ⟨m₂,hs,h⟩ := Option.map_eq_some_iff.mp h
+  injection h with h1 h2
+  subst h1 h2
+  have e : (-8 : Int) = -(size_chunk Mptr) := rfl
+  rw [e, ← offset_long] at hs
+  rw [e, ← offset_long]
+  exact .intro n m _ _ _ (Prod.eta _).symm hs
+
+theorem allocate_iff {ge : Senv.T} {vs : List Val} {m m' : Mem} {v : Val} {t : Trace} :
+    ExtcallMallocSem ge vs m t v m' ↔ allocate vs m = some (v,m') ∧ t = E0 := by
+  constructor
+  · rintro ⟨n,_,m₁,b,_,ha,hs⟩
+    refine ⟨?_,rfl⟩
+    rw [show -(size_chunk Mptr) = -8 from rfl] at ha hs
+    rw [offset_long] at hs ⊢
+    have ha : Mem.alloc m (-8) n.toNat = (m₁,b) := ha
+    simp only [allocate, ha, hs, Option.map_some]
+  · rintro ⟨h,rfl⟩
+    exact allocate_sem h
+
+theorem release_sem {ge : Senv.T} {vs : List Val} {m m' : Mem} {v : Val} (h : release vs m = some (v,m')) :
+    ExtcallFreeSem ge vs m E0 v m' := by
+  unfold release at h
+  split at h <;> try contradiction
+  · next n =>
+    split at h <;> cases h
+    next hn =>
+    subst hn
+    exact .null _
+  · next b o =>
+    split at h <;> try contradiction
+    next ho =>
+    subst ho
+    split at h <;> try contradiction
+    next n hl =>
+    obtain ⟨m₂,hf,h⟩ := Option.map_eq_some_iff.mp h
+    cases h
+    have e : POfs.unsigned POfs.zero - size_chunk Mptr = -8 := rfl
+    refine .ptr b POfs.zero n m _ ?_ ?_
+    · rw [e, offset_long]
+      exact hl
+    · rw [e, show POfs.unsigned POfs.zero = 0 from rfl, Int.zero_add]
+      exact hf
+
 /-- A function has a meaning or is known, not both. -/
 theorem foreign_helper {ef : ExternalFunction} {x : String × Signature} (h : foreign ef = some x) : helper ef = none := by
   cases ef <;> first | rfl | skip
@@ -347,23 +465,46 @@ theorem tick_closed {F : Meaning} {ge : genv} {s s' : Asm.State} (h : AsmexpandP
       cases hp'
       rw [hf] at hf'
       exact nomatch hf'
-  simp only [tick, entered, assisted, this, Option.bind_none, h, Option.map_some]
+  have h1 : entered ge rs = none := by rw [entered, this]; rfl
+  have h2 : assisted ge rs = none := by rw [assisted, this]; rfl
+  have h3 : managed ge rs = none := by rw [managed, this]; rfl
+  simp only [tick, h1, h2, h3, h, Option.map_some]
 
 /-- A step is one of the closed semantics or a call. -/
 theorem tick_inv {F : Meaning} {ge : genv} {rs : regset} {m : Mem} {s' : Asm.State} {t : Trace}
     (h : tick F ge (.State rs m) = some (s',t)) :
     (AsmexpandProof.tick exec ge (.State rs m) = some s' ∧ t = E0) ∨
     (∃ name sg, entered ge rs = some (name,sg) ∧ answer F name sg rs m = some (s',t)) ∨
-    ∃ f sg, assisted ge rs = some (f,sg) ∧ assist f sg rs m = some (s',t) := by
+    (∃ f sg, assisted ge rs = some (f,sg) ∧ assist f sg rs m = some (s',t)) ∨
+    ∃ sg f, managed ge rs = some (sg,f) ∧ manage sg f rs m = some (s',t) := by
   unfold tick at h
   dsimp only at h
   split at h
   · next name sg he => exact .inr (.inl ⟨name,sg,he,h⟩)
   · split at h
-    · next f sg he => exact .inr (.inr ⟨f,sg,he,h⟩)
-    · obtain ⟨u,hu,he⟩ := Option.map_eq_some_iff.mp h
-      cases he
-      exact .inl ⟨hu,rfl⟩
+    · next f sg he => exact .inr (.inr (.inl ⟨f,sg,he,h⟩))
+    · split at h
+      · next sg f he => exact .inr (.inr (.inr ⟨sg,f,he,h⟩))
+      · obtain ⟨u,hu,he⟩ := Option.map_eq_some_iff.mp h
+        cases he
+        exact .inl ⟨hu,rfl⟩
+
+theorem manage_inv {sg : Signature} {f : List Val → Mem → Option (Val × Mem)} {rs : regset} {m : Mem}
+    {s' : Asm.State} {t : Trace} (h : manage sg f rs m = some (s',t)) :
+    ∃ b sp v m' ra, rs (.IR .RSP) = .Vptr b sp ∧ POfs.unsigned sp % 16 = 8 ∧ f [rs (.IR .RDI)] m = some (v,m') ∧
+      Mem.loadv Mptr m (.Vptr b sp) = some ra ∧ s' = resumed (outcome sg) v ra b sp rs m' ∧ t = E0 := by
+  unfold manage at h
+  split at h
+  · next b sp hs =>
+    split at h
+    · next ha =>
+      split at h
+      · next v m' ra hf hl =>
+        cases h
+        exact ⟨b,sp,v,m',ra,hs,ha,hf,hl,rfl,rfl⟩
+      · cases h
+    · cases h
+  · cases h
 
 theorem respond_inv {declared : Bool} {F : List Val → Mem → Option (Val × Trace)} {sg : Signature} {rs : regset}
     {m : Mem} {s' : Asm.State} {t : Trace} (h : respond declared F sg rs m = some (s',t)) :

@@ -33,7 +33,7 @@ theorem raw_determinate (L : Library) (H : Raw.Marks) (q : Asm.program) :
     | State rs m =>
     rcases Raw.tick_inv h with h | ⟨_, _, _, _, _, _, rfl⟩
     case inr => exact .inl rfl
-    rcases Open.tick_inv h with ⟨_, rfl⟩ | ⟨name, sg, _, h⟩ | ⟨f, sg, _, h⟩
+    rcases Open.tick_inv h with ⟨_, rfl⟩ | ⟨name, sg, _, h⟩ | ⟨f, sg, _, h⟩ | ⟨_, _, _, h⟩
     · exact .inl rfl
     · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, call, _, _⟩ := Open.answer_inv h
       obtain ⟨_, a, _, _, _, _, _, _, rfl⟩ := Library.sem_iff.mp
@@ -46,6 +46,8 @@ theorem raw_determinate (L : Library) (H : Raw.Marks) (q : Asm.program) :
       obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.mp call
       cases e
       exact .inl rfl
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, e⟩ := Open.manage_inv h
+      exact .inl e
   refine ⟨fun s t₁ s₁ t₂ s₂ h₁ h₂ => ?_, fun s t s' h => ?_, det.det_initial_state, det.det_final_nostep,
     det.det_final_state⟩
   · obtain ⟨rfl, rfl⟩ := det.det_step _ _ _ _ _ h₁ h₂
