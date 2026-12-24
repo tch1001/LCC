@@ -52,7 +52,7 @@ def Agrees [Upper.ExternalCalls] (o : Options) (calls : Calls) : Prop :=
   Agree calls
 
 /-- The conditions on a complete program that is compiled without `-stack`. -/
-def Runnable (o : Options) (s : Source o.cfg) (ext : ExternalCall) (size : Int) : Prop :=
+def Runnable [Expanded.Offsets] (o : Options) (s : Source o.cfg) (ext : ExternalCall) (size : Int) : Prop :=
   oracles o s fun oracle p => ExpandedC.Runnable oracle ext p size
 
 variable [Upper.ExternalCalls] {calls : Calls} {size : Int} {fallback : Bool} {out : Output}

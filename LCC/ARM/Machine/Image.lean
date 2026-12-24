@@ -1,0 +1,113 @@
+/- Complete C programs as memory images: from the output of the front end to
+   the first state of a machine that runs the words of the program. No
+   assembler or linker is involved. The front end up to CompCert C is not
+   verified. -/
+import LCC.ARM.PipelineProof
+import LCC.ARM.Machine.Compiler
+import LCC.ARM.Machine.Loader
+
+namespace LCC.ARM.Pipeline
+
+open LCC.Smallstep
+open Upper (Conf)
+open Upper.Bridge (Agree)
+
+/-- A complete program, of which only `main` is visible outside. Functions
+    that it declares and does not use disappear. -/
+def whole [Conf] (p : ExpandedC.Program) : ExpandedC.Program := { p with prog_public := [p.prog_main] }
+
+def Source.whole {cfg : Config} (s : Source cfg) : Source cfg := { s with program := @Pipeline.whole ⟨cfg⟩ s.program }
+
+def base : Nat := 0x10000
+
+/-- Load a program that needs nothing from outside. -/
+def place (cfg : Config) (size : Nat) (p : Asm.Program) : Except String A32.Loading :=
+  if cfg.big_endian then .error "images are little-endian"
+  else match A32.externals (Genv.globalenv p) with
+    | (_,ef) :: _ => .error s!"the program needs {match ef with | .EF_external n _ | .EF_builtin n _ | .EF_runtime n _ => n | _ => "malloc or free"}"
+    | [] => match A32.load p base size with
+      | some r => .ok r
+      | none => .error "the program has instructions without machine code, or is too large"
+
+/-- The code of a complete program for `size` bytes of stack. With `check`,
+    that is enough for the program. -/
+def code (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except String Asm.Program :=
+  if check then build o size s.whole else compile o s.whole
+
+/-- The code and the first state. -/
+def image (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except String (Asm.Program × A32.Loading) :=
+  (code o size check s).bind fun p => (place o.cfg size p).map (p,·)
+
+variable {o : Options} {s : Source o.cfg} {size : Nat} {p : Asm.Program} {r : A32.Loading} {start : A32.MState}
+
+theorem place_ok {cfg : Config} (h : place cfg size p = .ok r) : cfg.big_endian = false ∧ A32.externals (Genv.globalenv p) = [] ∧
+    A32.load p base size = some r := by
+  unfold place at h
+  split at h <;> try contradiction
+  next little =>
+    split at h <;> try contradiction
+    next closed =>
+      split at h <;> cases h
+      exact ⟨by simpa using little,closed,by assumption⟩
+
+theorem image_ok {check : Bool} (h : image o size check s = .ok (p,r)) : code o size check s = .ok p ∧ place o.cfg size p = .ok r := by
+  unfold image at h
+  cases hp : code o size check s with
+  | error => rw [hp] at h; cases h
+  | ok q =>
+    rw [hp] at h
+    change (place o.cfg size q).map _ = _ at h
+    cases hr : place o.cfg size q with
+    | error => rw [hr] at h; cases h
+    | ok => rw [hr] at h; cases h; exact ⟨rfl,hr⟩
+
+/-- The machine that runs the image, which calls no library. -/
+def machine (o : Options) (p : Asm.Program) (r : A32.Loading) (start : A32.MState) : Semantics :=
+  A32.semantics o.cfg.target (A32.closed r) (Adapter.symbols p) start
+
+theorem place_surroundings {cfg : Config} (h : place cfg size p = .ok r) (launch : A32.Launch r size start) (calls : Calls) :
+    letI : Conf := ⟨cfg⟩
+    A32.Surroundings calls size p r.fixed r.address (A32.closed r) start :=
+  letI : Conf := ⟨cfg⟩
+  let ⟨little,closed,loads⟩ := place_ok h
+  ⟨A32.closed_faithful _ closed,A32.load_launch little loads rfl launch⟩
+
+/-- For programs whose stack is checked: every behaviour of a machine that
+    starts with the image in memory is one that C allows, or continues one in
+    which the C program goes wrong. -/
+theorem image_correct (h : image o size true s = .ok (p,r)) (launch : A32.Launch r size start) :
+    letI := @Upper.syscalls ⟨o.cfg⟩
+    BackwardSimulation (semantics s.whole) (machine o p r start) := by
+  letI := @Upper.syscalls ⟨o.cfg⟩
+  obtain ⟨hp,hr⟩ := image_ok h
+  have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => Conf.cfg.big_endian = false → Agree Events.syscalls →
+      A32.Surroundings Events.syscalls size p r.fixed r.address (A32.closed r) start → ExpandedC.buildWith oracle size t = .ok p →
+      BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) start p))
+    fun _ _ little A around h => A32.build_backward little A Events.syscalls_ok h around
+  exact this (place_ok hr).1 (@Upper.syscalls_agree ⟨o.cfg⟩) (place_surroundings hr launch _) (checked_ok (show checked _ _ = _ from hp))
+
+/-- Without the check, `size` bytes of stack are assumed to be enough. -/
+theorem image_runnable (h : image o size false s = .ok (p,r)) (launch : A32.Launch r size start)
+    (enough : letI := A32.byteOffsets; Runnable o s.whole (Events.external_call o.cfg Events.syscalls) size) :
+    letI := @Upper.syscalls ⟨o.cfg⟩
+    BackwardSimulation (semantics s.whole) (machine o p r start) := by
+  letI := @Upper.syscalls ⟨o.cfg⟩
+  obtain ⟨hp,hr⟩ := image_ok h
+  have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => Conf.cfg.big_endian = false → Agree Events.syscalls →
+      A32.Surroundings Events.syscalls size p r.fixed r.address (A32.closed r) start → ExpandedC.compileWith oracle t = .ok p →
+      (letI := A32.byteOffsets; ExpandedC.Runnable oracle (Events.external_call Conf.cfg Events.syscalls) t size) →
+      BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) start p))
+    fun _ _ little A around h enough => A32.compile_backward little A Events.syscalls_ok h enough around
+  exact this (place_ok hr).1 (@Upper.syscalls_agree ⟨o.cfg⟩) (place_surroundings hr launch _) (checked_ok (show checked _ _ = _ from hp)) enough
+
+/-- A C program that never goes wrong, in no evaluation order, has only its
+    own behaviours on the machine. -/
+theorem image_safe (h : image o size true s = .ok (p,r)) (launch : A32.Launch r size start) {b : ProgramBehavior}
+    (safe : letI := @Upper.syscalls ⟨o.cfg⟩; ∀ b, ProgramBehaves (semantics s.whole) b → not_wrong b)
+    (run : ProgramBehaves (machine o p r start) b) :
+    letI := @Upper.syscalls ⟨o.cfg⟩
+    ProgramBehaves (semantics s.whole) b :=
+  letI := @Upper.syscalls ⟨o.cfg⟩
+  backward_simulation_same_safe_behavior (image_correct h launch) safe run
+
+end LCC.ARM.Pipeline
