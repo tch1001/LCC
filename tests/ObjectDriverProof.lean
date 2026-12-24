@@ -72,8 +72,11 @@ def refused (src : String) (flags : LCC.Clflags := {}) : Bool :=
   | none => false
 
 -- Outside of the semantics. The same tree has the same meaning, here none.
-#guard checkedOnly "volatile int v; int main(void){v=1; return v;}"
 #guard checkedOnly "extern int g(int); int main(void){return g(1);}"
+-- A volatile object is ordinary memory, unless it is a global of the unit.
+#guard preserved "int f(volatile int *p){*p+=1; return *p;} int main(void){volatile int x=4; typedef volatile unsigned u; u a[2]={1,2}; return f(&x)*10+a[1];}"
+#guard refused "volatile int v; int main(void){v=1; return v;}"
+#guard refused "typedef volatile int t[2]; static t v; int main(void){return v[0];}"
 -- Outside of the check: bit-fields, compound literals, variable arguments, debug calls.
 #guard refused "struct B{int x:3; int y:5;}; int main(void){struct B b={1,2}; return b.x+b.y;}"
 #guard refused "int f(int *p){return p[1];} int main(void){int x=1; {int y=2; x+=y;} return f((int[]){x,2});}"

@@ -445,6 +445,7 @@ structure NamesRel (σ : Ident → Ident) (a b : String → Ident) (N N' : Names
   tag : ∀ n, N'.tag n = σ (N.tag n)
   types : ∀ n, N'.types.lookup n = (N.types.lookup n).map (Alias.recolor σ)
   zeros : ∀ n, N'.zeros.lookup n = N.zeros.lookup n
+  volatiles : N'.volatiles = N.volatiles
 
 section
 variable {N N' : Names} (hr : Recoloring σ a b) (hN : NamesRel σ a b N N')
@@ -498,6 +499,11 @@ theorem NamesRel.const : ∀ t : C.typ, N'.const t = N.const t
   | .TNamed id x => by
       simp only [Names.const, hN.types]
       cases N.types.lookup id.stamp <;> rfl
+  | .TInt .. | .TFloat .. | .TPtr .. | .TStruct .. | .TUnion .. | .TEnum .. | .TVoid _ | .TFun .. => rfl
+
+theorem NamesRel.volatile : ∀ t : C.typ, N'.volatile t = N.volatile t
+  | .TArray t n x => by simp only [Names.volatile, NamesRel.volatile t]
+  | .TNamed id x => by simp only [Names.volatile, hN.volatiles]
   | .TInt .. | .TFloat .. | .TPtr .. | .TStruct .. | .TUnion .. | .TEnum .. | .TVoid _ | .TFun .. => rfl
 
 theorem NamesRel.zero : ∀ t : C.typ, N'.zero t = N.zero t
@@ -630,7 +636,8 @@ theorem NamesRel.add (g : C.globdecl) : OptRel (NamesRel σ a b) (N.add g) (N'.a
       cases N.type t with
       | none => exact .none
       | some u =>
-        refine .some ⟨hN.comps, hN.tag, fun n => ?_, hN.zeros⟩
+        refine .some ⟨hN.comps, hN.tag, fun n => ?_, hN.zeros, by
+          simp only [hN.volatile, hN.volatiles]⟩
         simp only [List.lookup_cons, hN.unroll, hN.const, hN.zero]
         split
         · rfl
@@ -655,9 +662,15 @@ theorem NamesRel.add (g : C.globdecl) : OptRel (NamesRel σ a b) (N.add g) (N'.a
             · rw [h₁, h₂]
               exact .none
             · rw [h₁, h₂]
-              refine .some ⟨⟨h, hN.comps.left, hN.comps.right⟩, hN.tag, hN.types, fun n => ?_⟩
+              refine .some ⟨⟨h, hN.comps.left, hN.comps.right⟩, hN.tag, hN.types, fun n => ?_, hN.volatiles⟩
               simp only [List.lookup_cons, hN.zeroFields, hN.zeros]
-  | Gdecl | Gfundef | Gcompositedecl | Genumdef | Gpragma => exact .some hN
+  | Gdecl d =>
+      obtain ⟨sto, id, t, i⟩ := d
+      simp only [Names.add, hN.volatile]
+      split
+      · exact .none
+      · exact .some hN
+  | Gfundef | Gcompositedecl | Genumdef | Gpragma => exact .some hN
 
 include hr in
 theorem NamesRel.names : ∀ (p : C.program) {N N' : Names}, NamesRel σ a b N N' →
