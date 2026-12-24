@@ -36,6 +36,7 @@ import LCC.AArch64.ExpandOverflow
 import LCC.AArch64.MachineCompiler
 import LCC.AArch64.Executable
 import LCC.AArch64.Overflow
+import LCC.AArch64.SafeEnding
 import LCC.AArch64.ExecutableUnits
 import LCC.AArch64.ExpandedLink
 import LCC.AArch64.Complements

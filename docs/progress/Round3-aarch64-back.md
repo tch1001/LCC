@@ -137,6 +137,8 @@ with CompCert's passes from C:
   the ELF file. `units_correct` and `units_overflow` are the theorems above for the C program that is the link of the units in the
   sense of CompCert (`link_list`), without another premise. No assembly text or object file is in between. CompCert's notion of linking is narrower than
   a linker's: `extern T a[];` and `T a[3]` have different types and do not link, nor do structures with the same tag and other members.
+- `SafeEnding.lean`: a program without undefined behavior in CompCert's semantics, where `exit` returns, has none in the semantics where
+  `exit` ends the program (`csem_safe`). So `executable_defined` and `overflow_defined` have the usual premise.
 - `Integration/SourceExecutable.lean` (lane `aarch64-front`, on top of this) starts from the raw source text:
   `compileExecutable_correct` gives the bytes that the process writes and its status. `Integration/SourceOverflow.lean`:
   `translateAny_correct` is the same for any stack and any program that ends, recursive or not, without a premise about the
