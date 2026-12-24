@@ -41,3 +41,10 @@ root = "AArch64Main"
 name = "aarch64-run"
 srcDir = "tests"
 root = "AArch64C"
+
+# Test driver (tests/aarch64-source.sh): the functions of the theorems from
+# the raw C text to expanded AArch64 assembly.
+[[lean_exe]]
+name = "aarch64-source"
+srcDir = "tests"
+root = "AArch64Source"

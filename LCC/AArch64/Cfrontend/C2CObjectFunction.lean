@@ -178,6 +178,8 @@ structure Linked (T : Table) (ge : genv) (Λ' : Layout) (code' : Block → Optio
   literal : ∀ {c a b}, T.literal c = some a → Λ'.literal c = some b →
     Genv.find_symbol ge.genv_genv a = some b
   code : ∀ {b c}, code' b = some c → Found T ge b c
+  variant : ∀ {i us x}, T.variant i us = some x → Imports T.names Λ' code'
+    (fun b => Genv.find_symbol ge.genv_genv x.atom = some b) i us x.fn
 
 variable {T : Table} {ge : genv} {Λ Λ' : Layout} {code code' : Block → Option Callee}
 
@@ -196,6 +198,14 @@ structure Agrees [ExternalCalls] (X : Model) : Prop where
   calls : ∀ {name : String} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log},
     X name sg vs m = some (v, m', Z) → ∀ (ge : Senv.T) (t : Trace) (v₁ : Val) (m₁ : Mem),
       external_call (.EF_external name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m'
+
+/-- The imports of a table for calls with arguments beyond the parameters
+    ask for a model that does not look at declared types. -/
+def Suits (T : Table) (X : Model) : Prop := T.variants = [] ∨ Plain X
+
+theorem Suits.plain {T : Table} {X : Model} (h : Suits T X) {i : Nat} {us : List Ctypes.type} {x : Variant}
+    (hx : T.variant i us = some x) : Plain X :=
+  h.resolve_left fun h => by rw [Table.variant, h] at hx; contradiction
 
 theorem Agrees.none [ExternalCalls] : Agrees Model.none :=
   ⟨.none, fun _ _ _ _ _ _ _ h => (by cases h), fun h => (by cases h)⟩
@@ -226,7 +236,7 @@ theorem entry_refl {xs : Vars} {N : Names} : ListForall2 EntryRel
 variable [ExternalCalls] {X : Model} {r : Int32 × Trace} {n : Nat} {w : World} {f : C.fundef} {f' : function}
 
 /-- An activation whose calls have their typed results. -/
-theorem activation (hX : Agrees X) (L : Linked T ge Λ' code') (hcalls : Calls ge r X T.names Λ' code' n)
+theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') (hcalls : Calls ge r X T.names Λ' code' n)
     (hg : Global Λ' code' w Λ code) (hf : trFun T f = some f') {vs vs' : List Val}
     (hvs : ListRel w vs vs') {v : Val} {m₁ : Mem} {Z : Log}
     (hr : runFun T.names Λ (callWith X T.names Λ code n) n f vs w.left = some (v, m₁, Z)) {k : cont}
@@ -301,7 +311,7 @@ theorem activation (hX : Agrees X) (L : Linked T ge Λ' code') (hcalls : Calls g
   let A : Act := ⟨X, T.scope (xs ++ ys), Λ', code', n, ⟨T.names, Λ, callWith X T.names Λ code n, E⟩,
     ⟨T.names, Λ', callWith X T.names Λ' code' n, E'⟩, ge, e, f', f'.fn_return, r, u₂⟩
   have ok : A.Ok := by
-    refine ⟨⟨rfl, L.env.symm, L.flat, hX.natural, hX.local_, ?_, ?_, hcalls⟩, ⟨⟨rfl, hg.layout.mono hw₂,
+    refine ⟨⟨rfl, L.env.symm, L.flat, hX.natural, hX.local_, ?_, ?_, hcalls, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
       (call_rel hX.natural L.flat hg n).mono hw₂, hE₂⟩, code, hg.mono hw₂, rfl⟩, rfl, L.atom, ?_⟩
     · intro id t a b ha hb
       simp only [A, Table.scope] at ha
@@ -323,6 +333,22 @@ theorem activation (hX : Agrees X) (L : Linked T ge Λ' code') (hcalls : Calls g
       obtain ⟨d, hd, ha⟩ := Option.bind_eq_some_iff.mp ha
       obtain ⟨rfl, hn⟩ := visible_inv ha
       exact .inr ⟨(hout _ hn).trans (PTree.gempty ..), L.literal hd hb⟩
+    · intro id us a t ha
+      simp only [A, Table.scope] at ha
+      rcases Holds.lookup hhold id.stamp with ⟨h₁, h₂⟩ | ⟨a', t', b', n', h₁, h₂, h₃⟩
+      · rw [h₁] at ha
+        obtain ⟨x, hx, ha⟩ := Option.bind_eq_some_iff.mp ha
+        obtain ⟨c, hc, ha⟩ := Option.bind_eq_some_iff.mp ha
+        cases ha
+        obtain ⟨rfl, hn⟩ := visible_inv hc
+        refine ⟨hP.plain hx, fun hb => ?_, fun b hb => ?_⟩
+        · simp only [A, Ctx.find] at hb
+          rwa [h₂] at hb
+        · obtain ⟨name, t, ts, r, cc, cc', j, t', b', h₃, h₄, h₅, h₆, h₇, h₈, h₉⟩ := L.variant hx b hb
+          exact ⟨name, t, ts, r, cc, cc', j, t', b', h₃, h₄, h₅, h₆, h₇, h₈,
+            .inr ⟨(hout _ hn).trans (PTree.gempty ..), h₉⟩⟩
+      · rw [h₁] at ha
+        contradiction
     · intro z hz
       obtain ⟨m, hm⟩ : ∃ m, Mem.free_list z.right (E'.map whole) = some m := by
         have hz' := SlotsRel.mono hz hE₂
@@ -384,7 +410,7 @@ theorem activation (hX : Agrees X) (L : Linked T ge Λ' code') (hcalls : Calls g
       exact ⟨rfl, rfl⟩
 
 /-- Calls of any depth have their typed results. -/
-theorem Linked.calls (hX : Agrees X) (L : Linked T ge Λ' code') : ∀ n, Calls ge r X T.names Λ' code' n
+theorem Linked.calls (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') : ∀ n, Calls ge r X T.names Λ' code' n
   | 0 => fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => by simp only [callWith] at h; contradiction
   | n+1 => by
       intro w Λ code b b' t vs vs' v m₁ Z hg hb hvs h
@@ -398,7 +424,7 @@ theorem Linked.calls (hX : Agrees X) (L : Linked T ge Λ' code') : ∀ n, Calls 
         obtain ⟨_, ht, h⟩ := Option.bind_eq_some_iff.mp h
         have ht : funType T.names f = some t := by simpa [guard] using ht
         refine ⟨.Internal f', ?_, Option.some.inj ((trFun_type htr).symm.trans ht), fun k O hk next =>
-          activation hX L (L.calls hX n) hg htr hvs h hk next⟩
+          activation hX hP L (L.calls hX hP n) hg htr hvs h hk next⟩
         simpa [Genv.find_funct] using hfd
       | external ht' hfd =>
         rename_i name u ts t' cc

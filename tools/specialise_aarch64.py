@@ -511,11 +511,12 @@ TYPED = """TransformDriverProof CallDriverProof
     ObjectTypes ObjectSemantics ObjectSim ObjectRun ObjectFlat ObjectCall ObjectSame ObjectProgram
     ObjectStart ObjectTransform ObjectDriverProof ObjectLocal ObjectLocalRun ObjectMove
     ObjectAtoms ObjectAtomsRun ObjectLink ObjectLinkProof ObjectLinkAtoms ObjectModel
-    ObjectConsole
+    ObjectConsole ObjectBuiltin
     ElabScalarTypes ElabScalarSemantics ElabScalarCheck ElabScalarExprProof ElabScalarStmtProof
     ElabScalarMonotone ElabScalarProof
     ElabObjectTypes ElabObjectSemantics ElabObjectRun ElabObjectUnit ElabObjectCheck
-    ElabObjectExprProof ElabObjectInitProof ElabObjectStmtProof ElabObjectFunProof""".split()
+    ElabObjectExprProof ElabObjectInitProof ElabObjectStmtProof ElabObjectFunProof
+    ElabObjectProof ElabObjectMonotone ElabObjectComplete""".split()
 C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2CDirect
     C2CDirectStmt C2CDirectProgram C2CLocalExpr C2CLocalStore C2CLocalUpdate C2CLocalCore
     C2CLocalArm C2CLocalSwitch C2CLocalStmt C2CLocalAlloc C2CLocalNames C2CPrototype
@@ -606,6 +607,7 @@ MODULES["Integration/Capture"] = source_proof("Driver/Integration/Capture", edit
      "  { flags := opts.flags, diagnostics := opts.diagnostics }\n\n", ""),
     ("(frontend opts)", "opts", None), ("Pipeline.Options", "Options", None)])
 IMPORTS["LCC.Driver.Integration.Capture"] = "import LCC.AArch64.Integration.Capture"
+MODULES["Integration/ObjectLanguage"] = source_proof("Driver/Integration/ObjectLanguage")
 MODULES["Integration/SourceInput"] = source_proof("Driver/Integration/SourceInput", edits=[
     ("Pipeline.Options", "FrontendHook.Options", None)])
 # The termination proofs apply these lemmas without the ABI.

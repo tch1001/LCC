@@ -18,22 +18,35 @@ namespace LCC.AArch64.Cparser.CSemantics.Objects
 open LCC.Mem (Renaming perm valid_block)
 open Scalars (Fits Target holds asBlock)
 
+theorem bind_congr {α β : Type} {x : Option α} {f g : α → Option β} (h : ∀ a, f a = g a) :
+    x.bind f = x.bind g := by cases x with | none => rfl | some a => exact h a
+
 /-! ## The check -/
 
-/-- `g` is `f` with all objects in the header, up to names, typedefs,
+/-- The local objects of two functions correspond by position. -/
+def paired (f g : C.fundef) : Stamps :=
+  ((frame f ++ nested f.fd_body).map (·.1.stamp)).zip ((frame g).map (·.1.stamp))
+
+def extents (N : Names) (ps : List (C.ident × C.typ)) : Option (List (Int × Bool)) :=
+  (sizes N true ps).map fun ds => ds.map (·.2)
+
+/-- `g` is `f` with all objects in the header, up to names, stamps, typedefs,
     nesting and the grouping of switch cases. -/
 def validateFun (N N' : Names) (f g : C.fundef) : Bool :=
+  let ρ := paired f g
   header f && header g && sameType N N' f.fd_ret g.fd_ret &&
     (f.fd_params.map fun p => N.type p.2) == (g.fd_params.map fun p => N'.type p.2) &&
     (nested g.fd_body).isEmpty &&
-    sizes N true (frame f ++ nested f.fd_body) == sizes N' true (frame g) &&
-    sameList N N' (flat N f.fd_body) (flat N' g.fd_body)
+    extents N (frame f ++ nested f.fd_body) == extents N' (frame g) &&
+    decide ((frame f ++ nested f.fd_body).map (·.1.stamp)).Nodup &&
+    decide ((frame g).map (·.1.stamp)).Nodup &&
+    sameList N N' ρ (flat N f.fd_body) (flat N' g.fd_body)
 
 def sameInit (N N' : Names) (x y : C.exp) : Option C.init → Option C.init → Bool
   | none, none => true
   | some i, some j =>
       match steps N false x i, steps N' false y j with
-      | some es, some es' => sameArgs N N' es es'
+      | some es, some es' => sameArgs N N' [] es es'
       | _, _ => false
   | _, _ => false
 
@@ -137,9 +150,9 @@ theorem params_types : ∀ {ps qs : List (C.ident × C.typ)},
   | [], _ :: _, h | _ :: _, [], h => by simp at h
 
 include hK in
-theorem bindParams_types : ∀ {ps qs : List (C.ident × C.typ)},
+theorem bindParams_types {ν : Nat → Nat} : ∀ {ps qs : List (C.ident × C.typ)},
     (ps.map fun p => N.type p.2) = (qs.map fun p => N'.type p.2) →
-      ∀ E vs m, bindParams N' qs E vs m = bindParams N ps E vs m
+      ∀ E vs m, bindParams N' qs (E.map fun s => (ν s.1, s.2)) vs m = bindParams N ps E vs m
   | [], [], _, E, vs, m => by cases vs <;> simp [bindParams]
   | (_, t) :: ps, (_, u) :: qs, h, E, vs, m => by
       simp only [List.map_cons, List.cons.injEq] at h
@@ -148,37 +161,121 @@ theorem bindParams_types : ∀ {ps qs : List (C.ident × C.typ)},
       | cons e E =>
         cases vs with
         | nil => simp [bindParams]
-        | cons v vs => simp only [bindParams, bindParams_types h.2, h.1, hK]
+        | cons v vs => simp only [List.map_cons, bindParams, bindParams_types h.2, h.1, hK]
   | [], _ :: _, h, _, _, _ | _ :: _, [], h, _, _, _ => by simp at h
 
 variable {Λ : Layout} {φ : Oracle} {n : Nat} {f g : C.fundef}
+
+theorem sizes_stamps {live : Bool} : ∀ {ps : List (C.ident × C.typ)} {ds},
+    sizes N live ps = some ds → ds.map (·.1) = ps.map (·.1.stamp)
+  | [], ds, h => by cases h; rfl
+  | p :: ps, ds, h => by
+      simp only [sizes, List.mapM_cons] at h
+      obtain ⟨d, hd, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨ds', hs, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨t, _, hd⟩ := Option.bind_eq_some_iff.mp hd
+      cases h; cases hd
+      simp only [List.map_cons, List.cons.injEq, true_and]
+      exact sizes_stamps hs
+
+theorem mem_lookup : ∀ {ρ : Stamps}, (ρ.map (·.1)).Nodup → ∀ {i j}, (i, j) ∈ ρ → ρ.lookup i = some j
+  | (a, b) :: ρ, h, i, j, hm => by
+      rw [List.map_cons, List.nodup_cons] at h
+      rw [List.lookup_cons]
+      rcases List.mem_cons.mp hm with hi | hi
+      · cases hi; simp
+      · have : (i == a) = false := by
+          rw [beq_eq_false_iff_ne]
+          rintro rfl
+          exact h.1 (List.mem_map_of_mem (f := (·.1)) hi)
+        rw [this]
+        exact mem_lookup h.2 hi
+
+/-- Lists that differ in the stamps differ by the correspondence of the stamps. -/
+theorem others {α : Type} {ρ : Stamps} (hρ : (ρ.map (·.1)).Nodup) : ∀ {xs ys : List (Nat × α)},
+    xs.map (·.2) = ys.map (·.2) → (∀ p ∈ (xs.map (·.1)).zip (ys.map (·.1)), p ∈ ρ) →
+      ys = xs.map fun s => (other ρ s.1, s.2)
+  | [], [], _, _ => rfl
+  | (i, a) :: xs, (j, b) :: ys, h, hp => by
+      simp only [List.map_cons, List.cons.injEq] at h
+      simp only [List.map_cons, List.zip_cons_cons, List.mem_cons, forall_eq_or_imp] at hp
+      obtain ⟨rfl, h⟩ := h
+      rw [List.map_cons, ← others hρ h hp.2]
+      simp only [other, mem_lookup hρ hp.1, Option.getD_some]
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp at h
+
+theorem allocate_others (ν : Nat → Nat) : ∀ (ds : List (Nat × Int × Bool)) (m : Mem),
+    allocate (ds.map fun s => (ν s.1, s.2)) m =
+      ((allocate ds m).1.map fun s => (ν s.1, s.2), (allocate ds m).2)
+  | [], _ => rfl
+  | (i, n, live) :: ds, m => by
+      simp only [List.map_cons, allocate, allocate_others ν ds]
+
+theorem allocate_stamps : ∀ (ds : List (Nat × Int × Bool)) (m : Mem),
+    (allocate ds m).1.map (·.1) = ds.map (·.1)
+  | [], _ => rfl
+  | (i, n, live) :: ds, m => by simp only [List.map_cons, allocate, allocate_stamps ds]
 
 include hK in
 /-- The passes change nothing that a run of the lowered function sees. -/
 theorem validateFun_run (h : validateFun N N' f g) (vs : List Val) (m : Mem) :
     runFun N' Λ φ n g vs m = runFun N Λ φ n (lower N f) vs m := by
-  simp only [validateFun, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨hf, hg⟩, hr⟩, hp⟩, hn⟩, hs⟩, hb⟩ := h
+  simp only [validateFun, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hf, hg⟩, hr⟩, hp⟩, hn⟩, hs⟩, hd⟩, hd'⟩, hb⟩ := h
   rw [← runFun_lower hn]
-  have hbody := sameList_alike hK hb
-  have hrun : ∀ E R m, run ⟨N', Λ, φ, E⟩ R n m (asBlock (flat N' g.fd_body)) =
-      run ⟨N, Λ, φ, E⟩ R n m (asBlock (flat N f.fd_body)) := by
-    intro E R m
-    rw [run_flat_block, run_flat_block]
-    exact hbody.run ⟨N, Λ, φ, E⟩ R n m rfl
-  have hres : ∀ E R, (fun l m => resume ⟨N', Λ, φ, E⟩ R n (.label l) m (asBlock (flat N' g.fd_body))) =
-      fun l m => resume ⟨N, Λ, φ, E⟩ R n (.label l) m (asBlock (flat N f.fd_body)) := by
-    intro E R; funext l m
-    rw [resume_flat_block, resume_flat_block]
-    exact hbody.resume ⟨N, Λ, φ, E⟩ R n _ m rfl
+  -- Both functions have the same number of objects.
   simp only [runFun, lower_header, lower_frame, lower_nested, hn, List.append_nil, hg, hf]
-  rw [hs]
-  simp only [lower, sameType_eq hr, bindParams_types hK hp, hrun, hres]
-  rfl
+  simp only [lower, sameType_eq hr]
+  refine bind_congr fun _ => bind_congr fun R => ?_
+  simp only [extents] at hs
+  cases h₁ : sizes N true (frame f ++ nested f.fd_body) with
+  | none =>
+    rw [h₁] at hs
+    cases h₂ : sizes N' true (frame g) with
+    | none => rfl
+    | some => rw [h₂] at hs; contradiction
+  | some ds =>
+    rw [h₁] at hs
+    cases h₂ : sizes N' true (frame g) with
+    | none => rw [h₂] at hs; contradiction
+    | some ds' =>
+      rw [h₂] at hs
+      simp only [Option.map_some, Option.some.injEq] at hs
+      have k₁ := sizes_stamps h₁
+      have k₂ := sizes_stamps h₂
+      have hlen : (ds.map (·.1)).length = (ds'.map (·.1)).length := by
+        simpa using congrArg List.length hs
+      have hρ : paired f g = (ds.map (·.1)).zip (ds'.map (·.1)) := by rw [k₁, k₂]; rfl
+      have hl : (paired f g).map (·.1) = ds.map (·.1) := by
+        rw [hρ]; exact List.map_fst_zip (Nat.le_of_eq hlen)
+      have hl' : (paired f g).map (·.2) = ds'.map (·.1) := by
+        rw [hρ]; exact List.map_snd_zip (Nat.le_of_eq hlen.symm)
+      have hbody := sameList_alike hK (by rw [hl', k₂]; exact hd') hb
+      have he : ds' = ds.map fun s => (other (paired f g) s.1, s.2) :=
+        others (by rw [hl, k₁]; exact hd) hs fun p hp => by rw [hρ]; exact hp
+      have hnil : ∀ N : Names, sizes N false [] = some [] := fun _ => rfl
+      simp only [hnil, Option.bind_eq_bind, Option.bind_some, List.append_nil, he, allocate_others,
+        bindParams_types hK hp, List.length_map]
+      refine bind_congr fun m₂ => ?_
+      have hΓ : Ctx.Fits ⟨N, Λ, φ, (allocate ds m).1⟩ N (paired f g) :=
+        ⟨rfl, by rw [hl]; exact allocate_stamps ds m⟩
+      have hrun : run ⟨N', Λ, φ, (allocate ds m).1.map fun s => (other (paired f g) s.1, s.2)⟩ R n m₂
+          (asBlock (flat N' g.fd_body)) =
+          run ⟨N, Λ, φ, (allocate ds m).1⟩ R n m₂ (asBlock (flat N f.fd_body)) := by
+        rw [run_flat_block, run_flat_block]
+        exact hbody.run _ R n m₂ hΓ
+      have hres : (fun l m' => resume ⟨N', Λ, φ, (allocate ds m).1.map fun s =>
+            (other (paired f g) s.1, s.2)⟩ R n (.label l) m' (asBlock (flat N' g.fd_body))) =
+          fun l m' => resume ⟨N, Λ, φ, (allocate ds m).1⟩ R n (.label l) m' (asBlock (flat N f.fd_body)) := by
+        funext l m'
+        rw [resume_flat_block, resume_flat_block]
+        exact hbody.resume _ R n _ m' hΓ
+      simp only [hrun, hres, ← List.map_drop, ← List.map_take, List.map_map]
+      rfl
 
 theorem validateFun_type (h : validateFun N N' f g) : funType N' g = funType N f := by
   simp only [validateFun, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨_, hr⟩, hp⟩, _⟩, _⟩, _⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨_, hr⟩, hp⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := h
   simp only [funType, Names.type, params_types hp, sameType_eq hr, Bool.false_eq_true, if_false]
 
 /-! ## Objects with static storage -/
@@ -231,8 +328,8 @@ theorem setUp_same (Λ : Layout) {as bs : List Object} (h : validateObjects N N'
       · split at hi
         · rename_i hs hs'
           simp only [setUp, hs, hs', Option.bind_eq_bind, Option.bind_some]
-          have := perform_alike hK (Γ := ⟨N, Λ, fun _ _ _ _ => none, []⟩) rfl hi m
-          simp only [Ctx.renamed] at this
+          have := perform_alike hK (by simp) (Γ := ⟨N, Λ, fun _ _ _ _ => none, []⟩) ⟨rfl, rfl⟩ hi m
+          simp only [Ctx.renamed, List.map_nil] at this
           rw [this]
           simp only [ih]
         · contradiction

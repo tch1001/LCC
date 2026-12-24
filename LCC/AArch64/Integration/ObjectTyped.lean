@@ -56,6 +56,25 @@ theorem levels [ExternalCalls] {o : Pipeline.Options} {s : Pipeline.Source}
       (Pipeline.compile_refines rel before).exact defined csem⟩,
     fun rel => (Pipeline.expanded_refines rel compiled).exact defined csem⟩
 
+/-- The same up to the assembly before expansion, for programs whose stack
+    has no static bound or that use a builtin function without an expansion
+    proof. In the first case expansion is still correct for every stack that
+    is large enough. -/
+structure AsmLevels [ExternalCalls] (o : Pipeline.Options) (s : Pipeline.Source)
+    (beh : ProgramBehavior) (p : Asm.Program) : Prop where
+  csem : ∀ b, ProgramBehaves (Csem.semantics s.program) b ↔ b = beh
+  compiled : Pipeline.compile o s = .ok p
+  asm : ∀ rel b, ProgramBehaves (Asm.semantics o.abi rel p) b ↔ b = beh
+  expanded : ∀ {N q}, Pipeline.unbounded o s = .ok q → N % 16 = 0 → 0 ≤ N → N ≤ POfs.max_unsigned →
+    Pipeline.FitsStack o s N → ∀ rel b, ProgramBehaves (Expanded.semantics o.abi rel N q) b ↔ b = beh
+
+theorem asmLevels [ExternalCalls] {o : Pipeline.Options} {s : Pipeline.Source}
+    (defined : not_wrong beh) (csem : ∀ b, ProgramBehaves (Csem.semantics s.program) b ↔ b = beh)
+    (compiled : Pipeline.compile o s = .ok q) : AsmLevels o s beh q :=
+  ⟨csem, compiled, fun rel => (Pipeline.compile_refines rel compiled).exact defined csem,
+    fun h al pos small fits rel =>
+      (Pipeline.unbounded_refines rel h al pos small fits).exact defined csem⟩
+
 /-! ## From Elab to Csem -/
 
 /-- Compare the driver's actual transformation stages with the unit from
@@ -98,6 +117,21 @@ theorem compileChecked_iff {conversion : Bool} :
   cases Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N <;>
     simp [Except.toOption, and_assoc]
 
+/-- The compiler up to the assembly before expansion, with the same checks. -/
+def compileAsm (opts : Options) (argv : List String) (name : String) (c : Capture) :
+    Option Asm.Program :=
+  if objectPasses opts name c && linkedUnit c.tr.c2cState c.tr.cAst c.tr.csyntax then
+    (Pipeline.compile (pipeline opts argv) (Pipeline.source c.tr)).toOption
+  else none
+
+theorem compileAsm_iff :
+    compileAsm opts argv name c = some q ↔
+      objectPasses opts name c ∧ linkedUnit c.tr.c2cState c.tr.cAst c.tr.csyntax ∧
+      Pipeline.compile (pipeline opts argv) (Pipeline.source c.tr) = .ok q := by
+  unfold compileAsm
+  cases Pipeline.compile (pipeline opts argv) (Pipeline.source c.tr) <;>
+    simp [Except.toOption, and_assoc]
+
 /-- The compiler with all static checks from Elab to the printed program.
     They evaluate the initializers of the unit, but no function. -/
 def compileObjects (opts : Options) (argv : List String) (name : String) (c : Capture) (N : Int) :
@@ -127,6 +161,13 @@ theorem compileLinked_levels (h : Execution opts name text c) {X : Objects.Model
     Levels (pipeline opts argv) (Pipeline.source c.tr) N (.Terminates t r) q := by
   obtain ⟨passes, conversion, compiled⟩ := compileChecked_iff.mp compiled
   exact levels trivial
+    (linkedUnit_behaviors conversion hX (h.object_linked passes hX.natural run)) compiled
+
+theorem compileAsm_levels (h : Execution opts name text c) {X : Objects.Model} (hX : Agrees X)
+    (run : Objects.Behaves X c.typed t r) (compiled : compileAsm opts argv name c = some q) :
+    AsmLevels (pipeline opts argv) (Pipeline.source c.tr) (.Terminates t r) q := by
+  obtain ⟨passes, conversion, compiled⟩ := compileAsm_iff.mp compiled
+  exact asmLevels trivial
     (linkedUnit_behaviors conversion hX (h.object_linked passes hX.natural run)) compiled
 
 end LCC.AArch64.Integration

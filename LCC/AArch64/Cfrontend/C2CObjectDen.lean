@@ -31,6 +31,9 @@ structure Serves (S : Site) (K : Scope) (Γ : Ctx) (good : Mem → Prop)
   literal : ∀ {c t a b}, K.literal c = some a → Γ.layout.literal c = some b → S.find a t b
   call : ∀ {b t vs m v m₁ Z}, Keeps S.base m → closed m vs → Γ.call b t vs m = some (v, m₁, Z) →
     Reach S m (fun σ σ' X W T => S.call b t vs σ v σ' X W T) m₁ Z
+  variant : ∀ {id : C.ident} {us a u t b vs m v m₁ Z}, K.variant id us = some (a, u) →
+    Γ.find id.stamp = some b → Γ.call b t vs m = some (v, m₁, Z) →
+    ∃ b' r cc, S.find a u b' ∧ u = .Tfunction us r cc ∧ Γ.call b' u vs m = some (v, m₁, Z)
 
 variable {S : Site} {good : Mem → Prop} {closed : Mem → List Val → Prop} {j : Val.Meminj} {K : Scope} {Γ : Ctx} {m m₁ : Mem} {Z : Log}
 
@@ -583,6 +586,65 @@ theorem further_none {t : Ctypes.type} {as : List C.exp} {us : List Ctypes.type}
     split at hu <;> cases hu <;> rfl
   · contradiction
 
+theorem mapM_eq {α β : Type} {f g : α → Option β} (h : ∀ x, f x = g x) :
+    ∀ l : List α, l.mapM f = l.mapM g
+  | [] => rfl
+  | x :: l => by simp only [List.mapM_cons, h x, mapM_eq h l]
+
+/-- The types that the typed evaluation gives to all arguments. -/
+theorem argTypes_further {ts us more : List Ctypes.type} {r : Ctypes.type} {cc : CallingConvention}
+    {as : List C.exp} (hN : K.names = Γ.names) (h : argTypes K.names (.Tfunction ts r cc) as = some us)
+    (hm : Γ.further (.Tfunction ts r cc) as = some more) : us = ts ++ more := by
+  unfold argTypes at h
+  unfold Ctx.further at hm
+  dsimp only [classify_fun] at h hm
+  split at h
+  · rename_i hv
+    rw [if_pos hv] at hm
+    obtain ⟨ws, hw, h⟩ := bind_inv h
+    cases h
+    rw [hN] at hw
+    have : ws = more := Option.some.inj (hw.symm.trans hm)
+    rw [this]
+  · contradiction
+
+/-- A call with arguments beyond the parameters. The import for these
+    types does what the declared function does. -/
+theorem wide_fine (T : Serves S K Γ good closed) (hk : Keeps S.base m) (hm : good m) {id : C.ident}
+    {ty : C.typ} {ts us more : List Ctypes.type} {r u ut : Ctypes.type} {cc : CallingConvention} {a : Ident}
+    {el : exprlist} {as : List C.exp} (hv : K.variant id us = some (a, u)) (hus : us = ts ++ more)
+    (hs : ∀ m ts, Keeps S.base m → good m → FineArgs S j m el ts (evalArgs Γ m as ts)) :
+    Fine S j m (.right (.Ecall (.Evalof (.Evar a u) u) el ut))
+      (evalCall Γ.names.toComposites Γ.call (.Tfunction ts r cc) (eval Γ m (.mk (.EVar id) ty))
+        fun m ts => evalArgs Γ m as (ts ++ more)) := by
+  intro i m' Z hr
+  obtain ⟨⟨v, m₁, X⟩, hv', hr⟩ := bind_inv hr
+  obtain ⟨⟨i, m₂, X'⟩, hi, hv'⟩ := bind_inv hv'
+  rw [eval] at hi
+  obtain ⟨b, hb, hi⟩ := bind_inv hi
+  cases hi
+  obtain ⟨⟨w, Y'⟩, hf, hv'⟩ := bind_inv hv'
+  cases hv'
+  cases hf
+  obtain ⟨_, hr⟩ := guard_inv hr
+  dsimp only [classify_fun] at hr
+  obtain ⟨⟨vs, m₂, Y⟩, hvs, hr⟩ := bind_inv hr
+  obtain ⟨hap, hr⟩ := guard_inv hr
+  obtain ⟨⟨w, m₃, Z⟩, hw, hr⟩ := bind_inv hr
+  cases hr
+  obtain ⟨b', r', cc', hfind, rfl, hw'⟩ := T.variant hv hb hw
+  rw [← hus] at hvs
+  have h₁ : Reach S m (fun σ σ' X W T => Den S j σ .RV
+      (.Evalof (.Evar a (.Tfunction us r' cc')) (.Tfunction us r' cc')) (.Vptr b' POfs.zero) σ' X W T) m [] :=
+    .idle hk fun σ => by
+      have := Den.fetch (S := S) (j := j) (σ := σ) (.name hfind) rfl (.reference rfl)
+      rwa [join_no] at this
+  have h₂ := hs _ _ hk hm _ _ _ hvs
+  refine ⟨_, rfl, ((h₁.both (Proper.den T.local_ .RV _ _) (Proper.args T.local_ _ _ _) hk h₂ hap).seq
+    (T.call h₂.keeps (T.args hm hvs).2 hw') ?_).settle⟩
+  rintro σ _ σ₂ _ _ C D _ _ ⟨σa, σb, A, B, A', B', T, U, ha, hb, hd, rfl, rfl, rfl, rfl⟩ hG hd'
+  exact .call ha rfl hb hd hG hd'
+
 /-! ## Expressions -/
 
 mutual
@@ -736,7 +798,7 @@ theorem tr_fine (T : Serves S K Γ good closed) : ∀ (e : C.exp) (x : Side), tr
     | ECall f args =>
       rw [tr] at hx
       obtain ⟨y, hy, hx⟩ := bind_inv hx
-      obtain ⟨hexact, hx⟩ := guard_inv hx
+      obtain ⟨g, hg, hx⟩ := bind_inv hx
       obtain ⟨el, hel, hx⟩ := bind_inv hx
       obtain ⟨t, _, hx⟩ := bind_inv hx
       cases hx
@@ -746,7 +808,22 @@ theorem tr_fine (T : Serves S K Γ good closed) : ∀ (e : C.exp) (x : Side), tr
       obtain ⟨s, hs, hr⟩ := bind_inv hr
       obtain ⟨us, hus, hr⟩ := bind_inv hr
       rw [Ctx.type, ← hT] at hs
-      rw [Option.some.inj ((tr_type hy).symm.trans hs)] at hexact
+      have hys := Option.some.inj ((tr_type hy).symm.trans hs)
+      unfold trCallee at hg
+      split at hg
+      case isFalse =>
+        split at hg <;> try contradiction
+        rename_i id fty
+        obtain ⟨ws, hws, hg⟩ := bind_inv hg
+        obtain ⟨⟨a, u⟩, ha, hg⟩ := bind_inv hg
+        cases hg
+        rw [hys] at hws
+        cases s <;> try contradiction
+        exact wide_fine T hk hm ha (argTypes_further hT hws hus)
+          (fun m ts hk hm => tr_args T args el hel m ts hk hm) _ _ _ hr
+      rename_i hexact
+      cases hg
+      rw [hys] at hexact
       obtain rfl := further_none hexact hus
       simp only [List.append_nil] at hr
       exact call_fine T.local_ hk T.call (tr_fine T f y hy m hk hm)

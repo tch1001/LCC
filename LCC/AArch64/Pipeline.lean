@@ -76,6 +76,14 @@ def withOracles {T : Type} (o : Options) (s : Source)
 def compile (o : Options) (s : Source) : Except String Asm.Program :=
   withOracles o s Compiler.transf_c_program
 
+/-- Bytes of stack that the program needs at most, a multiple of 16. The
+    result is 0 if the call graph gives no bound. -/
+def stackSize (o : Options) (s : Source) : Except String Int := do
+  let linear ← withOracles o s Compiler.lower
+  match Stacking.transf_program (abi := ⟨o.abi⟩) linear with
+  | .ok p => .ok (((PTree.get p.prog_main (Expand.stackNeed o.abi p)).getD 0 + 15) / 16 * 16)
+  | .error m => .error (message s.atoms m)
+
 def printer (o : Options) (s : Source) : TargetPrinter.Target where
   abi := o.abi
   cfg :=

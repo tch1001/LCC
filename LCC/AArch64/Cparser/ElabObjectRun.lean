@@ -46,7 +46,7 @@ inductive Lifetime where
 structure Local where
   index : Nat
   type : Ty
-  const : Bool
+  quals : Quals
   life : Lifetime
   init : init_expression
   scope : Scope
@@ -56,7 +56,9 @@ def Local.static (l : Local) : Bool := match l.life with | .automatic => false |
 def isBare : init_expression → Bool | .NO_INIT => true | _ => false
 
 /-- The names of a group, which are in scope from their declarators on. A
-    function or an extern object declared here is one of the unit. -/
+    function or an extern object declared here is one of the unit. The value
+    of a volatile object with static storage is up to the environment, so
+    there is no such object here. -/
 def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Scope × List Local)
   | [] => some (ρ, [])
   | .Init_name (.Name x d as _) i :: ns => do
@@ -73,6 +75,7 @@ def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Sco
       else
         guard (Ctypes.complete_type ρ.env t)
         let static := s.storage = .static
+        guard (!(static && c.volatile))
         let r := if static then .symbol (.block ρ.owner ρ.next) else .slot ρ.next
         let σ := (ρ.enter x (.object t r)).past 1
         let (τ, ls) ← introduceNames s σ ns
@@ -86,7 +89,7 @@ def introduce (ρ : Scope) : definition → Option (Scope × List Local)
       guard (!s.inline)
       let (τ, ls) ← introduceNames s σ ns
       return ({ τ with next := ρ.next + width (.DECDEF (ss, ns) l) },
-        ds.map (fun d => ⟨ρ.next, .Tvoid, false, .tag d, .NO_INIT, ρ⟩) ++ ls)
+        ds.map (fun d => ⟨ρ.next, .Tvoid, {}, .tag d, .NO_INIT, ρ⟩) ++ ls)
   | .STATIC_ASSERT e .. => do guard (asserted ρ e); return (ρ, [])
   | _ => none
 
