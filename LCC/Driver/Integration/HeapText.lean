@@ -1,5 +1,5 @@
 /-
-  From a raw source text with `malloc` to the expanded Asm. The checks are
+  From a raw source text with `malloc` and `free` to the expanded Asm. The checks are
   static, and the theorems hold for every library of external functions
   that read memory. `malloc` always succeeds in the source and in
   `Heap.semantics`, as in CompCert.
@@ -20,7 +20,7 @@ variable {L : Library} {opts : Pipeline.Options} {env : Preprocess.Env}
   {name source candidate : String} {t : Trace} {r : Int32}
   {c : Capture} {p' q' q : Asm.program} {temps : Bool}
 
-/-- All checks for a unit that can call `malloc`. The result has the program
+/-- All checks for a unit that can call `malloc` and `free`. The result has the program
     before the expansion, whose `marks` are the positions of small copies. -/
 def translateHeap (opts : Pipeline.Options) (env : Preprocess.Env) (name source candidate : String)
     (temps : Bool := false) : Option (Capture × Asm.program × Asm.program × Asm.program) := do
@@ -54,11 +54,11 @@ theorem translateHeapCode_inv {X : Model}
   obtain ⟨n, input⟩ := scan_input ((scan_congr (L := linked X temps) (L' := linked Model.none temps) rfl).trans h) run
   exact ⟨n, input, compiled⟩
 
-/-- **From raw text to expanded Asm, for programs with `malloc`.** If the text
+/-- **From raw text to expanded Asm, for programs with `malloc` and `free`.** If the text
     returns `r` with the events `t`, then this is the only behavior of the
     expanded code, on a stack of fixed size. -/
 theorem translateHeap_correct (h : translateHeap opts env name source candidate temps = some (c, p', q', q))
-    (hL : Honest L) (hP : Plain L.model) (run : Returns (linked (Cparser.CSemantics.Objects.allocator L.model) temps) env name source (r, t)) :
+    (hL : Honest L) (hP : Plain L.model) (run : Returns (linked (Cparser.CSemantics.Objects.heap L.model) temps) env name source (r, t)) :
     (∀ b, ProgramBehaves (Heap.semantics (meaning L) (marks p') q') b ↔ b = .Terminates t r) ∧
       ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q := by
   obtain ⟨n, input, compiled⟩ := translateHeap_inv h run
@@ -68,7 +68,7 @@ theorem translateHeap_correct (h : translateHeap opts env name source candidate 
 /-- **The same without a bound on the stack**: this is the only behavior, or
     the execution runs out of stack after a part of the events. -/
 theorem translateHeapCode_correct (h : translateHeapCode opts env name source candidate temps = some (c, p', q', q))
-    (hL : Honest L) (hP : Plain L.model) (run : Returns (linked (Cparser.CSemantics.Objects.allocator L.model) temps) env name source (r, t)) :
+    (hL : Honest L) (hP : Plain L.model) (run : Returns (linked (Cparser.CSemantics.Objects.heap L.model) temps) env name source (r, t)) :
     ((∀ b, ProgramBehaves (Heap.semantics (meaning L) (marks p') q') b ↔ b = .Terminates t r) ∨
         ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Heap.Overflows (meaning L) (marks p') q' t₁) ∧
       ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q := by

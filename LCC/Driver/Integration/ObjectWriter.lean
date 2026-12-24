@@ -1,7 +1,7 @@
 /-
   From a raw source text to the expanded Asm, for external functions that also
   write memory, such as `memcpy` and `strcpy`. The checks are those for
-  programs with `malloc`, which know nothing about the functions.
+  programs with `malloc` and `free`, which know nothing about the functions.
 
   `translateAsm` ends before the expansion of CompCert's pseudo instructions
   and has a theorem for every instance of `ExternalCalls`.
@@ -26,7 +26,7 @@ structure HonestModel (X : Model) : Prop where
 
 theorem agrees_writer (W : Writer) (hW : HonestModel W.model) : @Agrees W.calls W.model := by
   letI := W.calls
-  refine ⟨W.natural, W.local, rfl, fun {name sg _ _ _ _ _} h ge t v₁ m₁ => ?_⟩
+  refine ⟨W.natural, W.local, fun {name sg _ _ _ _ _} h ge t v₁ m₁ => ?_⟩
   have other : ¬ allocating name := fun hn => by
     rw [hW.memory _ _ _ _ hn] at h
     cases h
@@ -129,16 +129,16 @@ open AsmexpandProof.Static (marks)
 /-- **From raw text to expanded Asm, for all functions that read and write
     memory.** If the text returns `r` with the events `t`, then this is the
     only behavior of the expanded code, on a stack of fixed size. A call of
-    the function `name` does what `W` says. The unit can also call `malloc`. -/
+    the function `name` does what `W` says. The unit can also call `malloc` and `free`. -/
 theorem translateHeap_writer {q' q : Asm.program} {W : Writer}
     (h : translateHeap opts env name source candidate temps = some (c, p', q', q))
-    (hW : HonestModel W.model) (hP : Plain W.model) (run : Returns (linked (Cparser.CSemantics.Objects.allocator W.model) temps) env name source (r, t)) :
+    (hW : HonestModel W.model) (hP : Plain W.model) (run : Returns (linked (Cparser.CSemantics.Objects.heap W.model) temps) env name source (r, t)) :
     (∀ b, ProgramBehaves (Write.semantics (Open.change W) (marks p') q') b ↔ b = .Terminates t r) ∧
       ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q := by
   obtain ⟨n, input, compiled⟩ := translateHeap_inv h run
   letI := W.calls
   obtain ⟨quiet, p, hc, hs', hs, -, check⟩ := compileMarked_inv compiled
-  obtain ⟨hp, _, csem, _⟩ := compileWide_runs input.execution (AgreesAs.allocator (agrees_writer W hW)) (plain_allocator hP)
+  obtain ⟨hp, _, csem, _⟩ := compileWide_runs input.execution (AgreesAs.heap (agrees_writer W hW)) (plain_heap hP)
     (fun h => by cases h) (unitBehaves_iff.mpr ⟨n, input.typed⟩) hc
   obtain ⟨_, _, hp', _⟩ := compileWide_iff.mp hc
   exact ⟨write_expanded_behaviors quiet hp' check hs' csem, p, hp, hs⟩
@@ -147,14 +147,14 @@ theorem translateHeap_writer {q' q : Asm.program} {W : Writer}
     the execution runs out of stack after a part of the events. -/
 theorem translateHeapCode_writer {q' q : Asm.program} {W : Writer}
     (h : translateHeapCode opts env name source candidate temps = some (c, p', q', q))
-    (hW : HonestModel W.model) (hP : Plain W.model) (run : Returns (linked (Cparser.CSemantics.Objects.allocator W.model) temps) env name source (r, t)) :
+    (hW : HonestModel W.model) (hP : Plain W.model) (run : Returns (linked (Cparser.CSemantics.Objects.heap W.model) temps) env name source (r, t)) :
     ((∀ b, ProgramBehaves (Write.semantics (Open.change W) (marks p') q') b ↔ b = .Terminates t r) ∨
         ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Write.Overflows (Open.change W) (marks p') q' t₁) ∧
       ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q := by
   obtain ⟨n, input, compiled⟩ := translateHeapCode_inv h run
   letI := W.calls
   obtain ⟨quiet, p, hc, hs', hs, -, check⟩ := compileMarked_inv compiled
-  obtain ⟨hp, _, csem, _⟩ := compileWide_runs input.execution (AgreesAs.allocator (agrees_writer W hW)) (plain_allocator hP)
+  obtain ⟨hp, _, csem, _⟩ := compileWide_runs input.execution (AgreesAs.heap (agrees_writer W hW)) (plain_heap hP)
     (fun h => by cases h) (unitBehaves_iff.mpr ⟨n, input.typed⟩) hc
   obtain ⟨_, _, hp', _⟩ := compileWide_iff.mp hc
   exact ⟨write_expanded_or_overflows quiet hp' check hs' csem, p, hp, hs⟩
