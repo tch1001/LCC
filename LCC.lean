@@ -390,11 +390,17 @@ import LCC.Cparser.ObjectBuiltin
 import LCC.Cparser.ObjectTemp
 import LCC.Cparser.ObjectHide
 import LCC.Cparser.ObjectTempAtoms
+import LCC.Cparser.ObjectMoves
+import LCC.Cparser.ObjectOrder
+import LCC.Cparser.ObjectHoist
 import LCC.Cparser.ObjectPass
 import LCC.Cparser.ObjectTempSim
 import LCC.Cparser.ObjectTempMemory
 import LCC.Cparser.ObjectTempExpr
+import LCC.Cparser.ObjectTempLiteral
+import LCC.Cparser.ObjectTempPass
 import LCC.Cparser.ObjectTempStmt
+import LCC.Cparser.ObjectTempFrame
 import LCC.Cparser.ObjectTempCall
 import LCC.Cparser.ObjectTempProof
 import LCC.Cparser.ObjectTempDriver
