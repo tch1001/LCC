@@ -198,12 +198,9 @@ structure Kept (s s' : MState) : Prop where
   d : ∀ r c, mreg_of (.FR r) = some c → is_callee_save c = true → s'.d (dr r) = s.d (dr r)
   sp : s'.sp = s.sp
 
-theorem Regs.returned {sg : Signature} {v : Val} (h : Regs A rs s) (kept : Kept s s')
-    (res : sg.sig_res = .Xint ∨ sg.sig_res = .Xvoid) (hv : Rep A v (s'.x 0)) :
+theorem Regs.answered {sg : Signature} {v : Val} (h : Regs A rs s) (kept : Kept s s')
+    (loc : loc_external_result sg = .One (.IR .X0)) (hv : Rep A v (s'.x 0)) :
     Regs A (set_pair (loc_external_result sg) v (undef_caller_save_regs rs)) s' := by
-  have loc : loc_external_result sg = .One (.IR .X0) := by
-    rcases res with res | res <;>
-      simp [loc_external_result, loc_result, proj_sig_res, res, proj_xtype, map_rpair, preg_of]
   rw [loc]
   constructor
   · intro x
@@ -225,6 +222,13 @@ theorem Regs.returned {sg : Signature} {v : Val} (h : Regs A rs s) (kept : Kept 
     rw [kept.sp]
     exact h.sp
   · constructor <;> intro _ h <;> cases h
+
+theorem Regs.returned {sg : Signature} {v : Val} (h : Regs A rs s) (kept : Kept s s')
+    (res : sg.sig_res = .Xint ∨ sg.sig_res = .Xvoid) (hv : Rep A v (s'.x 0)) :
+    Regs A (set_pair (loc_external_result sg) v (undef_caller_save_regs rs)) s' := by
+  refine h.answered kept ?_ hv
+  rcases res with res | res <;>
+    simp [loc_external_result, loc_result, proj_sig_res, res, proj_xtype, map_rpair, preg_of]
 
 theorem Kept.answer (s : MState) (v : Val) : Kept s (answer s v) := by
   refine ⟨fun r c hc save => ?_, fun _ _ _ _ => rfl, rfl⟩

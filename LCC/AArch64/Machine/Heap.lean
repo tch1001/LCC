@@ -77,16 +77,46 @@ theorem World.widen (h : World A z img library ge mem) (fixed : ∀ x, z.fixed x
   · obtain ⟨hr, hx⟩ := h.literal dbl bits a ha
     exact ⟨hr, fun k hk => ⟨fixed _ (hx k hk).1 (.inl (hx k hk).2), readable _ (hx k hk).2⟩⟩
 
-/-- More blocks. -/
+/-- The same with a change outside of the code and the constants. -/
+theorem World.change (h : World A z img library ge mem) (fixed : ∀ x, z.fixed x → z.readable x ∨ z.executable x → z'.fixed x)
+    (readable : ∀ x, z.readable x → z'.readable x) (executable : ∀ x, z.executable x → z'.executable x)
+    (same : ∀ x, z.fixed x → z.readable x ∨ z.executable x → mem' x = mem x) : World A z' img library ge mem' := by
+  let y : Zones := ⟨z.readable, fun x => ¬ (z.fixed x ∧ (z.readable x ∨ z.executable x)), z.executable⟩
+  have hy : ∀ x, y.fixed x → z.fixed x ∧ (z.readable x ∨ z.executable x) := fun _ => Classical.not_not.mp
+  have h₁ : World A y img library ge mem := h.widen (fun _ f own => not_not_intro ⟨f, own⟩) (fun _ h => h) fun _ h => h
+  exact (h₁.congr (mem' := mem') fun x hx => same x (hy x hx).1 (hy x hx).2).widen (fun x hx own => fixed x (hy x hx).1 own) readable executable
+
+theorem Stub.widen {a : Address} {l : List Word} (h : Stub z mem a l) (fixed : ∀ x, z.fixed x → z.executable x → z'.fixed x)
+    (executable : ∀ x, z.executable x → z'.executable x) : Stub z' mem a l :=
+  ⟨h.word, h.place, fun k hk => fixed _ (h.fixed k hk) (h.runs k hk), fun k hk => executable _ (h.runs k hk)⟩
+
+/-- More blocks, and another number of bytes in use. -/
 theorem World.grow (clear : Clear z) {used' : Nat} (le : used ≤ used') (small : used' + 16 ≤ heapSize)
-    (h : World A (z.withHeap used) img library ge mem) : World A (z.withHeap used') img library ge mem := by
-  refine h.widen ?_ (fun _ h => h.imp_right fun h => ⟨h.1, by omega⟩) fun _ h => h
-  rintro x fixed own (w | ⟨h₁, h₂⟩)
-  · exact fixed (.inl w)
-  · rcases own with (r | r) | r
+    (h : World A (z.withHeap used) img library ge mem) (w : BitVec 64) :
+    World A (z.withHeap used') img library ge (writeBytes mem arena 8 w) := by
+  refine h.change ?_ (fun _ h => h.imp_right fun h => ⟨h.1, by omega⟩) (fun _ h => h) ?_
+  · rintro x fixed own (w | ⟨h₁, h₂⟩)
+    · exact fixed (.inl w)
+    · rcases own with (r | r) | r
+      · exact clear.readable _ r ⟨by omega, by omega⟩
+      · exact fixed (.inr r)
+      · exact clear.executable _ r ⟨by omega, by omega⟩
+  · intro x _ own
+    refine writeBytes_other _ _ _ _ _ fun k hk e => ?_
+    have := heap_size
+    have := arena_cell hk
+    rw [← e] at this
+    rcases own with (r | r) | r
     · exact clear.readable _ r ⟨by omega, by omega⟩
-    · exact fixed (.inr r)
+    · omega
     · exact clear.executable _ r ⟨by omega, by omega⟩
+
+/-- The code of the library in the whole arena. -/
+theorem Stub.arena (clear : Clear z) {a : Address} {l : List Word} (h : Stub (z.withHeap used) mem a l) : Stub z.withArena mem a l := by
+  refine h.widen (fun x fixed own => ?_) fun _ h => h
+  rintro (w | w)
+  · exact fixed (.inl w)
+  · exact clear.executable _ own w
 
 /-- The first rights are those without blocks. -/
 theorem World.empty (h : World A z img library ge mem) : World A (z.withHeap 0) img library ge mem :=
