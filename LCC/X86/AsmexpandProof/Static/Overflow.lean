@@ -28,6 +28,11 @@ end Open
 def Raw.Overflows (F : Open.Meaning) (H : Raw.Marks) (q : Asm.program) (t : Trace) : Prop :=
   ∃ s₀ s, start q = some s₀ ∧ Star (Raw.Step F H) (Genv.globalenv q) s₀ t s ∧ Open.Exhausted q s
 
+/-- The execution runs out of stack, or `free` gets a pointer which does not
+    come from `malloc`. -/
+def Raw.Stops (F : Open.Meaning) (H : Raw.Marks) (q : Asm.program) (t : Trace) : Prop :=
+  ∃ s₀ s, start q = some s₀ ∧ Star (Raw.Step F H) (Genv.globalenv q) s₀ t s ∧ (Open.Exhausted q s ∨ Open.Misused q s)
+
 theorem Raw.overflows_nowhere {F : Open.Meaning} {q : Asm.program} {t : Trace} :
     Raw.Overflows F Raw.nowhere q t ↔ Open.Overflows F q t := by
   have : Raw.Step F Raw.nowhere = Open.Step F := by
@@ -109,7 +114,8 @@ theorem star_run [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link 
     (reach : (mach p).Star s₀ t₀ s) (run : (mach p).Star s t s') {x : Asm.State} (match_ : Matches p H xp s x)
     (small : usage p s ≤ stackLimit) :
     (∃ x', Star (Raw.Step F H) (Genv.globalenv xp) x t x' ∧ Matches p H xp s' x' ∧ usage p s' ≤ stackLimit) ∨
-      ∃ t₁ t₂ x', Star (Raw.Step F H) (Genv.globalenv xp) x t₁ x' ∧ Open.Exhausted xp x' ∧ t = t₁ ++ t₂ := by
+      ∃ t₁ t₂ x', Star (Raw.Step F H) (Genv.globalenv xp) x t₁ x' ∧
+        (Open.Exhausted xp x' ∨ Frees p ∧ Open.Misused xp x') ∧ t = t₁ ++ t₂ := by
   change Star (Mach.Step returns) (Genv.globalenv p) s t s' at run
   induction run generalizing x t₀ with
   | refl => exact .inl ⟨x, .refl _, match_, small⟩
@@ -117,16 +123,19 @@ theorem star_run [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link 
     subst eq
     by_cases fit : usage p s₁ ≤ stackLimit
     · have reach' : (mach p).Star s₀ (t₀ ++ t₁) s₁ := star_right _ reach step rfl
+      rcases step_run (F := F) allowed link step match_ fit (proper _ _ _ _ _ init reach step) with
+        h | h | misused
+      case inr.inr => exact .inr ⟨[], _, x, .refl _, .inr misused, rfl⟩
+      all_goals
       obtain ⟨x₁, run₁, match₁⟩ : ∃ x₁, Star (Raw.Step F H) (Genv.globalenv xp) x t₁ x₁ ∧ Matches p H xp s₁ x₁ := by
-        rcases step_run (F := F) allowed link step match_ fit (proper _ _ _ _ _ init reach step) with
-          ⟨x₁, run, m⟩ | ⟨_, rfl, m⟩
-        · exact ⟨x₁, plus_star _ run, m⟩
-        · exact ⟨x, .refl _, m⟩
+        first
+        | exact h.imp fun _ h => ⟨plus_star _ h.1, h.2⟩
+        | (obtain ⟨_, rfl, m⟩ := h; exact ⟨x, .refl _, m⟩)
       rcases ih reach' match₁ fit with ⟨x', run', done⟩ | ⟨u₁, u₂, x', run', full, rfl⟩
       · exact .inl ⟨x', star_trans _ run₁ run' rfl, done⟩
       · exact .inr ⟨t₁ ++ u₁, u₂, x', star_trans _ run₁ run' rfl, full, (List.append_assoc _ _ _).symm⟩
     · obtain ⟨st, fb, ms, m, f, rfl, fn, large⟩ := usage_step link step small fit
-      exact .inr ⟨[], _, x, .refl _, exhausted link match_ fn large, rfl⟩
+      exact .inr ⟨[], _, x, .refl _, .inl (exhausted link match_ fn large), rfl⟩
 
 theorem initial_usage {s : Mach.State} (init : Mach.InitialState p s) : usage p s ≤ stackLimit := by
   cases init with
@@ -137,7 +146,8 @@ theorem initial_usage {s : Mach.State} (init : Mach.InitialState p s) : usage p 
 theorem terminates_or_overflows [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
     (main : InternalMain p) (proper : ProperCalls p) {t : Trace} {r : Int32}
     (h : ProgramBehaves (mach p) (.Terminates t r)) :
-    ProgramBehaves (Raw.semantics F H xp) (.Terminates t r) ∨ ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows F H xp t₁ := by
+    ProgramBehaves (Raw.semantics F H xp) (.Terminates t r) ∨ ∃ t₁ t₂, t = t₁ ++ t₂ ∧
+      (Raw.Overflows F H xp t₁ ∨ Frees p ∧ Raw.Stops F H xp t₁) := by
   cases h with
   | program_runs _ _ init h =>
     cases h with
@@ -145,51 +155,76 @@ theorem terminates_or_overflows [ExternalCalls] {F : Open.Meaning} (allowed : Al
       obtain ⟨x, start, match_⟩ := matches_initial link main init
       rcases star_run (F := F) allowed link proper init (.refl _) run match_ (initial_usage init) with
         ⟨x', run', m, _⟩ | ⟨t₁, t₂, x', run', full, rfl⟩
-      · exact .inl (.program_runs _ _ start (.state_terminates _ _ _ run' (matches_final m final)))
-      · exact .inr ⟨t₁, t₂, rfl, x, x', start, run', full⟩
+      · exact .inl (.program_runs _ _ start (.state_terminates _ _ _ run' (matches_final link m final)))
+      · exact .inr ⟨t₁, t₂, rfl, full.imp (fun h => ⟨x, x', start, run', h⟩) fun h => ⟨h.1, x, x', start, run', .inr h.2⟩⟩
 
 /-- **Without a bound on the stack** the expansion of a covered program is
     correct, or its execution runs out of stack. -/
 theorem fits_or_overflows [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
-    (main : InternalMain p) (proper : ProperCalls p) : Fits p ∨ ∃ t, Raw.Overflows F H xp t := by
+    (main : InternalMain p) (kind : ¬ Frees p) (proper : ProperCalls p) : Fits p ∨ ∃ t, Raw.Overflows F H xp t := by
   refine Classical.or_iff_not_imp_right.mpr fun none s₀ t s t' s' init run step => ?_
   obtain ⟨x, start, match_⟩ := matches_initial link main init
   rcases star_run (F := F) allowed link proper init (.refl _) (star_right _ run step rfl) match_ (initial_usage init) with
     ⟨_, _, _, small⟩ | ⟨t₁, _, x', run', full, _⟩
   · exact small
-  · exact absurd ⟨t₁, x, x', start, run', full⟩ none
+  · exact absurd ⟨t₁, x, x', start, run', full.resolve_right fun h => kind h.1⟩ none
 
 /-! ## The check without a stack bound -/
 
 /-- What the general proof asks of a program before its expansion, except
     for the bound on its stack. -/
-def codeCheck (p : Asm.program) : Bool := coveredProgram p && internalMain p && properProgram p
+def codeCheck (p : Asm.program) : Bool := coveredProgram p && internalMain p && properProgram p && freeless p
 
 theorem codeCheck_of_static (h : staticCheck tp = true) : codeCheck tp = true := by
   simp only [staticCheck, codeCheck, Bool.and_eq_true] at h ⊢
   exact h.1
 
+/-- The same for programs that can call `free`. -/
+def heapCheck (p : Asm.program) : Bool := coveredProgram p && internalMain p && properProgram p
+
+theorem heapCheck_of_code (h : codeCheck tp = true) : heapCheck tp = true := (Bool.and_eq_true_iff.mp h).1
+
 section
 variable [ExternalCalls] [CompilerOptions] [Asmexpandaux.InternStringOracle] {F : Open.Meaning}
   (allowed : Allowed F) (quiet : debug () = false) {hooks : Asmexpandaux.DebugHooks}
-  (gen : Asmgenproof.match_prog p tp) (check : codeCheck tp = true)
-  (exp : Asmexpand.expand_program hooks tp = .ok xp)
-include allowed quiet gen check exp
+  (gen : Asmgenproof.match_prog p tp) (exp : Asmexpand.expand_program hooks tp = .ok xp)
+include allowed quiet gen exp
 
 /-- **The expansion of a covered program is correct, or its execution runs
     out of stack.** -/
-theorem code_forward : ForwardSimulation (mach p) (Raw.semantics F (marks tp) xp) ∨ ∃ t, Raw.Overflows F (marks tp) xp t := by
+theorem code_forward (check : codeCheck tp = true) :
+    ForwardSimulation (mach p) (Raw.semantics F (marks tp) xp) ∨ ∃ t, Raw.Overflows F (marks tp) xp t := by
   simp only [codeCheck, Bool.and_eq_true] at check
-  have link := linked quiet gen check.1.1 exp
-  have main := internalMain_spec gen check.1.2
-  have proper := proper_calls gen check.2
-  exact (fits_or_overflows allowed link main proper).imp_left fun fits => expand_forward allowed link main fits proper
+  have link := linked quiet gen check.1.1.1 exp
+  have main := internalMain_spec gen check.1.1.2
+  have proper := proper_calls gen check.1.2
+  have kind := freeless_spec gen check.2
+  exact (fits_or_overflows allowed link main kind proper).imp_left fun fits =>
+    expand_forward allowed link main kind fits proper
 
-theorem code_terminates {t : Trace} {r : Int32} (h : ProgramBehaves (mach p) (.Terminates t r)) :
-    ProgramBehaves (Raw.semantics F (marks tp) xp) (.Terminates t r) ∨ ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows F (marks tp) xp t₁ := by
+/-- **With `malloc` and `free`**: the expanded code terminates as the source
+    does, or it stops because it is out of stack or because `free` gets a
+    pointer that does not come from `malloc`. -/
+theorem heap_terminates (check : heapCheck tp = true) {t : Trace} {r : Int32}
+    (h : ProgramBehaves (mach p) (.Terminates t r)) :
+    ProgramBehaves (Raw.semantics F (marks tp) xp) (.Terminates t r) ∨
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Stops F (marks tp) xp t₁ := by
+  simp only [heapCheck, Bool.and_eq_true] at check
+  refine (terminates_or_overflows allowed (linked quiet gen check.1.1 exp) (internalMain_spec gen check.1.2)
+    (proper_calls gen check.2) h).imp_right ?_
+  rintro ⟨t₁, t₂, e, ⟨x, x', start, run, full⟩ | h⟩
+  · exact ⟨t₁, t₂, e, x, x', start, run, .inl full⟩
+  · exact ⟨t₁, t₂, e, h.2⟩
+
+theorem code_terminates (check : codeCheck tp = true) {t : Trace} {r : Int32}
+    (h : ProgramBehaves (mach p) (.Terminates t r)) :
+    ProgramBehaves (Raw.semantics F (marks tp) xp) (.Terminates t r) ∨
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows F (marks tp) xp t₁ := by
   simp only [codeCheck, Bool.and_eq_true] at check
-  exact terminates_or_overflows allowed (linked quiet gen check.1.1 exp) (internalMain_spec gen check.1.2)
-    (proper_calls gen check.2) h
+  refine (terminates_or_overflows allowed (linked quiet gen check.1.1.1 exp) (internalMain_spec gen check.1.1.2)
+    (proper_calls gen check.1.2) h).imp_right ?_
+  rintro ⟨t₁, t₂, e, h⟩
+  exact ⟨t₁, t₂, e, h.resolve_right fun h => freeless_spec gen check.2 h.1⟩
 end
 
 end Static

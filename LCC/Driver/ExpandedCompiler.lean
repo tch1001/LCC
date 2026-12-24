@@ -143,7 +143,7 @@ theorem backward_or_overflows (L : Library) (quiet : debug () = false)
       ∃ t, Raw.Overflows (Open.meaning L) (marks tp) xp t := by
   obtain ⟨_, gen, sim⟩ := mach_forward L chain
   letI := (guarded L).calls
-  exact (Static.code_forward (Static.allowed_meaning L) quiet gen check exp).imp_left fun forward =>
+  exact (Static.code_forward (Static.allowed_meaning L) quiet gen exp check).imp_left fun forward =>
     backward_of_forward L (compose_forward_simulations sim forward)
 
 /-- A program with one behaviour, which terminates: the expanded program has
@@ -166,7 +166,7 @@ theorem terminates_or_overflows (L : Library) (quiet : debug () = false)
   obtain ⟨_, gen, sim⟩ := mach_forward L chain
   have low := forward_simulation_same_safe_behavior sim strategy trivial
   letI := (guarded L).calls
-  refine (Static.code_terminates (Static.allowed_meaning L) quiet gen check exp low).imp_left fun high b =>
+  refine (Static.code_terminates (Static.allowed_meaning L) quiet gen exp check low).imp_left fun high b =>
     ⟨fun hb => ?_, fun e => e ▸ high⟩
   have same := program_behaves_deterministic (Raw.deterministic (Open.meaning L) (marks tp) xp) high hb
   cases b with

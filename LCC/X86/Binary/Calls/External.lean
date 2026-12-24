@@ -540,7 +540,7 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
     functions which have the meaning. -/
 theorem Path.answers {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V) (hl : Linked p T V) (whole : Whole p V)
     {F : Meaning} {depth : Nat} {st sts tr sf n} (hs : start p = some st)
-    {H : Raw.Marks} (marks : Marked T H) (path : Path F H (Genv.globalenv p) st sts tr sf) (exit : exitResult sf = some n) (hd : Enough F p depth H)
+    {H : Raw.Marks} (marks : Marked T H) (path : Path F H (Genv.globalenv p) st sts tr sf) {stk : LCC.Block} (exit : exitAt stk sf = some n) (hd : Enough F p depth H)
     (safe : Safe F p T V H) : Answers F L depth (trace T sts) tr n := by
   intro bias s caller D fits choices obeys
   have entry := (lists.caller.mp caller).2
@@ -575,7 +575,8 @@ theorem Path.answers {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V)
 
 theorem terminates_path {F : Meaning} {H : Raw.Marks} {p : Asm.program} {tr : Trace} {n : Int32}
     (h : ProgramBehaves (Raw.semantics F H p) (.Terminates tr n)) :
-    ∃ st sts sf, start p = some st ∧ Path F H (Genv.globalenv p) st sts tr sf ∧ exitResult sf = some n := by
+    ∃ st sts sf, start p = some st ∧ Path F H (Genv.globalenv p) st sts tr sf ∧
+      exitAt (Genv.globalenv p).genv_next sf = some n := by
   cases h with
   | program_runs st _ hi hb =>
     cases hb with

@@ -2,6 +2,7 @@
    is stated for a table and an entry state, whatever files they are from. -/
 import LCC.X86.Binary.Calls.Start
 import LCC.X86.Binary.Calls.Depth
+import LCC.X86.AsmexpandProof.Exit
 
 namespace LCC.Binary.Calls
 
@@ -35,25 +36,10 @@ theorem env_stop {T V b bias depth s full} : (env T V b bias depth s full).Stop 
   rw [BitVec.ofNat_add, BitVec.ofNat_toNat, BitVec.setWidth_eq]
   rfl
 
-theorem exit_inv {rs m n} (h : exitResult (.State rs m) = some n) :
-    rs .PC = Vnullptr ∧ rs (.IR .RAX) = .Vint n ∧ ∃ b, rs (.IR .RSP) = .Vptr b (POfs.repr stackSize) := by
-  simp only [exitResult] at h
-  split at h <;> try contradiction
-  next b o hb =>
-  split at h <;> try contradiction
-  next hc =>
-  simp only [result] at h
-  split at h <;> try contradiction
-  next hp =>
-  split at h <;> try contradiction
-  next r hr =>
-  cases h
-  exact ⟨hp,hr,b,by rw [hb, hc.2]⟩
-
-theorem exit_deep {E : Env} {u n} (h : exitResult u = some n) : E.Deep u := by
+theorem exit_deep {E : Env} {stk u n} (h : exitAt stk u = some n) : E.Deep u := by
   cases u with
   | State rs m =>
-  obtain ⟨_,_,b,hb⟩ := exit_inv h
+  obtain ⟨_,_,hb⟩ := exitAt_iff.mp h
   refine .inr ?_
   intro b' o hr
   rw [hb] at hr
@@ -62,11 +48,11 @@ theorem exit_deep {E : Env} {u n} (h : exitResult u = some n) : E.Deep u := by
   rw [BitVec.sub_self]
   exact Nat.zero_le _
 
-theorem Arrives.returned {T V b bias depth s full u t n} (h : Arrives (env T V b bias depth s full) u t)
-    (exit : exitResult u = some n) : Returned (Variable V bias) n depth s t := by
+theorem Arrives.returned {T V b bias depth s full u t stk n} (h : Arrives (env T V b bias depth s full) u t)
+    (exit : exitAt stk u = some n) : Returned (Variable V bias) n depth s t := by
   cases u with
   | State rs m =>
-  obtain ⟨hpc,hax,_⟩ := exit_inv exit
+  obtain ⟨hpc,hax,_⟩ := exitAt_iff.mp exit
   rcases h with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,h⟩
   · rw [h.pc] at hpc
     exact nomatch hpc
@@ -112,6 +98,7 @@ theorem Linked.completes {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat
     (exit : exitResult sf = some n) (hd : Enough p depth) (safe : Safe p T V) {bias s} (entry : Entry p T V bias depth s)
     (choices : Nat → Flags) : ∃ t, Run (Popped s) choices s (loaded bias (trace T sts)) t ∧
       Returned (Variable V bias) n depth s t := by
+  obtain ⟨_,exit⟩ := exitResult_at exit
   obtain ⟨b,good,hm⟩ := h.begins entry hd.limit hs (full := false) nofun
   obtain ⟨t,ht,ha⟩ := path.follow good h.lengths (.inl hm) (hd.deep hs path) (exit_deep exit) (safe.path hs path) choices
   have hr := ha.returned exit

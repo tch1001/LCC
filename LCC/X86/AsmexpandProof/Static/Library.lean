@@ -53,7 +53,7 @@ def okExternal (ef : ExternalFunction) : Bool :=
   | some (_, sg) => (Open.places sg).isSome
   | none => match Open.helper ef with
     | some (f, sg) => (Open.places sg).isSome && numerical f
-    | none => false
+    | none => (Open.manager ef).isSome
 
 /-- `F` gives external functions the meaning that they have in the source. -/
 structure Allowed [ExternalCalls] (F : Open.Meaning) : Prop where
@@ -256,7 +256,7 @@ structure Answers [ExternalCalls] (F : Open.Meaning) (ge : Senv.T) (ef : Externa
     Open.respond declared sem (ef_sig ef) rs tm = some (s, t) → Open.Step F ge (.State rs tm) t s
 
 theorem okExternal_answers [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {ef : ExternalFunction}
-    (ok : okExternal ef = true) (ge : Senv.T) : (∃ ps, Open.places (ef_sig ef) = some ps) ∧
+    (ok : okExternal ef = true) (other : Open.manager ef = none) (ge : Senv.T) : (∃ ps, Open.places (ef_sig ef) = some ps) ∧
       ∃ declared sem, Answers F ge ef declared sem := by
   unfold okExternal at ok
   split at ok
@@ -274,7 +274,8 @@ theorem okExternal_answers [ExternalCalls] {F : Open.Meaning} (allowed : Allowed
       simp only [Open.tick, enter]
       exact run
   · next none =>
-    split at ok <;> try contradiction
+    split at ok
+    case h_2 => rw [other] at ok; contradiction
     next f sg h =>
     have sig := Open.helper_sig h
     subst sig
@@ -309,6 +310,7 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
     (room : 8 ≤ q) (held : Holds tm stk (q - 8) (Mach.parent_ra s))
     (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8))) (pc : rs .PC = .Vptr fb POfs.zero)
     (fn : Genv.find_funct_ptr (Genv.globalenv xp) fb = some (.External ef)) (ok : okExternal ef = true)
+    (other : Open.manager ef = none)
     (pass : Passed j ms rs)
     (vec : (ef_sig ef).sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, rs (.IR RAX) = .Vint (I32.repr n))
     (args : Mach.extcall_arguments ms m (Mach.parent_sp s) (ef_sig ef) vs)
@@ -321,7 +323,7 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
       Related j (Mach.set_pair (loc_result (ef_sig ef)) v (Mach.undef_caller_save_regs ms)) (rs' ∘ preg_of) ∧
       Shared (Genv.globalenv p).genv_next stk stackSize j m tm' ∧ Kept stk q j j m m tm tm' ∧
       ∀ x, Spare j m tm stk x → Spare j m tm' stk x := by
-  obtain ⟨⟨ps, pl⟩, declared, sem, ans⟩ := okExternal_answers allowed ok (Genv.to_senv (Genv.globalenv p))
+  obtain ⟨⟨ps, pl⟩, declared, sem, ans⟩ := okExternal_answers allowed ok other (Genv.to_senv (Genv.globalenv p))
   have big : stackSize ≤ POfs.max_unsigned := by decide
   obtain ⟨q16, _, qN⟩ := stack.bounds (by decide) (by decide)
   obtain ⟨ptr, _, tyra⟩ := stack.parent_ra shared.globals

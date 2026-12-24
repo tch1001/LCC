@@ -87,6 +87,12 @@ def properProgram (p : Asm.program) : Bool :=
       | _ => true
     | _ => true
 
+/-- The program has no declaration of `free`. -/
+def freeless (p : Asm.program) : Bool :=
+  (PTree.elements (Genv.globalenv p).genv_defs).all fun
+    | (_, .Gfun (.External .EF_free)) => false
+    | _ => true
+
 /-- `main` has code. -/
 def internalMain (p : Asm.program) : Bool :=
   match Genv.find_symbol (Genv.globalenv p) p.prog_main with
@@ -135,7 +141,7 @@ def boundedStack (p : Asm.program) (N : Int) : Bool :=
 
 /-- Everything that the general proof asks of a program before its expansion. -/
 def staticCheck (p : Asm.program) : Bool :=
-  coveredProgram p && internalMain p && properProgram p && boundedStack p stackLimit
+  coveredProgram p && internalMain p && properProgram p && freeless p && boundedStack p stackLimit
 
 /-! ## Correctness -/
 
@@ -359,6 +365,11 @@ theorem pointerOk_spec (gen : Asmgenproof.match_prog p tp) {sg : Signature} {b :
   simpa [sig.external fn] using List.all_eq_true.mp h _
     (PTree.elements_correct _ _ _ (Genv.find_funct_ptr_iff.mp (external_kept gen fn)))
 
+theorem freeless_spec (gen : Asmgenproof.match_prog p tp) (h : freeless tp = true) : ¬ Frees p := by
+  rintro ⟨fb, fn⟩
+  exact Bool.noConfusion (List.all_eq_true.mp h _
+    (PTree.elements_correct _ _ _ (Genv.find_funct_ptr_iff.mp (external_kept gen fn))))
+
 theorem proper_step [ExternalCalls] (gen : Asmgenproof.match_prog p tp) (h : properProgram tp = true)
     {rao : Mach.Function → Mach.code → Ptrofs → Prop} {s s' : Mach.State} {t : Trace}
     (wf : Mach.WfState (Genv.globalenv p) s) (st : Mach.Step rao (Genv.globalenv p) s t s') : Proper p s' := by
@@ -418,7 +429,7 @@ theorem static_forward [ExternalCalls] [CompilerOptions] [Asmexpandaux.InternStr
     (gen : Asmgenproof.match_prog p tp) (check : staticCheck tp = true)
     (exp : Asmexpand.expand_program hooks tp = .ok xp) : ForwardSimulation (mach p) (Raw.semantics F (marks tp) xp) := by
   simp only [staticCheck, Bool.and_eq_true] at check
-  exact expand_forward allowed (linked quiet gen check.1.1.1 exp) (internalMain_spec gen check.1.1.2)
-    (boundedStack_fits gen check.2) (proper_calls gen check.1.2)
+  exact expand_forward allowed (linked quiet gen check.1.1.1.1 exp) (internalMain_spec gen check.1.1.1.2)
+    (freeless_spec gen check.1.2) (boundedStack_fits gen check.2) (proper_calls gen check.1.1.2)
 
 end LCC.AsmexpandProof.Static

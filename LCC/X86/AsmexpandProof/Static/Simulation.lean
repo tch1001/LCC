@@ -6,7 +6,7 @@
   follows source steps whose stack usage leaves sixteen bytes. The return
   addresses of the source are those of the expanded code.
 -/
-import LCC.X86.AsmexpandProof.Static.Library
+import LCC.X86.AsmexpandProof.Static.Heap
 import LCC.X86.AsmexpandProof.Static.Copy
 
 namespace LCC.AsmexpandProof.Static
@@ -298,12 +298,16 @@ theorem At.straight {F : Open.Meaning} {H : Raw.Marks} {ge : genv} {xf : Asm.Fun
 section Step
 variable [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
 
+/-- The program has a declaration of `free`. -/
+def Frees (p : Mach.program) : Prop := ∃ fb, Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External .EF_free)
+
 /-- The simulation relation holds after one or more target steps, or the
-    source has only returned from its `Returnstate`. -/
+    source has only returned from its `Returnstate`. A target that calls
+    `free` with a wrong pointer stops. -/
 def Simulated (F : Open.Meaning) (p : Mach.program) (H : Raw.Marks) (xp : Asm.program) (s s' : Mach.State) (tr : Trace)
     (t : Asm.State) : Prop :=
   (∃ t', Plus (Raw.Step F H) (Genv.globalenv xp) t tr t' ∧ Matches p H xp s' t') ∨
-    (waits s' < waits s ∧ tr = E0 ∧ Matches p H xp s' t)
+    (waits s' < waits s ∧ tr = E0 ∧ Matches p H xp s' t) ∨ (Frees p ∧ Open.Misused xp t)
 
 include allowed link
 
@@ -589,8 +593,19 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : Asm.State}
     cases match_ with
     | @entry stk _ q j _ tm _ _ rs world room pass sp pc held known =>
       obtain ⟨ok, vec⟩ := known ef hfun
+      cases other : Open.manager ef with
+      | some f =>
+        obtain ⟨sg, f⟩ := f
+        have pc := code_pointer world.shared hfun pc
+        obtain ⟨rfl, h⟩ := heap_step other world.shared world.stack world.free room held sp pass hargs (below trivial) call
+        rcases h with ⟨rs', tm', j', step, pc', sp', regs', sh, kept, spare⟩ | ⟨rfl, stop⟩
+        · exact .inl ⟨_, plus_one _ (manage_step other pc (link.external _ _ hfun) step),
+            .done ⟨sh, world.stack.keep kept (Int.le_refl _), fun x h₁ h₂ => spare x (world.free x h₁ h₂)⟩ regs' sp' pc'⟩
+        · cases other
+          exact .inr (.inr ⟨⟨fb, hfun⟩, fb, pc, link.external _ _ hfun, stop⟩)
+      | none =>
       obtain ⟨rs', tm', step, rfl, pc', sp', regs', sh, kept, spare⟩ := external_step allowed world.shared world.stack
-        world.free room held sp (code_pointer world.shared hfun pc) (link.external _ _ hfun) ok pass vec hargs
+        world.free room held sp (code_pointer world.shared hfun pc) (link.external _ _ hfun) ok other pass vec hargs
         (below trivial) call (blind trivial)
       exact .inl ⟨_, plus_one _ step, .done ⟨sh, world.stack.keep kept (Int.le_refl _),
         fun x h₁ h₂ => spare x (world.free x h₁ h₂)⟩ regs' sp' pc'⟩
@@ -601,8 +616,8 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : Asm.State}
       | push below fn trf frame tr resume =>
         obtain ⟨xf, h⟩ := resume
         obtain ⟨loc, code⟩ := h _ pc
-        exact .inr ⟨Nat.zero_lt_succ 0, rfl, .run ⟨world.shared, below, frame, world.free⟩ fn trf tr.1 tr.2
-          (link.covered fn trf).2 loc code regs sp (by simp)⟩
+        exact .inr (.inl ⟨Nat.zero_lt_succ 0, rfl, .run ⟨world.shared, below, frame, world.free⟩ fn trf tr.1 tr.2
+          (link.covered fn trf).2 loc code regs sp (by simp)⟩)
 
 end Step
 

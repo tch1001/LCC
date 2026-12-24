@@ -82,7 +82,8 @@ theorem matches_initial (link : Linked p H xp) (main : InternalMain p) {s : Mach
       exact .inject_ptr _ _ _ _ _ (sh.globals _ hb) (I64.add_zero _).symm
 
 theorem matches_final {s : Mach.State} {t : Asm.State} {r : Int32}
-    (h : Matches p H xp s t) (final : Mach.FinalState s r) : exitResult t = some r := by
+    (link : Linked p H xp) (h : Matches p H xp s t) (final : Mach.FinalState s r) :
+    exitAt (Genv.globalenv xp).genv_next t = some r := by
   cases final with
   | final_state_intro ms m d r loc res =>
     cases h with
@@ -94,19 +95,19 @@ theorem matches_final {s : Mach.State} {t : Asm.State} {r : Int32}
         generalize rs (.IR .RAX) = w at h ⊢
         cases h
         rfl
+      have last := world.shared.stack
       cases world.stack
-      simp only [exitResult, sp, result]
-      rw [if_pos ⟨world.shared.last, trivial⟩, if_pos (show rs .PC = Vnullptr from pc), ax]
+      exact exitAt_iff.mpr ⟨pc, ax, by rw [sp, last, link.next]⟩
 
 theorem expand_limited [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
-    (main : InternalMain p) : ForwardSimulation (limited p) (Raw.semantics F H xp) :=
+    (main : InternalMain p) (kind : ¬ Frees p) : ForwardSimulation (limited p) (Raw.semantics F H xp) :=
   forward_simulation_star (fun id => link.senv.2.1 id) (Matches p H xp)
-    (fun _ h => matches_initial link main h) (fun _ _ _ m h => matches_final m h) waits
-    fun _ _ _ h _ m => step_run allowed link h.1 m h.2.1 h.2.2
+    (fun _ h => matches_initial link main h) (fun _ _ _ m h => matches_final link m h) waits
+    fun _ _ _ h _ m => (step_run allowed link h.1 m h.2.1 h.2.2).imp_right fun h => h.resolve_right fun h => kind h.1
 
 /-- **The expansion is correct** for programs whose executions fit in the stack. -/
 theorem expand_forward [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
-    (main : InternalMain p) (fits : Fits p) (proper : ProperCalls p) : ForwardSimulation (mach p) (Raw.semantics F H xp) :=
-  compose_forward_simulations (limited_forward fits proper) (expand_limited allowed link main)
+    (main : InternalMain p) (kind : ¬ Frees p) (fits : Fits p) (proper : ProperCalls p) : ForwardSimulation (mach p) (Raw.semantics F H xp) :=
+  compose_forward_simulations (limited_forward fits proper) (expand_limited allowed link main kind)
 
 end LCC.AsmexpandProof.Static

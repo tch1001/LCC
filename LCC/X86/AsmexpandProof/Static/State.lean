@@ -71,6 +71,7 @@ structure Linked (p : Mach.program) (H : Raw.Marks) (xp : Asm.program) : Prop wh
   initial : ∀ m, Genv.init_mem p = some m → Genv.init_mem xp = some m
   narrow : ∀ m, Genv.init_mem p = some m → ∀ b x k pm, Mem.perm m b x k pm → x < POfs.max_unsigned
   main : xp.prog_main = p.prog_main
+  next : (Genv.globalenv xp).genv_next = (Genv.globalenv p).genv_next
 
 private theorem senv_trans {a b c : Senv.T} (h : Senv.equiv a b) (h' : Senv.equiv b c) : Senv.equiv a c :=
   ⟨fun id => (h'.1 id).trans (h.1 id), fun id => (h'.2.1 id).trans (h.2.1 id),
@@ -137,7 +138,8 @@ theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false)
   refine ⟨fun id => ?_, senv_trans (Asmgenproof.senv_preserved p tp mg) (Genv.senv_match R Eq tp tp xp mx), ?_, ?_,
     fun m h => Genv.init_mem_match R Eq tp mx (Genv.init_mem_match (fun _ f tf => Asmgen.transf_fundef f = .ok tf) Eq p mg h),
     fun m h => narrow_memory cover (Genv.init_mem_match (fun _ f tf => Asmgen.transf_fundef f = .ok tf) Eq p mg h),
-    mx.2.1.trans (match_program_main mg)⟩
+    mx.2.1.trans (match_program_main mg),
+    (Genv.globalenvs_match _ _ _ _ _ mx).mge_next.trans (Genv.globalenvs_match _ _ _ _ _ mg).mge_next⟩
   · exact ((Genv.senv_match R Eq tp tp xp mx).1 id).trans (Asmgenproof.symbols_preserved p tp mg id)
   · intro b f h
     obtain ⟨tf', ht, e⟩ := Asmgenproof.functions_translated p tp mg h
