@@ -25,7 +25,7 @@ theorem open_determinate (L : Library) (q : Asm.program) :
     intro s t s' h
     cases s with
     | State rs m =>
-    rcases Open.tick_inv h with ⟨_, rfl⟩ | ⟨name, sg, _, h⟩
+    rcases Open.tick_inv h with ⟨_, rfl⟩ | ⟨name, sg, _, h⟩ | ⟨f, sg, _, h⟩
     · exact .inl rfl
     · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, call, _, _⟩ := Open.answer_inv h
       obtain ⟨_, a, _, _, _, _, _, _, rfl⟩ := Library.sem_iff.mp
@@ -34,6 +34,10 @@ theorem open_determinate (L : Library) (q : Asm.program) :
       cases a.output with
       | none => exact .inl rfl
       | some e => exact .inr ⟨_, _, rfl⟩
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, call, _⟩ := Open.respond_inv h
+      obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.mp call
+      cases e
+      exact .inl rfl
   refine ⟨fun s t₁ s₁ t₂ s₂ h₁ h₂ => ?_, fun s t s' h => ?_, det.det_initial_state, det.det_final_nostep,
     det.det_final_state⟩
   · obtain ⟨rfl, rfl⟩ := det.det_step _ _ _ _ _ h₁ h₂

@@ -19,7 +19,7 @@ structure Linked (p : Mach.program) (xp : Asm.program) : Prop where
     ∃ tf xf, transf_function f = .ok tf ∧ coveredFunction tf = true ∧ xf.fn_code = expandCode tf.fn_code ∧
       Genv.find_funct_ptr (Genv.globalenv xp) b = some (.Internal xf)
   external : ∀ b ef, Genv.find_funct_ptr (Genv.globalenv p) b = some (.External ef) →
-    okExternal ef = true ∧ Genv.find_funct_ptr (Genv.globalenv xp) b = some (.External ef)
+    Genv.find_funct_ptr (Genv.globalenv xp) b = some (.External ef)
   initial : ∀ m, Genv.init_mem p = some m → Genv.init_mem xp = some m
   main : xp.prog_main = p.prog_main
 
@@ -56,9 +56,8 @@ theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false)
     obtain ⟨tf', ht, e⟩ := Asmgenproof.functions_translated p tp mg h
     cases e
     obtain ⟨_, xf', hx, ⟨id, e'⟩, _⟩ := Genv.find_funct_ptr_match R Eq tp mx ht
-    obtain ⟨i, mem⟩ := Genv.find_funct_ptr_inversion tp ht
     cases e'
-    exact ⟨List.all_eq_true.mp cover _ mem, hx⟩
+    exact hx
 
 /-- The code of a translated function. -/
 theorem transf_shape {f : Mach.Function} {tf : Asm.Function} (h : transf_function f = .ok tf) :

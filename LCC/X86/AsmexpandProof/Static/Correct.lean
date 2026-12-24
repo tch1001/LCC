@@ -19,9 +19,9 @@ variable [ExternalCalls] (p : Mach.program)
 /-- Mach whose return addresses are those of the expanded code. -/
 @[reducible] def mach : Semantics := Mach.semantics returns p
 
-/-- Mach with `stackLimit` bytes for frames. -/
+/-- Mach with `stackLimit` bytes for frames, and proper calls only. -/
 def limited : Semantics :=
-  Semantics.ofGenv (fun ge s t s' => Mach.Step returns ge s t s' ∧ usage p s' ≤ stackLimit)
+  Semantics.ofGenv (fun ge s t s' => Mach.Step returns ge s t s' ∧ usage p s' ≤ stackLimit ∧ Proper p s')
     (Mach.InitialState p) Mach.FinalState (Genv.globalenv p)
 
 /-- Every step of an execution of `p` leaves room for one more return
@@ -29,6 +29,11 @@ def limited : Semantics :=
 def Fits : Prop :=
   ∀ s₀ t s t' s', (mach p).initial_state s₀ → (mach p).Star s₀ t s → (mach p).step (mach p).globalenv s t' s' →
     usage p s' ≤ stackLimit
+
+/-- Every call in an execution of `p` is proper. -/
+def ProperCalls : Prop :=
+  ∀ s₀ t s t' s', (mach p).initial_state s₀ → (mach p).Star s₀ t s → (mach p).step (mach p).globalenv s t' s' →
+    Proper p s'
 end
 
 /-- The program has a `main` with code. -/
@@ -38,12 +43,12 @@ def InternalMain (p : Mach.program) : Prop :=
 
 variable {p : Mach.program} {xp : Asm.program}
 
-theorem limited_forward [ExternalCalls] (fits : Fits p) : ForwardSimulation (mach p) (limited p) := by
+theorem limited_forward [ExternalCalls] (fits : Fits p) (proper : ProperCalls p) : ForwardSimulation (mach p) (limited p) := by
   refine forward_simulation_step (fun _ => rfl)
     (fun s s' => s = s' ∧ ∃ s₀ t, (mach p).initial_state s₀ ∧ (mach p).Star s₀ t s)
     (fun s h => ⟨s, h, rfl, s, E0, h, .refl _⟩) (fun _ _ _ m h => m.1 ▸ h) ?_
   rintro s t s' h _ ⟨rfl, s₀, t₀, init, run⟩
-  exact ⟨s', ⟨h, fits _ _ _ _ _ init run h⟩, rfl, s₀, _, init, star_right _ run h rfl⟩
+  exact ⟨s', ⟨h, fits _ _ _ _ _ init run h, proper _ _ _ _ _ init run h⟩, rfl, s₀, _, init, star_right _ run h rfl⟩
 
 theorem matches_initial (link : Linked p xp) (main : InternalMain p) {s : Mach.State} (init : Mach.InitialState p s) :
     ∃ t, start xp = some t ∧ Matches p xp s t := by
@@ -97,11 +102,11 @@ theorem expand_limited [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) 
     (main : InternalMain p) : ForwardSimulation (limited p) (Open.semantics F xp) :=
   forward_simulation_star (fun id => link.senv.2.1 id) (Matches p xp)
     (fun _ h => matches_initial link main h) (fun _ _ _ m h => matches_final m h) waits
-    fun _ _ _ h _ m => step_run allowed link h.1 m h.2
+    fun _ _ _ h _ m => step_run allowed link h.1 m h.2.1 h.2.2
 
 /-- **The expansion is correct** for programs whose executions fit in the stack. -/
 theorem expand_forward [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p xp)
-    (main : InternalMain p) (fits : Fits p) : ForwardSimulation (mach p) (Open.semantics F xp) :=
-  compose_forward_simulations (limited_forward fits) (expand_limited allowed link main)
+    (main : InternalMain p) (fits : Fits p) (proper : ProperCalls p) : ForwardSimulation (mach p) (Open.semantics F xp) :=
+  compose_forward_simulations (limited_forward fits proper) (expand_limited allowed link main)
 
 end LCC.AsmexpandProof.Static
