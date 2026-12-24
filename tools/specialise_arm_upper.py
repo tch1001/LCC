@@ -151,7 +151,11 @@ MODULES = {
         "patch": "tools/arm_upper/Memory.lean",
         "regexes": OFFSETS,
     },
-    "Linking": {"source": "LCC/Common/Linking.lean"},
+    "Linking": {
+        "source": "LCC/Common/Linking.lean",
+        "imports": ["LCC.Common.Linking"],
+        "drop": "NList NList.first NList.last NIn NListForall2 NListForall2.imply".split(),
+    },
     "Globalenvs": {
         "source": "LCC/Common/Globalenvs.lean",
         "patch": "tools/arm_upper/Globalenvs.lean",
@@ -189,6 +193,12 @@ MODULES = {
     "Smallstep": {"source": "LCC/Common/Smallstep.lean"},
     "Behaviors": {"source": "LCC/Common/Behaviors.lean"},
     "Determinism": {"source": "LCC/Common/Determinism.lean"},
+    "VerifiedPass": {
+        "source": "LCC/Target/VerifiedPass.lean",
+        "namespace": "LCC.Target",
+        "as": "Pass",
+        "edits": [("LCC.behavior_improves", "behavior_improves")],
+    },
     # Register maps are shared; the lemmas on values are not.
     "Registers": {
         "imports": ["LCC.Backend.Registers", "LCC.ARM.Upper.Values"],

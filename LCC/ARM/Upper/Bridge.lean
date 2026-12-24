@@ -21,6 +21,23 @@ def adapt (L : Smallstep.Semantics) (se : LCC.Senv.T) : LCC.Smallstep.Semantics 
   globalenv := L.globalenv
   symbolenv := se
 
+/-- A symbol environment in the common framework. -/
+def symbols (se : Senv.T) : LCC.Senv.T where
+  find_symbol := se.find_symbol
+  public_symbol := se.public_symbol
+  invert_symbol := se.invert_symbol
+  block_is_volatile := se.block_is_volatile
+  nextblock := se.nextblock
+  find_symbol_injective := se.find_symbol_injective
+  invert_find_symbol := se.invert_find_symbol
+  find_invert_symbol := se.find_invert_symbol
+  public_symbol_exists := se.public_symbol_exists
+  find_symbol_below := se.find_symbol_below
+  block_is_volatile_below := se.block_is_volatile_below
+
+/-- The transition system of a pass above LTL in the common framework. -/
+def lift (L : Smallstep.Semantics) : LCC.Smallstep.Semantics := adapt L (symbols L.symbolenv)
+
 theorem trace_app (t t' : Trace) :
     Adapter.trace (Eapp t t') = LCC.Eapp (Adapter.trace t) (Adapter.trace t') := List.map_append
 
@@ -46,7 +63,7 @@ theorem adapt_forward (F : Smallstep.ForwardSimulation L₁ L₂)
   obtain ⟨i', s₂', p, m'⟩ := F.fsim_simulation s₁ t s₁' h i s₂ m
   exact ⟨i', s₂', p.imp adapt_plus fun ⟨p, o⟩ => ⟨adapt_star p, o⟩, m'⟩
 
-theorem adapt_receptive (R : Smallstep.Receptive L) {se' : ARM.Senv} (same : SameSymbols L.symbolenv se') :
+theorem adapt_receptive (R : Smallstep.Receptive L) {se' : ARM.Senv} (same : SamePublic L.symbolenv se') :
     ARM.Backward.Receptive (Adapter.Match se') (adapt L se) := by
   constructor
   · rintro s _ s₁ t₂ ⟨t, h, rfl⟩ g

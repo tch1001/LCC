@@ -43,12 +43,15 @@ theorem SameSymbols.shown_list (h : SameSymbols se se') {evs : List Eventval} {t
   | evl_match_nil => exact .nil
   | evl_match_cons g _ ih => exact .cons (h.shown g) ih
 
-theorem SameSymbols.valid (h : SameSymbols se se') : ARM.eventval_valid se' ev ↔ eventval_valid se ev := by
-  cases ev <;> simp only [ARM.eventval_valid, eventval_valid, h.pub]
+/-- The same public symbols. Competing traces are compared with these alone. -/
+def SamePublic (se : Senv.T) (se' : ARM.Senv) : Prop := ∀ id, se'.public_symbol id = se.public_symbol id
+
+theorem SamePublic.valid (h : SamePublic se se') : ARM.eventval_valid se' ev ↔ eventval_valid se ev := by
+  cases ev <;> simp only [ARM.eventval_valid, eventval_valid, h _]
 
 theorem type_eq : ARM.eventval_type ev = eventval_type ev := by cases ev <;> rfl
 
-theorem SameSymbols.matching (h : SameSymbols se se') {t t' : Trace} :
+theorem SamePublic.matching (h : SamePublic se se') {t t' : Trace} :
     ARM.MatchTraces se' t t' ↔ MatchTraces se t t' := by
   constructor
   · intro g

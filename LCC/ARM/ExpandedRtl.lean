@@ -88,7 +88,7 @@ theorem semantics_receptive (p : Program) :
     Backward.Receptive (Adapter.Match (Genv.globalenv p).toSenv) (semantics p) := by
   refine Upper.Bridge.adapt_receptive (Upper.RTL.semantics_receptive p) ?_
   rw [← Upper.Bridge.globalenv_eq]
-  exact Upper.Bridge.same_symbols _
+  exact (Upper.Bridge.same_symbols _).pub
 
 theorem compile_forward (A : Agree calls) (C : calls.Ok) (h : compileWith oracle p = .ok tp)
     (r : Runnable oracle (Events.external_call Conf.cfg calls) p size) :
