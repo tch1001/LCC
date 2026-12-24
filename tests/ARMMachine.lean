@@ -1,5 +1,5 @@
 /- Run with lake env lean tests/ARMMachine.lean -/
-import LCC.ARM.Machine.Executable
+import LCC.ARM.Machine.Units
 
 namespace LCC.ARM.MachineTests
 
@@ -164,6 +164,26 @@ def exit (cfg : Config) (text : String) (size : Nat := 4096) (check := true) : E
 #guard !(exit ⟨.armv7a, true, .hardfloat, false, by decide⟩ "int main(void) { return 0; }").isOk
 #guard !(exit ⟨.armv7a, false, .hardfloat, true, by decide⟩ "int main(void) { return 0; }").isOk
 
+/- Several files. Each has a private `n`; `g` is private in one file and not in
+   the others. -/
+def link (cfg : Config) (texts : List String) : Except String (Option Int32) := do
+  let o : Pipeline.Options := { cfg }
+  match Pipeline.Units.parseAll o {} (texts.map ("test.i", ·)) with
+  | .ok (s :: l, _) => return (boot (← Pipeline.Units.executable o 4096 (.add s l))).bind (status? cfg.target 20000)
+  | _ => throw "front end"
+def units : List String :=
+  ["extern int x[2]; int f(int); int g(int); static int n = 1; int main(void) { return f(x[1]) + g(n); }",
+   "static int g(int n) { return n * 10; } static const int n = 2; int f(int x) { return g(x) + n; }",
+   "static int n(int a) { return a + 4; } int x[2] = { 5, 6 }; int g(int a) { return n(a) + 7; }"]
+#guard configs.all fun cfg => units.permutations.all fun l => (link cfg l).toOption == some (some 74)
+/- A definition is missing, or there are two, or the types differ. For C that
+   is so without the size of an array, too. -/
+#guard configs.all fun cfg => !(link cfg (units.take 2)).isOk
+#guard configs.all fun cfg => !(link cfg (units ++ ["int f(int x) { return x; }"])).isOk
+#guard configs.all fun cfg => !(link cfg ["extern char x; int main(void) { return x; }", "int x = 1;"]).isOk
+#guard configs.all fun cfg => !(link cfg ["extern int x[]; int main(void) { return x[1]; }", "int x[2];"]).isOk
+#guard refused "extern int x; int main(void) { return x; }"
+
 /- The checks on the finished file notice a change. -/
 def written : Except String (Loading × ByteArray) := do
   let o : Pipeline.Options := { cfg := ⟨.armv7a, false, .hardfloat, false, by decide⟩ }
@@ -228,6 +248,8 @@ def accepts (change : ByteArray → ByteArray) : Bool := match written with
 #guard_msgs in #print axioms Pipeline.image_safe
 /-- info: 'LCC.ARM.Pipeline.executable_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Pipeline.executable_correct
+/-- info: 'LCC.ARM.Pipeline.Units.executable_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Pipeline.Units.executable_correct
 /-- info: 'LCC.ARM.Pipeline.executable_runnable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Pipeline.executable_runnable
 /-- info: 'LCC.ARM.Pipeline.executable_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/

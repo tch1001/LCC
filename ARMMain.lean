@@ -4,9 +4,10 @@
 
     lcc-arm [-target MODEL-ABI] [-marm|-mthumb] [-stack BYTES] [-fallback] [option ...]
             FILE.i [-o FILE.s]
-    lcc-arm -static [-target MODEL-ABI] [-stack BYTES] [option ...] FILE.i -o FILE
+    lcc-arm -static [-target MODEL-ABI] [-stack BYTES] [option ...] FILE.i ... -o FILE
 
-  With -static the output is an executable for Linux.
+  With -static the output is an executable for Linux. Several files are
+  compiled one by one and linked; then -stack is needed.
 
   MODEL is one of armv6, armv6t2, armv7a, armv7r, armv7m and their big-endian
   forms armebv6, ...; ABI is eabi or eabihf. The default is armv7a-eabihf.
@@ -18,14 +19,15 @@
   compiled with a warning: `AsmC.compile_backward` holds, which ends before
   the expansion of pseudo-instructions, as the theorem of CompCert does.
   With -static the program must be complete, little-endian and in ARM state,
-  and use nothing from outside, not even CompCert's functions for 64-bit
-  division. No assembler or linker is used, and
-  `Pipeline.executable_correct` says that the process behaves as C allows.
-  Without -stack, 1 MiB is assumed to be enough (`executable_runnable`).
+  and use nothing from outside but CompCert's functions for 64-bit integers,
+  which are part of the compiler. No assembler or linker is used, and
+  `Pipeline.executable_correct` says that the process behaves as C allows,
+  `Pipeline.Units.executable_correct` for several files. Without -stack, 1 MiB
+  is assumed to be enough (`executable_runnable`).
   The other options are the -f options of ccomp.
   The front end, the printer and this driver are not verified.
 -/
-import LCC.ARM.Machine.Executable
+import LCC.ARM.Machine.Units
 
 namespace LCC.ARM.Main
 
@@ -51,7 +53,7 @@ structure Arguments where
   stack : Option Int := none
   fallback : Bool := false
   static : Bool := false
-  input : Option String := none
+  inputs : List String := []
   output : Option String := none
   flags : Clflags := Clflags.defaultFlags
 
@@ -90,12 +92,15 @@ def arguments (a : Arguments) : List String → Except String Arguments
     if arg.startsWith "-" then match flag a.flags arg with
       | some flags => arguments { a with flags := flags } rest
       | none => .error s!"unknown option {arg}"
-    else if a.input.isSome then .error "more than one input file"
-    else arguments { a with input := some arg } rest
+    else arguments { a with inputs := a.inputs ++ [arg] } rest
 
 def fail (message : String) : IO UInt32 := do
   IO.eprintln s!"lcc-arm: error: {message}"
   return 2
+
+def write (file : String) (contents : ByteArray) : IO Unit := do
+  IO.FS.writeBinFile file contents
+  IO.setAccessRights file ⟨⟨true, true, true⟩, ⟨true, false, true⟩, ⟨true, false, true⟩⟩
 
 /-- Write an executable. -/
 def executable (a : Arguments) (o : Pipeline.Options) (input : String) (unit : Pipeline.Source o.cfg) : IO UInt32 := do
@@ -106,17 +111,37 @@ def executable (a : Arguments) (o : Pipeline.Options) (input : String) (unit : P
   | .ok contents =>
     if a.stack.isNone then
       IO.eprintln s!"lcc-arm: warning: {input}: {size} bytes of stack are assumed to be enough"
-    IO.FS.writeBinFile file contents
-    IO.setAccessRights file ⟨⟨true, true, true⟩, ⟨true, false, true⟩, ⟨true, false, true⟩⟩
+    write file contents
     return 0
+
+/-- Write an executable from several files. -/
+def executableUnits (a : Arguments) (o : Pipeline.Options) (inputs : List String) : IO UInt32 := do
+  let some file := a.output | fail "-static needs an output file"
+  let some size := a.stack | fail "several files need -stack"
+  let texts ← inputs.mapM fun (input : String) => return (input, ← IO.FS.readFile input)
+  match Pipeline.Units.parseAll o {} texts with
+  | .error lines =>
+    lines.forM IO.eprintln
+    return 2
+  | .ok ([], _) => fail "no input file"
+  | .ok (unit :: units, warnings) =>
+    warnings.forM IO.eprintln
+    match Pipeline.Units.executable o size.toNat (.add unit units) with
+    | .error e => fail e
+    | .ok contents =>
+      write file contents
+      return 0
 
 def main (argv : List String) : IO UInt32 := do
   let a ← match arguments {} argv with
     | .ok a => pure a
     | .error e => return ← fail e
-  let some input := a.input | fail "no input file"
+  let input :: more := a.inputs | fail "no input file"
   let some cfg := configOf a.target a.thumb | fail s!"unsupported target {a.target}"
   let o : Pipeline.Options := { cfg, flags := a.flags }
+  if !more.isEmpty then
+    if a.static then return ← executableUnits a o a.inputs
+    else return ← fail "more than one input file"
   match Pipeline.parse o input (← IO.FS.readFile input) with
   | .error lines =>
     lines.forM IO.eprintln

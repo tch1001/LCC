@@ -25,6 +25,8 @@ def base : Nat := 0x10000
 def place [Caller] (cfg : Config) (lo size : Nat) (p : Asm.Program) : Except String A32.Loading :=
   if cfg.big_endian then .error "images are little-endian"
   else if cfg.hardware_idiv then .error "images have no instruction for division"
+  else if p.prog_defs.any fun x => match x.2 with | .Gvar v => v.gvar_init.isEmpty | _ => false then
+    .error "the program needs a variable that it only declares"
   else match (A32.externals (Genv.globalenv p)).find? fun x => (A32.stub cfg.soft x.2).isNone with
     | some (_,ef) => .error s!"the program needs {match ef with | .EF_external n _ | .EF_builtin n _ | .EF_runtime n _ => n | _ => "malloc or free"}"
     | none => match A32.load cfg.soft p lo size with
@@ -49,6 +51,7 @@ theorem place_ok {cfg : Config} (h : place cfg lo size p = .ok r) : A32.Plain cf
   next little =>
     split at h <;> try contradiction
     next soft =>
+      split at h <;> try contradiction
       split at h <;> try contradiction
       next known =>
         split at h <;> cases h

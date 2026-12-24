@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Compile C programs to static Linux executables with `lcc-arm -static` and run them.
 
-usage: arm-static.py [-j N] [-target NAME[,NAME...]] [-stack BYTES] FILE.c ...
+usage: arm-static.py [-j N] [-target NAME[,NAME...]] [-stack BYTES] FILE.c|DIRECTORY ...
+
+The files of a directory are one program. They are compiled one by one and
+linked by lcc-arm, in both orders.
 
 No assembler, linker or library is involved in the executable. The emulator
 does what the kernel does: it reads the program headers, maps the segments with
@@ -86,30 +89,38 @@ class Process:
 
 def one(source, target, libs, work, stack, limit=600):
     base = work / f"{source.stem}-{target.name}"
-    flags = run.flags_of(source)
-    source_i, image = (base.with_name(base.name + e) for e in (".i", ".elf"))
-    run.preprocess(source, target, flags, run.headers(flags), source_i)
+    sources = sorted(source.glob("*.c")) if source.is_dir() else [source]
+    flags = [] if source.is_dir() else run.flags_of(source)
+    image = base.with_name(base.name + ".elf")
+    inputs = [base.with_name(f"{base.name}-{s.stem}.i") for s in sources]
+    for s, i in zip(sources, inputs):
+        run.preprocess(s, target, flags, run.headers(flags), i)
     options = [f for f in flags if not f.startswith(("-D", "-std="))]
 
-    def compile(*bound):
-        r = subprocess.run([str(a) for a in [run.LCC, "-static", *target.options, *bound, *options, source_i, "-o", image]],
+    def compile(*bound, order=1):
+        r = subprocess.run([str(a) for a in [run.LCC, "-static", *target.options, *bound, *options, *inputs[::order], "-o", image]],
                            capture_output=True, text=True)
         return r.returncode, r.stderr
 
     verdict = "pass"
     code, message = compile("-stack", stack)
-    if code and "stack" in message:
+    if code and "stack" in message and len(inputs) == 1:
         verdict = "pass, stack not checked"
         code, message = compile()
     if code:
         needs = re.search(r"needs (\w+)", message)
         return ("refused: needs " + needs.group(1) if needs else "refused"), message.strip()
     got = Process(target, image).run(limit)
-    ref, ref_image = base.with_name(base.name + ".ref.o"), base.with_name(base.name + ".ref.elf")
-    run.sh(*target.clang, "-w", "-O0", "-ffp-contract=off", "-fno-builtin", *run.headers([]),
-           "-isystem", run.sh("clang", "-print-resource-dir").decode().strip() + "/include",
-           *(f for f in flags if f.startswith(("-D", "-std="))), "-c", "-o", ref, source)
-    run.link(target, [ref, *libs], ref_image)
+    if len(inputs) > 1:
+        code, message = compile("-stack", stack, order=-1)
+        if code or Process(target, image).run(limit) != got:
+            return "FAIL", "in the other order: " + message.strip()
+    refs, ref_image = [i.with_suffix(".ref.o") for i in inputs], base.with_name(base.name + ".ref.elf")
+    for s, ref in zip(sources, refs):
+        run.sh(*target.clang, "-w", "-O0", "-ffp-contract=off", "-fno-builtin", *run.headers([]),
+               "-isystem", run.sh("clang", "-print-resource-dir").decode().strip() + "/include",
+               *(f for f in flags if f.startswith(("-D", "-std="))), "-c", "-o", ref, s)
+    run.link(target, [*refs, *libs], ref_image)
     out, want = run.Machine(target, ref_image).run(limit)
     if out:
         return "FAIL", "the reference has output"

@@ -46,6 +46,10 @@ this file.
   continues one in which C goes wrong. `executable_safe` is the form for safe
   programs, `executable_runnable` the one without the check of the stack.
 
+* `Units.executable_correct`: the same for a program of several C files, each
+  compiled by itself. If they link, the process behaves as the CompCert C
+  program that they link to. `Units.executable` refuses files that do not link.
+
 Division by a variable has no instruction in ARM state on these processors.
 Seven words divide in double precision (`Division`), and `Quotient` proves that
 truncation of the rounded quotient is exact for all 32-bit operands. So the
@@ -90,26 +94,36 @@ The theorems about images and executables have no premise about these functions.
 * Memory is flat and sequential, without caches.
 * `Elf.Started` states what is assumed of the kernel: segments in memory with
   their rights, an aligned stack pointer with room below it, entry in ARM state.
-* The front end up to CompCert C is not verified.
+* The front end up to CompCert C is not verified. For several files this
+  includes the choice of identifiers: the same name must have the same
+  identifier in every file, and a private name one of its own.
+* Files link as CompCert C programs. That is stricter than C: the types of a
+  variable must be the same in all files, so `extern int x[];` does not link
+  with `int x[2];`, and a `struct` tag must mean the same everywhere. Several
+  files need `-stack`, thus no recursion.
 
 ### Checks
 
     lake env lean tests/ARMMachine.lean          # passes
-    COMPCERT_ROOT=... tests/arm-static.py -target ... tests/c/*.c tests/arm/division.c
+    COMPCERT_ROOT=... python3 tests/arm-static.py -target ... tests/c/*.c tests/arm/{units,division.c,longlong.c,conversions.c}
 
 `tests/ARMMachine.lean` compares encodings with LLVM's, runs images and
 executables in Lean on four targets, changes bytes of a finished file, which the
-check notices, and prints the axioms of 16 theorems: `propext`,
+check notices, links three files in all orders, and prints the axioms of 26
+theorems: `propext`,
 `Classical.choice`, `Quot.sound`.
 
 `tests/arm-static.py` loads the files into an emulator as the kernel does, with
 garbage in the registers and the rights of the segments, and compares the exit
 status with that of clang -O0. Of 84 programs on each of four targets
-(armv7a-eabihf, armv7a-eabi, armv6-eabi, armv7r-eabihf) 28 pass, two of these
-with a stack that is assumed. None fails. The others are refused: 39 need
-`printf`, 12 other functions from outside, 5 define variadic functions.
-`tests/arm/division.c` compares division and remainder with long division for
-3000 random pairs and all pairs of eight extreme numbers.
+(armv7a-eabihf, armv7a-eabi, armv6-eabi, armv7r-eabihf) 30 pass, two of these
+with a stack that is assumed. None fails. The others are refused: 44 need
+`printf`, 5 other functions from outside, 5 define variadic functions.
+Four more programs pass on the four targets. `tests/arm/division.c` compares
+division and remainder with long division for 3000 random pairs and all pairs of
+eight extreme numbers. `longlong.c` and `conversions.c` do the like for the
+runtime functions, and `units` is a program of three files, linked in two
+orders.
 
 ## 2026-12-24: C and the compiler `lcc-arm`
 
