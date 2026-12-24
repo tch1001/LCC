@@ -15,8 +15,8 @@ theorem Reads.unique (a : Reads source ds) (b : Reads source ds') : ds = ds' := 
   cases lexical.unique lexical'
   rw [parse.unique parse']
 
-theorem Arguments.unique (a : Arguments n cur done input args tail)
-    (b : Arguments n cur done input args' tail') : args = args' ∧ tail = tail' := by
+theorem Arguments.unique (a : Arguments n cur done input args last tail)
+    (b : Arguments n cur done input args' last' tail') : args = args' ∧ last = last' ∧ tail = tail' := by
   simpa using a.complete.symm.trans b.complete
 
 theorem Expands.unique (a : Expands defs off input out)
@@ -34,7 +34,7 @@ theorem Chooses.unique {test : Condition} (a : Chooses defs enabled test b) (b' 
 
 theorem Step.unique (a : Step s d next act) (b : Step s d next' act') :
     next = next' ∧ act = act' := by
-  cases a <;> cases b <;> grind [cases Skippable, → Chooses.unique, → Expands.unique]
+  cases a <;> cases b <;> grind [cases Skippable, → Chooses.unique, → Rescans.unique]
 
 theorem Processes.unique (a : Processes headers s ds final ts)
     (b : Processes headers s ds final' ts') : final = final' ∧ ts = ts' := by

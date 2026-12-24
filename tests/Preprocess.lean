@@ -76,7 +76,7 @@ private def exampleEnv : Env :=
 #guard run {} "#define F(...) __VA_OPT__(,)\n" == none
 #guard run {} "#define S(x) x*x\n#define APPLY(m,x) m(x)\nAPPLY(S,2)\n" ==
   some "2 * 2\n"
-#guard run {} "#define S(x) x*x\n#define I(m) m\nI(S)\n" == none
+#guard run {} "#define S(x) x*x\n#define I(m) m\nI(S);\n" == some "S ;\n"
 #guard run {} "#define DECL(name,v) v,\n#define TABLE(M) M(a,1) M(b,2)\nTABLE(DECL)\n" ==
   some "1 , 2 ,\n"
 
@@ -138,12 +138,19 @@ private def exampleEnv : Env :=
 #guard run {} "#define F(a) (a)\n#define G F(\nG 1 )\n" == some "( 1 )\n"
 -- C leaves open whether the second f is replaced again (6.10.3.4 p. 4). It is refused.
 #guard run {} "#define f(a) a*g\n#define g(a) f(a)\nf(2)(9)\n" == none
-#guard run {} "#define f(a) a*g\n#define g f\nf(2)(9)\n" == none
+-- Here the second f comes from the replacement of the first alone.
+#guard run {} "#define f(a) a*g\n#define g f\nf(2)(9)\n" == some "2 * f ( 9 )\n"
+-- The name of a macro in its own replacement, and without a call.
+#guard run {} "#define stdin stdin\n#define A B\n#define B A\n#define F(x) x\nstdin A B F F;\nF(F)(1) F(A)\n" ==
+  some "stdin A B F F ; F ( 1 ) A\n"
+#guard run {} "#define EMPTY\n#define F(x) x\nF EMPTY (1) F(F EMPTY (1)) F(F EMPTY)(1)\n" ==
+  some "F ( 1 ) F ( 1 ) F ( 1 )\n"
 -- A call over several lines, but not over a directive.
 #guard run {} "#define F(a,b) a+b\nint x = F(1,\n  2\n) ;\ny\n" == some "int x = 1 + 2 ; y\n"
 #guard run {} "#define F(a,b) a+b\nF\n\n\n(1,2)\n" == some "1 + 2\n"
 #guard run {} "#define F(a,b) a+b\nF(1,\n#define X\n2)\n" == none
 #guard run {} "#define F(a) a\nF\n#\n(1)\n" == none
+#guard run {} "#define F(a) a\nF;\n#\n(1) F(F)(1)\n" == some "F ; ( 1 ) F ( 1 )\n"
 #guard run {} "#define S(x) #x\nS(a\n   b)\n" == some "\"a b\"\n"
 #guard run {} "#if 0\nF(\n#endif\n1\n" == some "1\n"
 -- An argument that is not used, or only as an operand, may name anything.

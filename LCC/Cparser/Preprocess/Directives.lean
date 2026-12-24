@@ -160,9 +160,33 @@ def parts (depth : Nat) : List Tokens → List Tokens
       if depth != 0 || (ls.find? (· != [])).any (·.head? == some "(") then (l ++ " " :: p) :: ps
       else (l ++ [" "]) :: p :: ps
 
-/-- Expand the parts one by one, and all lines at once if this fails. -/
+/-- Do the parts begin with a parenthesis? -/
+def opens : List Tokens → Bool
+  | [] => false
+  | p :: ps => match trimLeft p with
+    | [] => opens ps
+    | t :: _ => t == "("
+
+/-- Expand each part on its own, if no call goes over its end. -/
+def expandParts (fuel : Nat) (defs : Macros) : List Tokens → Option Marked
+  | [] => some []
+  | p :: ps =>
+    if opens ps then none
+    else (rescan defs fuel (mark [] p)).bind fun v => (expandParts fuel defs ps).map (v ++ ·)
+
+/-- Does the text end in the name of a function-like macro? The call could go
+    on after the directive that ends the text. -/
+def pending (defs : Macros) (out : Marked) : Bool :=
+  match Marked.trimLeft out.reverse with
+  | [] => false
+  | (t, off) :: _ => !off.sure.contains t && match defs.lookup t with
+    | some (.function ..) => true
+    | _ => false
+
+/-- Expand the lines of a text in parts, and all at once if this fails. -/
 def expandLines (fuel : Nat) (defs : Macros) (ls : List Tokens) : Option Tokens :=
-  (((parts 0 ls).mapM (expand defs [] fuel)).map List.flatten).or (expand defs [] fuel (joined ls))
+  ((expandParts fuel defs (parts 0 ls)).or (rescan defs fuel (mark [] (joined ls)))).bind fun v =>
+    if pending defs v then none else some (spell v)
 
 def definedValue (defs : Macros) (name : String) : String :=
   if (defs.lookup name).isSome then "1" else "0"
