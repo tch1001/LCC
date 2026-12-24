@@ -128,9 +128,10 @@ def expect (cfg : Config) (sg : Signature) (r : Mreg) : Kind :=
     ((physical cfg).args sg r).refine (argKind cfg sg r)
   else .lost
 
-/-- What a function leaves in the registers that it need not save. -/
+/-- What a function leaves in the registers that it need not save. Without
+    a result it leaves nothing. -/
 def given (cfg : Config) (sg : Signature) (r : Mreg) : Kind :=
-  if is_callee_save r then .lost
+  if is_callee_save r || sg.sig_res = .Xvoid then .lost
   else if r ∈ regs_of_rpair (loc_result cfg sg) then
     ((physical cfg).results sg r).refine (resKind cfg sg)
   else .lost
@@ -142,7 +143,7 @@ def after (cfg : Config) (sg : Signature) (a : Mreg → Kind) (r : Mreg) : Kind 
 /-- Results are passed in the same way. -/
 def sameResults (cfg : Config) (sg sg' : Signature) : Bool :=
   loc_result cfg sg = loc_result cfg sg' ∧ resKind cfg sg = resKind cfg sg' ∧
-    Asmexpand.resultCopies cfg sg = Asmexpand.resultCopies cfg sg'
+    (sg.sig_res = .Xvoid ↔ sg'.sig_res = .Xvoid) ∧ Asmexpand.resultCopies cfg sg = Asmexpand.resultCopies cfg sg'
 
 /-! ## Instructions -/
 

@@ -262,9 +262,12 @@ def result (ty : Xtype) (code : Linear.Code) (back : Operation) : Linear.Program
 def seven : Linear.Code := [.Lop (.Ointconst 7) [] .R3]
 #guard accepted fun _ => result .Xsingle (seven ++ [.Lop .Osingleofint [.R3] .F0]) .Ointofsingle
 #guard accepted fun _ => result .Xfloat (seven ++ [.Lop .Ofloatofint [.R3] .F0]) .Ointoffloat
-/-! Under the hard-float convention F0 is not copied, so every value survives. -/
-#guard configs.map (compiles · (result .Xsingle (seven ++ [.Lop .Ofloatofint [.R3] .F0]) .Ointoffloat))
-  == [false,true,true,false]
+/-! The type of the signature counts under the hard-float convention too,
+    although F0 is not copied there: callers rely on it. -/
+#guard configs.all fun cfg =>
+  !compiles cfg (result .Xsingle (seven ++ [.Lop .Ofloatofint [.R3] .F0]) .Ointoffloat)
+/-! A caller cannot read the result register of a function without a result. -/
+#guard configs.all fun cfg => !compiles cfg (result .Xvoid seven .Ointoffloat)
 
 /-! A value of a known kind through a loop, a spill and a register that the
     callee saves. -/
