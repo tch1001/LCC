@@ -23,6 +23,7 @@ import LCC.Cfrontend.Cop
 import LCC.Common.Events
 
 namespace LCC.Cparser.CSemantics.Objects
+open Ctypes (intsize signedness)
 open Ctypes (access_mode type_is_volatile)
 open Scalars (Target select holds holdsList kindType literal)
 
@@ -72,9 +73,12 @@ def events (X : Log) : Trace := X.filterMap fun
 
 /-! ## Loads and stores -/
 
-/-- What an expression denotes: an object or function, or a value. -/
+/-- What an expression denotes: an object or function, a bit-field, or a
+    value. A bit-field has a carrier of size `sz` at an address, and there
+    `width` bits from `pos` on, as in `Ctypes.bitfield`. -/
 inductive Item where
   | place (b : Block) (o : Ptrofs)
+  | bits (b : Block) (o : Ptrofs) (sz : intsize) (sg : signedness) (pos width : Int)
   | value (v : Val)
 
 /-- A result, the memory after it and the accesses made for it. -/
@@ -91,10 +95,40 @@ abbrev Oracle := Block → Ctypes.type → List Val → Mem → Option (Out Val)
 def span (k : Touch) (b : Block) (o : Ptrofs) (n : Int) : Log :=
   [.bytes k b (POfs.unsigned o) (POfs.unsigned o + n)]
 
+/-- The type of a bit-field: a narrow one is signed, because `int` has its
+    values. As in `Ctypes.type_member`. -/
+def memberType (sz : intsize) (sg : signedness) (width : Int) : Ctypes.type :=
+  .Tint sz (if width < Ctypes.bitsize_intsize sz then .Signed else sg) Ctypes.noattr
+
+/-- The bits lie in the carrier. -/
+def fits (sz : intsize) (pos width : Int) : Bool :=
+  decide (0 ≤ pos) && decide (0 < width) && decide (width ≤ Ctypes.bitsize_intsize sz) &&
+    decide (pos + width ≤ Cop.bitsize_carrier sz)
+
+/-- The accesses of a type to a carrier. -/
+def carrierSpan (k : Touch) (b : Block) (o : Ptrofs) (sz : intsize) : Log :=
+  span k b o (size_chunk (Cop.chunk_for_carrier sz))
+
+/-- The bits of the carrier `n` from `pos` on become those of `p`, as in
+    `Cop.store_bitfield`. -/
+def insertBits (pos width : Int) (n p : Int32) : Int32 :=
+  let mask := I32.shl (I32.repr ((2 : Int) ^ width.toNat - 1)) (I32.repr pos)
+  I32.or (I32.shl (I32.zero_ext width.toNat p) (I32.repr pos)) (I32.and n (I32.not mask))
+
+/-- The contents of a carrier. -/
+def carrier (m : Mem) (b : Block) (o : Ptrofs) (sz : intsize) : Option Int32 :=
+  match Mem.loadv (Cop.chunk_for_carrier sz) m (.Vptr b o) with
+  | some (.Vint c) => some c
+  | _ => none
+
 /-- The value in an object. An array or function gives its address, and so
     does a structure, whose bytes are read by the assignment. -/
 def fetch (K : Composites) (t : Ctypes.type) (m : Mem) : Item → Option (Val × Log)
   | .value v => some (v, [])
+  | .bits b o sz sg pos width => do
+      guard (decide (t = memberType sz sg width) && fits sz pos width)
+      return (.Vint (Cop.bitfield_extract sz sg pos width (← carrier m b o sz)),
+        carrierSpan .read b o sz)
   | .place b o =>
       match access_mode t with
       | .By_value chunk => do
@@ -130,6 +164,31 @@ def assign (K : Composites) (t : Ctypes.type) (b : Block) (o : Ptrofs) (v : Val)
       | _ => none
   | _ => none
 
+/-- The type to which an assignment to an item converts. The assignments that
+    come from initializers have the declared type of a bit-field in the tree. -/
+def Item.type (t : Ctypes.type) : Item → Ctypes.type
+  | .bits _ _ sz sg _ width => memberType sz sg width
+  | _ => t
+
+/-- Store into an object or bit-field. The result is the value of the
+    assignment. A bit-field takes the low bits, and its carrier must have been
+    written before, as in CompCert C. -/
+def store (K : Composites) (t : Ctypes.type) (i : Item) (v : Val) (m : Mem) : Option (Out Val) :=
+  match i with
+  | .place b o => do
+      let (_, m, Z) ← assign K t b o v m
+      return (v, m, Z)
+  | .bits b o sz sg pos width =>
+      match v with
+      | .Vint n => do
+          guard (fits sz pos width)
+          let c := insertBits (Cop.first_bit sz pos width) width (← carrier m b o sz) n
+          return (.Vint (Cop.bitfield_normalize sz sg width n),
+            ← Mem.storev (Cop.chunk_for_carrier sz) m (.Vptr b o) (.Vint c),
+            carrierSpan .read b o sz ++ carrierSpan .pending b o sz)
+      | _ => none
+  | .value _ => none
+
 /-- The value of an operand of type `t`. -/
 def rvalue (K : Composites) (t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) := do
   let (i, m, X) ← r
@@ -149,6 +208,7 @@ def pointer : Val → Option Item
 def member (K : Composites) (f : String) (t : Ctypes.type) (b : Block) (o : Ptrofs) : Option Item :=
   let at' (r : Res (Int × Ctypes.bitfield)) : Option Item := match r with
     | .ok (d, .Full) => some (.place b (POfs.add o (POfs.repr d)))
+    | .ok (d, .Bits sz sg pos width) => some (.bits b (POfs.add o (POfs.repr d)) sz sg pos width)
     | _ => none
   match t with
   | .Tstruct s _ => do at' (Ctypes.field_offset K.env (K.atom f) (← PTree.get s K.env).co_members)
@@ -186,10 +246,10 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
           let (v, m, X) ← rvalue K t r
           return (.value v, m, X)
       | .step d first => do
-          let (.place b o, m, X) ← r | none
-          let (old, Y) ← fetch K t m (.place b o)
+          let (i, m, X) ← r
+          let (old, Y) ← fetch K t m i
           let new ← stepped K d old t m
-          let (_, m, Z) ← assign K t b o new m
+          let (new, m, Z) ← store K t i new m
           guard (apart (effects X) Z)
           return (.value (if first then new else old), m, X ++ Y ++ Z)
       | .none => none
@@ -230,20 +290,20 @@ def evalBinary (K : Composites) (op : C.binary_operator) (s t : Ctypes.type)
           if ← Cop.bool_val v s m then return (.value (Val.of_bool true), m, settle X)
           else evalSecond K t X (r m)
       | .assign => do
-          let (.place p o, m, X) ← l | none
+          let (i, m, X) ← l
           let (v, m, Y) ← rvalue K t (r m)
           guard (apart X Y)
-          let w ← Cop.sem_cast v t s m
-          let (_, m, Z) ← assign K s p o w m
+          let w ← Cop.sem_cast v t (i.type s) m
+          let (w, m, Z) ← store K s i w m
           guard (apart (effects (X ++ Y)) Z)
           return (.value w, m, X ++ Y ++ Z)
       | .update q => do
-          let (.place p o, m, X) ← l | none
+          let (i, m, X) ← l
           let (v, m, Y) ← rvalue K t (r m)
-          let (old, R) ← fetch K s m (.place p o)
+          let (old, R) ← fetch K s m i
           guard (apart (X ++ R) Y)
           let w ← Cop.sem_cast (← Cop.sem_binary_operation K.env q old s v t m) (← u) s m
-          let (_, m, Z) ← assign K s p o w m
+          let (w, m, Z) ← store K s i w m
           guard (apart (effects (X ++ Y)) Z)
           return (.value w, m, X ++ R ++ Y ++ Z)
       | .none => none
