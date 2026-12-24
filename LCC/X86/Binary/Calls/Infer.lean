@@ -39,6 +39,13 @@ def unsettled (joins : Bool) (A : Abs) (i : Asm.Instruction) : Bool :=
     | .Pcmpq_rr a b => joins && decide (num a ∉ A.plain ∧ num b ∉ A.plain)
     | _ => false
 
+/-- Truncation of the index of a jump table, whose upper half is not known to
+    be zero. The run decides. -/
+def narrows (facts : Option Abs) (i : Asm.Instruction) (next : Option Asm.Instruction) : Bool :=
+  match facts, i, next with
+  | some A, .Pmovls_rr d, some (.Pjmptbl r _) => decide (d = r ∧ num d ∉ A.short)
+  | _, _, _ => false
+
 /-- Whether a line is accepted only under a condition on the run. `joins`
     says that some constants share bytes. -/
 def needs (joins : Bool) (facts : Option Abs) (i : Asm.Instruction) : Bool :=
@@ -121,6 +128,8 @@ def flow (P : List Promise) (marks : Nat → Bool) (code : Asm.code) (k : Nat) (
     | none =>
       match i with
       | .Pleaq d (.Addrmode none none (.inr _)) => next (A.located d)
+      | .Pmovls_rr d =>
+        next (({ A with short := (if narrows (some A) i code[k+1]? then [num d] else []) ++ A.short } : Abs).after i [])
       | .Pmov_rs d id =>
         next (if P.any fun p => decide (p.id = id) && p.outside then A.loaded .Mint64 d none else A.fetched .Mint64 d)
       | .Pjmptbl _ tbl => tbl.flatMap fun l => ((label_pos l 0 code).map fun t => (t.toNat,A.tabled)).toList

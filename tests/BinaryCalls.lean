@@ -150,6 +150,10 @@ private def dec (bs : Bytes) := decode.run bs
 #guard (dec [0x8b,0x05,0,0,0]).isNone           -- truncated displacement
 
 -- Scalar floating point, and 64-bit operations with an operand in memory.
+#guard dec [0x0f,0xc9] == some ⟨2,.unary false .swap 1⟩
+#guard dec [0x49,0x0f,0xc8] == some ⟨3,.unary true .swap 8⟩
+#guard (dec [0x66,0x0f,0xc8]).isNone             -- the result of BSWAP on 16 bits is undefined
+#guard reversed (0x0102030405060708#64) == 0x0807060504030201#64 && reversed (0x01020304#32) == 0x04030201#32
 #guard dec [0x66,0x0f,0x28,0xc1] == some ⟨4,.vector (.copy 0 1)⟩
 #guard dec [0xf2,0x0f,0x58,0xc1] == some ⟨4,.vector (.arith true .add 0 1)⟩
 #guard dec [0xf3,0x45,0x0f,0x5e,0xc1] == some ⟨5,.vector (.arith false .div 8 9)⟩

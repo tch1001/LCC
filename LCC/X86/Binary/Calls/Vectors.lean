@@ -178,7 +178,7 @@ theorem Facts.anyV_step {E : Env} {ge : genv} (good : E.Good ge)
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   unfold Fair at fair
   rw [accessV_access form] at fair
-  have fair := fair.2.2.2.2 _ _ _ _ form
+  have fair := fair.2.2.2.2.1 _ _ _ _ form
   have ha := address_eval ge place h.regs
   cases load with
   | true =>

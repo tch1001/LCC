@@ -20,7 +20,7 @@ theorem is a forward simulation from the expanded Asm semantics.
    displacement or relative to RIP, MOV, MOVSX, MOVZX, MOVSXD, LEA (32 and
    64-bit addressing, RIP-relative), ADD, SUB, AND, OR, XOR, CMP, TEST, NEG,
    NOT, one, two and three operand multiplication, DIV and IDIV with #DE, CDQ
-   and CQO, shifts and ROR by a constant or CL, CMOVcc, SETcc. Scalar SSE: moves,
+   and CQO, shifts and ROR by a constant or CL, BSWAP, CMOVcc, SETcc. Scalar SSE: moves,
    loads and stores, arithmetic, comparison, conversion, square root, XORPS and
    ANDPS with a mask in memory, with sixteen registers of which the low 64 bits
    are modelled. String moves with and without REP. MOV to a part of a register (8 and
@@ -81,7 +81,9 @@ theorem is a forward simulation from the expanded Asm semantics.
    upper half is zero), and ADD changes the flags, which Asm keeps (`Abs.stale`:
    nothing is known about the flags, so no instruction may read them). Functions of the
    program promise each other zero upper halves of parameters (`Fn.brief`) and of
-   results (`Yield.short`), and callee-saved registers keep theirs across calls.
+   results (`Yield.short`), and callee-saved registers keep theirs across calls. In a dense switch on
+   a 64-bit value the range check gives the zero upper half, which the certificate does not see. Then the
+   truncation before the jump is a guarded line (`Narrow`).
 12. Constants which the linker merges (`Var.shared`): equal strings and equal ends of
    strings have common addresses. Both blocks are read-only and the bytes agree
    where they overlap (`Var.meets`). Addresses in two different merged constants
@@ -277,6 +279,8 @@ defect is in the printer, outside of CompCert's proof. A repair would print
 the upper half is provably zero (48, 58, `tests/binary/jump_table.c`, `jump_calls.c`).
 A dense switch on a parameter is accepted if every call in the program provides a zero
 upper half. The function alone would not be right for callers from other compilers.
+For other indices one run of the Asm decides (`checkImageRun`): `long_switch.c` has a dense switch on
+`long long` and is accepted, `jump_upper.c` is refused also with a run.
 
 ## Tests
 
@@ -292,10 +296,10 @@ program is tested as PIE and as ET_EXEC. The columns say which checker accepts i
 | Checker | Programs of `tests/c` |
 |---|---|
 | `check` (object and image) and `checkImage` | 01-08 16 17 20 24 26 29 32 34, `pc32.c` |
-| `checkImage` | 13 18 23 25 28 33 35, `jump_table.c`, `jump_calls.c` |
+| `checkImage` | 13 18 23 25 28 33 35, `jump_table.c`, `jump_calls.c`, `swap.c` |
 | `checkImage`, output of `printf` and others by `checkImage_answers` | 14 15 48 56 59 64 69 73 83 84 |
 | `checkImage`, long run not made | 38 40 41 42 43 47 60 |
-| `checkRun` (first four) and `checkImageRun` | 10 11 12 21, 09 31, `moves.c` |
+| `checkRun` (first four) and `checkImageRun` | 10 11 12 21, 09 31, `moves.c`, `long_switch.c` |
 | `checkImageWith` (with a run of the Asm) | 27 30 36 39 45 46 52 55 58 70 71 74 79 81, `unsigned_long.c` |
 | `checkImageRaw` (copies of bytes) | 29 |
 | `checkImageRawWith` | 11 53 68 77 78 |
@@ -321,10 +325,18 @@ Surveys by hand of other programs, PIE and ET_EXEC:
 
 * c-testsuite: 207 of the 208 programs which `lcc` compiles are accepted, 192 of them statically. The other
   one (00189) writes to `stdout`.
+* CompCert's `test/regression`: 67 files give a program here (the others need options or another target, or have no
+  `main`), and 48 of them have a behavior here with exit code 0. These are accepted with the native output,
+  except builtins-arm (`__builtin_bswap16`), builtins-x86 (`minsd`) and extern2 (stores the address of a library function).
+  The others stop in the semantics (volatile, `va_arg`, FMA, library functions without a meaning).
 * CompCert's `test/c`: accepted statically: binarytrees, fib, integr, lists, nbody, nsieve, nsievebits,
-  perlin, qsort, spectral, vmach. With a run: fft, fftsp, almabench, fannkuch and knucleotide (the runs without their
-  input end early), aes, sha1, sha3 and siphash24 with a shorter benchmark loop (up to 233087 steps, output as native).
-  chomp and fftw need more than 10^6 steps. mandelbrot writes to `stdout`.
+  perlin, qsort, spectral, vmach. This is about the images only. Most of these programs read `argc`,
+  which has no value in CompCert's initial state, so they have no behavior there and the theorem says nothing about them. The same
+  holds for almabench, fannkuch, fft, fftsp, knucleotide, bisect and mandelbrot (`argc`, or a function
+  without a meaning here such as `fmod`), whose images are accepted with a run up to that point.
+  aes, sha1, sha3 and siphash24 have a behavior. With a shorter benchmark loop they
+  are accepted with a run (31042, 24505, 233087 and 50433 steps, output as native). With the
+  original loops, and for chomp, fftw and vmach, 10^6 steps are not enough.
 
 ## Log
 
@@ -363,3 +375,4 @@ Surveys by hand of other programs, PIE and ET_EXEC:
 * 2026-12-24 14:20 · `Answers.allocator`. External functions which write memory: `checkImageWrites` and its theorem.
 * 2026-12-24 14:48 · `Answers.strings`, `strings.c`, `overflow.c`. An index of a jump table after a mask has a zero upper half.
 * 2026-12-24 15:10 · Variables which are only declared (`declared.c` with `stderr`), 68.
+* 2026-12-24 15:40 · Dense switches on 64-bit values with a run (`long_switch.c`), BSWAP (`swap.c`). Survey of `test/regression`.
