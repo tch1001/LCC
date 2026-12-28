@@ -51,7 +51,11 @@ file that the new check refuses for its stack had a theorem that said
 nothing. That the segments are apart is more than a start state needs (equal
 bytes could overlap); the writer puts the data after the text, and this is
 checked for each file, not proved for the writer. The 360 runs of
-`tests/arm-static.py` are accepted as before.
+`tests/arm-static.py` are accepted as before. In a probe of stack sizes the
+new check never was the one that refused: the layout of `build` refuses a
+stack that does not fit first (a stack of 2^32 - 132096 bytes is accepted,
+one of 2^32 - 131072 is not), so the check is the route of the proof and no
+new limit for a user.
 
 ### Volatile accesses to memory
 
@@ -237,7 +241,14 @@ volatile objects of seven types runs in Lean with the right output and
 status; so does one with volatile `long long` objects, also through a
 pointer; a program that uses a volatile global variable is refused, and its
 settled form runs with the right output; a volatile variable that is not used
-is no obstacle; a compiled file is `startable`. It prints the axioms of
+is no obstacle; two files that share a volatile global variable are refused
+and run as settled units, in both orders; a compiled file is `startable`,
+also with 2^31 bytes of stack, and a stack of 2^32 - 2^17 bytes is refused;
+one program with `__builtin_bswap16`, `bswap32`, `bswap64`, `fabs`, `fabsf`,
+`fsqrt`, `sel` on `int` and `long long`, and `memcpy_aligned` of 120 bytes
+ends with the status that says all eight results are those of C; each of
+`__builtin_clz`, `ctz`, `clzl`, `ctzl`, `clzll`, `ctzll` and `membar` is
+refused with the message that there are no machine words. It prints the axioms of
 `volatile_step`, `long_load`, `long_store`, `calm_ok`, `settle_same`,
 `settle_settled`, `Elf.started_exists`, `Elf.started_room` and the two
 `hosted_startable` (`propext`, `Classical.choice`, `Quot.sound`, or fewer).
@@ -265,9 +276,24 @@ and the words of the new builtins are those of `Pldr` and `Pstr`.
 ### Next
 
 1. Meaning and machine words for `__builtin_clz`, `ctz`, their 64-bit forms
-   and the barriers (67_builtin_ops, 82_builtin_boundaries). CompCert gives
-   these builtins no meaning, so the C side needs one first (`Upper.hosted`),
-   then runs of up to 13 words with branches.
+   and the barriers (67_builtin_ops, 82_builtin_boundaries; of the builtins
+   in these two files only these seven are refused, see the guards in
+   `tests/ARMHosted.lean`). CompCert gives these builtins no meaning. In
+   `Upper.hosted` (`LCC/ARM/Upper/Services.lean`, line 79) such a function is
+   one event with any result, like every function defined elsewhere, and no
+   machine word makes that event, so the loader refuses the instruction. The
+   steps: (a) a third kind of function in `Upper.hosted` and in
+   `Events.hosted` (`LCC/ARM/Services.lean`, line 152), without an event, with the result as a function of
+   the arguments (count of zeros; nothing for a barrier), its
+   `ExtcallProperties`, and `Upper.hosted_agree` for it; (b) the same fact as
+   a field of `Ordinary` (`Machine/Volatile.lean`, line 44), so that the
+   machine layer can use it; (c) words in `builtinWords` and a case in
+   `volatile_step`: one word for `clz`, five for `ctz`, and for `ctzll` a
+   run of 13 words with a branch inside one instruction of the expanded
+   assembly, which no instruction has today (`Run` is a straight line); the
+   barrier is no word, which the simulation has only for labels. Step (a)
+   changes what the C program means, so it changes the statement of every
+   `hosted_` theorem, for the better.
 2. `exit` as a third request to the kernel (37_binarytrees).
 3. The closure of `lcc-arm` imports Mathlib (found by the integration lane):
    `Machine/Conversions.lean`, `ToInteger.lean`, `Quotient.lean` and
