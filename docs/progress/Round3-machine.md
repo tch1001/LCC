@@ -380,7 +380,8 @@ What is still assumed about the start, and why it cannot be proved here:
 
 ## Upstream findings
 
-One finding, reproduced with ccomp 3.17. Nothing was reported to anyone.
+Two findings, reproduced with ccomp 3.17. Nothing was reported to anyone. The first is wrong code, the second a
+gap in the semantics with right code.
 
 ### Dense switches: wrong code in CompCert 3.17 and here
 
@@ -405,6 +406,25 @@ A dense switch on a parameter is accepted if every call in the program provides 
 upper half. The function alone would not be right for callers from other compilers.
 For other indices one run of the Asm decides (`checkImageRun`): `long_switch.c` has a dense switch on
 `long long` and is accepted, `jump_upper.c` is refused also with a run.
+
+### Bit-fields of local structures: no behavior for the first store
+
+```c
+struct s { unsigned a : 3; unsigned b : 5; };
+int main(void) { struct s x = { 5, 7 }; return x.a + x.b; }
+```
+
+`ccomp -interp` of 3.17 stops with "Stuck state: in function main, expression `<loc x> = 5`", "ERROR: Undefined
+behavior". The program compiled by ccomp returns 12. The same happens without an initializer
+(`struct s x; x.a = 5; return x.a;`: stuck in the interpreter, 5 when compiled). Read off the sources:
+`store_bitfield_intro` (cfrontend/Cop.v:1135, and the same rule in the port) asks
+`Mem.loadv (chunk_for_carrier sz) m addr = Some (Vint c)`, so the storage unit has to hold a defined integer
+before the first store into it, and the stuck expression shows that the initializer of a local is elaborated into
+stores of the members. C gives both programs a value: after the stores all named bits are set. So CompCert C has no
+behavior for a local structure whose first access to a storage unit is a store to a bit-field, its theorem says
+nothing about such a program, and the generated code is nevertheless the expected one. `lcc` behaves the same and
+stays as it is. It concerns 19, 54 and 66 of `tests/c`: their images can be accepted, but no statement with a
+behavior applies. Whether this is known upstream was not looked up.
 
 ## Tests
 
