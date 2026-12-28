@@ -5,7 +5,10 @@
 # more than it claims: every byte of the segments that are not writable, and
 # in the writable ones every object symbol of the symbol table, not only the
 # variables of the program. Places under a relocation other than
-# R_X86_64_RELATIVE are free, as in the definition.
+# R_X86_64_RELATIVE are free, as in the definition. It also checks the
+# premises on registers at that point: RSP is 8 modulo 16, there are 8 MiB
+# between the stack pointer and the segments, the direction flag is clear and
+# MXCSR is 0x1f80.
 # With --all every byte of every segment is compared, which is not what the
 # definition says and fails: the dynamic loader changes the dynamic section
 # and the table at DT_PLTGOT. This is the control that the comparison can fail.
@@ -63,7 +66,8 @@ def check(exe):
     with open(script, 'w') as f:
         f.write('import gdb\n'
                 'bias = int(gdb.parse_and_eval("$pc")) - %d\n'
-                'open(%r, "w").write(str(bias))\n' % (main, os.path.join(work, 'bias')))
+                'state = [bias] + [int(gdb.parse_and_eval(r)) for r in ("(unsigned long)$rsp", "$eflags", "$mxcsr")]\n'
+                'open(%r, "w").write(" ".join(map(str, state)))\n' % (main, os.path.join(work, 'bias')))
         for k, (flags, off, addr, filed, size) in enumerate(segs):
             f.write('open(%r, "wb").write(bytes(gdb.selected_inferior().read_memory(bias + %d, %d)))\n'
                     % (os.path.join(work, 'seg%d' % k), addr, size))
@@ -73,10 +77,17 @@ def check(exe):
     for c in cmds: gdb += ['-ex', c]
     subprocess.run(gdb + [exe], capture_output=True, stdin=subprocess.DEVNULL)
     try:
-        bias = int(open(os.path.join(work, 'bias')).read())
+        bias, rsp, eflags, mxcsr = map(int, open(os.path.join(work, 'bias')).read().split())
     except OSError:
         return 'gdb did not reach main'
     if w(16, 2) == 2 and bias != 0: return 'ET_EXEC at bias %d' % bias
+    # The other premises about the first state: the stack pointer is 8 modulo
+    # 16 and above all segments with 8 MiB between, the direction flag is
+    # clear, and MXCSR has its default value.
+    if rsp % 16 != 8: return 'RSP is %d modulo 16' % (rsp % 16)
+    if any(rsp - 8388600 < bias + addr + size for flags, off, addr, filed, size in segs): return 'a segment near the stack'
+    if eflags // 1024 % 2 != 0: return 'direction flag set'
+    if mxcsr != 0x1f80: return 'MXCSR is 0x%x' % mxcsr
     settled = free = bad = 0
     first = ''
     for k, (flags, off, addr, filed, size) in enumerate(segs):
