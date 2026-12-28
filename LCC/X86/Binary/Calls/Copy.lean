@@ -79,6 +79,21 @@ theorem Facts.backing {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k pc A 
   · have := shallow_ofs (hd _ _ h.sp) (by omega)
     omega
 
+/-- A position of an address which is not below RSP, when RSP itself need
+    not be inside the block. -/
+theorem stack_inside {E : Env} {j : Nat} {o : Ptrofs} (hw : E.w.Fits) (deep : E.Backed j)
+    (h : outer - (j : Int) ≤ POfs.unsigned o) (ho : POfs.unsigned o < outer) :
+    ∃ i : Nat, o = ofs (i : Int) ∧ i ≤ j ∧ i ≤ E.w.depth ∧ 0 < i ∧ POfs.unsigned o = outer - i ∧
+      ∀ x, Rel E.w (.Vptr E.w.stk o) x → x.toNat = E.w.top - i := by
+  have := outer_eq
+  have hu : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
+  have he : o = ofs (((outer - POfs.unsigned o).toNat : Nat) : Int) :=
+    (offset_ofs o).trans (congrArg ofs (by omega))
+  have hd := deep (outer - POfs.unsigned o).toNat (by omega) (by omega)
+  refine ⟨(outer - POfs.unsigned o).toNat,he,by omega,hd,by omega,by omega,fun x hx => ?_⟩
+  rw [he, Rel.stack, slot_ofs] at hx
+  rw [hx, position_toNat hw (by omega)]
+
 /-- Where n bytes are read: in a variable, or in the frames above position j. -/
 def World.Reads (w : World) (j n : Nat) (b : LCC.Block) (o : Ptrofs) : Prop :=
   (w.place b).isSome = true ∨ b = w.stk ∧ ∃ i : Nat, o = ofs (i : Int) ∧ i ≤ j ∧ n ≤ i
@@ -99,8 +114,8 @@ theorem Into.goal {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm A
     (h : Into E.table E.vars rs m A n cells src (.Vptr db d))
     (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (hd : Data E.w m mm) (hv : Matched (MRel E.w) cells ys)
     (global : ∀ sb so, src = .Vptr sb so → (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells ys) :
-    (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ lo hi,
-      Active E.table m E.w.stk A (POfs.unsigned (ofs (j : Int))) lo hi ∧
+    (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ p lo hi,
+      (p = POfs.unsigned (ofs (j : Int)) ∨ p = outer - (j : Int)) ∧ Active E.table m E.w.stk A p lo hi ∧
         lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi := by
   rcases h with ⟨hg,tame⟩ | ⟨p,lo,hi,hp,active,h1,h2⟩
   · refine .inl ⟨hg.placed good sp hd,?_⟩
@@ -110,14 +125,14 @@ theorem Into.goal {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm A
   · rw [sp] at hp
     injection hp with hb hp
     subst hb hp
-    exact .inr ⟨rfl,lo,hi,active,h1,h2⟩
+    exact .inr ⟨rfl,_,lo,hi,.inl rfl,active,h1,h2⟩
 
 theorem Into.place {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm A} {j n : Nat} {cells sb so db d} {ys : Bytes}
     (h : Into E.table E.vars rs m A n cells (.Vptr sb so) (.Vptr db d))
     (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (hd : Data E.w m mm) (hv : Matched (MRel E.w) cells ys)
     (global : (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells ys) :
-    (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ lo hi,
-      Active E.table m E.w.stk A (POfs.unsigned (ofs (j : Int))) lo hi ∧
+    (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ p lo hi,
+      (p = POfs.unsigned (ofs (j : Int)) ∨ p = outer - (j : Int)) ∧ Active E.table m E.w.stk A p lo hi ∧
         lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi :=
   h.goal good sp hd hv fun _ _ e => by cases e; exact global
 
@@ -164,13 +179,13 @@ theorem Scene.source {E : Env} {ge : genv} (good : E.Good ge) {m : LCC.Mem} {mm 
 
 /-- Bytes written to a variable, or to the data of an active function. -/
 theorem Scene.target {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
-    {m m' : LCC.Mem} {mm : Machine.Mem} {A e cs args result n cells db d} {ys : Bytes} {y : Word}
+    {m m' : LCC.Mem} {mm : Machine.Mem} {A e cs args result} {n : Nat} {cells db d} {ys : Bytes} {y : Word}
     (h : Scene E m mm A e cs args result) (formed : A.Formed) (low : e ≤ E.w.depth)
     (deep : E.Backed (e + A.frame)) (pos : 0 < n) (length : cells.length = n) (hy : Rel E.w (.Vptr db d) y)
     (hv : Matched (MRel E.w) cells ys) (hst : Put m db (POfs.unsigned d) cells m')
-    (place : (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ lo hi,
-      Active E.table m E.w.stk A (POfs.unsigned (ofs ((e + A.frame : Nat) : Int))) lo hi ∧
-        lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi) :
+    (place : (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ p lo hi,
+      (p = POfs.unsigned (ofs ((e + A.frame : Nat) : Int)) ∨ p = outer - ((e + A.frame : Nat) : Int)) ∧
+      Active E.table m E.w.stk A p lo hi ∧ lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi) :
     Scene E m' (write mm y.toNat ys) A e cs args result := by
   have := outer_eq
   have small := formed.2.2.2.1
@@ -179,7 +194,7 @@ theorem Scene.target {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E
   have hz : ys.length = n := hv.1 ▸ length
   have writable : ∀ i : Nat, i < n → Mem.perm m db (POfs.unsigned d + i) .Cur .Writable :=
     fun i hi => hst.allowed _ (by omega) (by omega)
-  rcases place with ⟨hg,clean⟩ | ⟨rfl,lo,hi,active,h1,h2⟩
+  rcases place with ⟨hg,clean⟩ | ⟨rfl,p,lo,hi,hp,active,h1,h2⟩
   · obtain ⟨a,k,hpl,l1,l2,_,hb,hw⟩ := h.data.span good.fits pos hg hy writable
     have hj : E.w.joined db = false := by
       cases hj : E.w.joined db with
@@ -195,14 +210,17 @@ theorem Scene.target {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E
   · have hlow := active.low
     have hblock := h.bounded _ _ _ (writable 0 pos)
     have hmax : stackSize = 8388608 := rfl
-    have hin := ofs_inside (j := e + A.frame) (by omega) (by omega)
-    have high := active.high good len hin.2 formed h.stack
-    obtain ⟨j,rfl,_,hj,_,ho,_,hr⟩ := stack_position good.fits (by omega) (deep _ (Nat.le_refl _))
-      (by omega : _ ≤ POfs.unsigned d) (by omega)
+    have hp : p = outer - ((e + A.frame : Nat) : Int) := by
+      rcases hp with rfl | rfl
+      · exact (ofs_inside (j := e + A.frame) (by omega) (by omega)).2
+      · rfl
+    subst hp
+    have high := active.high good len rfl formed h.stack
+    obtain ⟨j,rfl,_,hj,_,ho,hr⟩ := stack_inside good.fits deep (by omega : _ ≤ POfs.unsigned d) (by omega)
     rw [hr y hy]
     obtain ⟨w1,w2,w3,w4,_⟩ := written_put good h.mem h.bounded h.data h.outside (by omega) hj hv hst
     obtain ⟨fr,st⟩ := active.write good len (n := n) (xs := ys)
-      h.bounded hst length hz hj (by omega) (by omega) hin.2 formed low h.frame h.stack
+      h.bounded hst length hz hj (by omega) (by omega) rfl formed low h.frame h.stack
     exact ⟨w1,w2,w3,w4,st,fr⟩
 
 /-- Bytes written to the frame. -/
@@ -213,7 +231,8 @@ theorem Scene.own {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm 
     (hy : Rel E.w (.Vptr E.w.stk (ofs ((e + A.frame - o : Nat) : Int))) y) (hv : Matched (MRel E.w) cells ys)
     (clean : known = true → Matched (CleanCell E.w) cells ys)
     (hst : Put m E.w.stk (POfs.unsigned (ofs ((e + A.frame - o : Nat) : Int))) cells m') :
-    Scene E m' (write mm y.toNat ys) (A.covered n (some o) known) e cs args result := by
+    Scene E m' (write mm y.toNat ys) (A.covered n (some o) known) e cs args result ∧
+      Above E m m' mm (write mm y.toNat ys) e := by
   have := outer_eq
   have small := formed.2.2.2.1
   have limit := good.fits.limit
@@ -248,7 +267,8 @@ theorem Scene.own {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm 
       · have := away _ hp
         have := formed.2.2.2.2.1 _ this.1
         omega
-  refine ⟨w1,w2,w3,w4,h.stack.above good (w5 e (by omega)) low,fr.saved,fr.value,fr.slot,fun p hp => ?_⟩
+  refine ⟨⟨w1,w2,w3,w4,h.stack.above good (w5 e (by omega)) low,fr.saved,fr.value,fr.slot,fun p hp => ?_⟩,
+    w5 e (by omega)⟩
   replace hp : p ∈ (if known = true ∧ n = 8 then [o] else []) ++
     A.spill.filter fun p => decide (o + n ≤ p ∨ p + 8 ≤ o) := hp
   rcases List.mem_append.mp hp with h1 | h1
@@ -599,7 +619,7 @@ theorem Facts.pair_step {E : Env} {ge : genv} (good : E.Good ge)
     (form : Raw.pair i i' = some (r,a,b,n.bytes)) (load : f.fetch pc = some ⟨m1,op1⟩)
     (source : Operand E.table E.vars f (pc+m1) (.take n (num r)) a op1) (store : f.fetch (pc+m1) = some ⟨m2,op2⟩)
     (target : Operand E.table E.vars f (pc+m1+m2) (.store n (num r)) b op2) (sp : r ≠ .RSP) (free : r ∉ parts b)
-    (next : f.Reaches (k+2) (A.through r n a b) (pc+m1+m2))
+    (wide : Wide E rs m A e) (next : f.Flows (k+2) (A.through r n a b) (pc+m1+m2))
     (hx : Raw.copy ge r a b n.bytes rs m = some st') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc,pc+m1].map fun p : Nat => E.at f p) t ∧ Match E st' t := by
   obtain ⟨sb,so,db,d,cells,m',ha,hb,hl,hs,rfl⟩ := Raw.copy_inv hx
@@ -636,12 +656,17 @@ theorem Facts.pair_step {E : Env} {ge : genv} (good : E.Good ge)
     · exact hk
     · exact nomatch (h.data.inert c hk _ _ _ (hp 0 pos)).2
   have reads : E.w.Reads (e + A.frame) n.bytes sb so := by
-    rcases fair1 with (⟨o,ho,hi⟩ | hf) | hf
+    rcases fair1 with (⟨o,ho,hi⟩ | hf | aim) | hf
     · rw [own_inv ho, stack_address ge h.sp] at ha
       injection ha with hb ho
       subst hb ho
       exact .inr ⟨rfl,e + A.frame - o,by congr 1; omega,by omega,by omega⟩
     · exact .inl (var (kx hf) (loadbytes_inv hl).1)
+    · obtain ⟨i,_,_,he,_,_,_,h1,h2⟩ := h.aimed good len formed wide pos aim
+      rw [he] at ha
+      injection ha with hb ho
+      subst hb ho
+      exact .inr ⟨rfl,i,rfl,h1,h2⟩
     · exact hf.reads good h.sp h.data deep hsmall pos
   obtain ⟨hv,clean⟩ := scene.source good hsmall deep pos reads hx hl
   have hv := hv.digits MRel.mod bytes
@@ -649,8 +674,14 @@ theorem Facts.pair_step {E : Env} {ge : genv} (good : E.Good ge)
     fun hk => (clean (hk.elim (fun hk => var (kx hk) (loadbytes_inv hl).1) id)).digits (fun h => ⟨h.1,h.2.mod⟩) bytes
   have known : A.Known b → Known E.w (.Vptr db d) := fun hk => kz fun q hq =>
     .tail _ (List.mem_filter.mpr ⟨hk q hq,decide_eq_true fun he => free (num_inj he ▸ hq)⟩)
-  have : ∃ S, A.through r n a b = { A.passed r n with spill := S } ∧
-      Scene E m' (write s.mem z.toNat (Binary.digits n.bytes y.toNat)) { A.passed r n with spill := S } e cs f.args f.result := by
+  have same : ∀ q : Ireg, q ≠ r →
+      nextinstr (nextinstr (Pregmap.set (.IR r) .Vundef rs)) (.IR q) = rs (.IR q) := fun q hq => by
+    change Pregmap.set (.IR r) .Vundef rs (.IR q) = _
+    exact if_neg fun e => hq (Preg.IR.inj e)
+  have : ∃ S W, A.through r n a b = { A.passed r n with spill := S, wide := W } ∧
+      Scene E m' (write s.mem z.toNat (Binary.digits n.bytes y.toNat)) { A.passed r n with spill := S } e cs f.args f.result ∧
+      Wide E (nextinstr (nextinstr (Pregmap.set (.IR r) .Vundef rs))) m'
+        { A.passed r n with spill := S, wide := W } e := by
     unfold Abs.through
     cases ht : A.target n.bytes b with
     | some o =>
@@ -662,22 +693,46 @@ theorem Facts.pair_step {E : Env} {ge : genv} (good : E.Good ge)
         show ((e + A.frame : Nat) : Int) - (o : Int) = ((e + A.frame - o : Nat) : Int) by omega] at hb
       injection hb with hb hd
       subst hb hd
-      have := scene.own good (known := decide (A.Known a)) formed h.low deep pos length hc hz hv
+      obtain ⟨this,above⟩ := scene.own good (known := decide (A.Known a)) formed h.low deep pos length hc hz hv
         (fun hk => clean (.inl (of_decide_eq_true hk))) hst
-      exact ⟨_,rfl,this.mem,this.bounded,this.data,this.outside,this.stack,this.frame.saved,this.frame.value,
-        this.frame.slot,this.frame.spill⟩
+      refine ⟨_,_,rfl,⟨this.mem,this.bounded,this.data,this.outside,this.stack,this.frame.saved,this.frame.value,
+        this.frame.slot,this.frame.spill⟩,?_⟩
+      refine wide.above good len h.stack above rfl rfl fun x hx => ?_
+      obtain ⟨hx,hn⟩ := List.mem_filter.mp hx
+      exact ⟨hx,fun q hq => same q fun e => of_decide_eq_true hn (by rw [← hq, e])⟩
     | none =>
       have := scene.target good len formed h.low deep pos length hz hv hst (by
-        rcases fair2 with (hs | ⟨h1,h2⟩) | hi
+        rcases fair2 with (hs | ⟨h1,h2⟩ | aim) | hi
         · rw [ht] at hs
           exact nomatch hs
         · exact .inl ⟨var (known h2) fun i hi => Mem.perm_implies _ _ _ _ _ _ (hst.allowed _ (by omega) (by omega)) (by constructor),
             clean (.inl h1)⟩
+        · have wide1 : Wide E (Pregmap.set (.IR r) .Vundef rs) m { A with wide := A.wide.filter (·.1 ≠ num r) } e :=
+            wide.move rfl rfl fun x hx => ⟨(List.mem_filter.mp hx).1,fun q hq =>
+              if_neg fun e => of_decide_eq_true (List.mem_filter.mp hx).2 (by rw [← hq, Preg.IR.inj e])⟩
+          have aim1 : ({ A with wide := A.wide.filter (·.1 ≠ num r) } : Abs).Aimed n.bytes b := by
+            unfold Abs.Aimed at aim ⊢
+            split at aim
+            · next q c =>
+              obtain ⟨x,hx,hq,hc⟩ := aim
+              refine ⟨x,List.mem_filter.mpr ⟨hx,decide_eq_true fun e => free ?_⟩,hq,hc⟩
+              rw [show r = q from num_inj (e.symm.trans hq)]
+              exact .head _
+            · exact aim.elim
+          obtain ⟨i,lo,hi,he,act,l1,l2,h3,h4⟩ := wide1.aimed (ge := ge) good len formed h.stack pos aim1
+          rw [hb] at he
+          injection he with e1 e2
+          subst e1 e2
+          have hblock := h.bounded _ _ _ (hst.allowed (POfs.unsigned (ofs (i : Int))) (by omega) (by omega))
+          have hmax : stackSize = 8388608 := rfl
+          have h3 : i ≤ e + A.frame := h3
+          have hin := ofs_inside (j := i) (by omega) (by omega)
+          exact .inr ⟨rfl,_,lo,hi,.inr rfl,act.congr rfl rfl,by omega,by omega⟩
         · exact (hi sb so cells rfl hl).place good h.sp h.data hv fun hg => clean (.inr hg))
-      exact ⟨A.spill,rfl,this.mem,this.bounded,this.data,this.outside,this.stack,this.frame.saved,this.frame.value,
-        this.frame.slot,this.frame.spill⟩
-  obtain ⟨S,he,scene⟩ := this
+      exact ⟨A.spill,[],rfl,⟨this.mem,this.bounded,this.data,this.outside,this.stack,this.frame.saved,this.frame.value,
+        this.frame.slot,this.frame.spill⟩,.none rfl⟩
+  obtain ⟨S,W,he,scene,hw⟩ := this
   rw [he] at next
-  exact ⟨_,go1.append go2,(h1.landed (((pc+m1 : Nat) : Int) + (m2 : Int)) scene).arrive next⟩
+  exact ⟨_,go1.append go2,((h1.landed (((pc+m1 : Nat) : Int) + (m2 : Int)) scene).rewide W).flow hw next⟩
 
 end LCC.Binary.Calls

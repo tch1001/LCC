@@ -26,12 +26,12 @@ runtime=${RUNTIME:-../runtime}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 20 24 26 29 32 34 \
+if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 11 16 17 20 21 24 26 29 32 34 \
   tests/binary/pc32.c -image 13 18 23 25 28 33 35 tests/binary/jump_table.c \
-  tests/binary/jump_calls.c tests/binary/swap.c -run 10 11 12 21 -run-image 09 31 tests/binary/moves.c tests/binary/long_switch.c \
+  tests/binary/jump_calls.c tests/binary/swap.c -run 10 12 -run-image 09 31 tests/binary/moves.c tests/binary/long_switch.c \
   tests/binary/padding.c \
-  -print 14 15 48 56 59 64 69 73 83 84 tests/binary/heap.c \
-  -run-print 27 30 36 52 53 55 58 68 70 71 74 77 78 79 81 \
+  -print 14 15 48 52 56 59 64 69 73 74 83 84 tests/binary/heap.c \
+  -run-print 27 30 36 53 55 58 68 70 71 77 78 79 81 \
   tests/binary/unsigned_long.c -write tests/binary/strings.c tests/binary/declared.c -static 37 38 40 41 42 43 47 60 \
   -refused tests/binary/jump_upper.c \
   -unsafe tests/binary/overflow.c; fi
