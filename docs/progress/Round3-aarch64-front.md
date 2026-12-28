@@ -535,13 +535,17 @@ ran in the emulator, with the C library of the tests and the proved `malloc`:
 | c-testsuite, 220 programs | 187 | all agree with gcc |
 | GCC's `gcc.c-torture/execute`, 1702 files | 736 | 727 agree with gcc, 1 with CompCert; 7 are undefined in C and do what CompCert for x86-64 does; `980709-1` needs a better `pow` than that of the test library |
 | the same on 2026-12-29 with `tests/aarch64-corpus.sh`: 1679 files (GCC at 9bf2a58), 1671 with a `main`, after lane elab's extensions of 24 December | 754: 739 with a static stack bound, 15 for any stack | 751 agree with gcc, built with wrapping signed arithmetic as CompCert defines it (six programs test this), 1 with CompCert; `pr34099-2` reads variables without a value; `980709-1` as above |
+| the texts of that run again on 3e2c1cd, with lane elab at 73e1145 and lane c2c at 8c1f4e4 merged | 756: 741 with a static stack bound, 15 for any stack. The 2 more are `fprintf-1` and `printf-1`: lane elab's preprocessor takes a macro whose variable arguments have a name (918c01b) | 753 agree with gcc, 1 with CompCert; the same two do not |
 | Csmith, seeds 200-259 and 300-499 without 37 that do not end within a second or two | 223 of 223 | all agree with gcc |
 
-The 916 refusals of the torture programs: 526 that the compiler's front end
-does not accept either (GCC's builtins and extensions), 210 by the grammar of
-the source semantics, 134 by the check of Elab, 30 by the preprocessor's, 6
-by C2C's, 4 by the C-to-C passes', and 6 that call a function for which the
-test library has no code. One file has a byte that is not UTF-8.
+The 914 refusals of the torture programs in the last run: 526 that the
+compiler's front end does not accept either (GCC's builtins and extensions),
+210 by the grammar of the source semantics, 136 by the check of Elab, 26 by
+the preprocessor's, 6 by C2C's, 4 by the C-to-C passes', and 6 that call a
+function for which the test library has no code. One file has a byte that is
+not UTF-8. In the run before the merge the preprocessor refused 30 and Elab
+134: of the four programs with such a macro two are accepted now, and Elab
+refuses the other two (`fprintf-chk-1`, `printf-chk-1`).
 
 With stacks of 4 and 64 KB no program without a static bound differs from the
 theorem: it gives the same result, or the beginning of the output and a fault.
