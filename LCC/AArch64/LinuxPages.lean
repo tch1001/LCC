@@ -703,4 +703,34 @@ theorem linux_heap_process_run (h : transf_c_heap syms size p check = .ok f) (fr
     ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b :=
   run_begins safe (linux_heap_process h free page al started above aside) run
 
+/-- The same for programs of several files. -/
+theorem linux_units_process_run (h : transf_c_units syms size ps check = .ok f) (linked : link_list ps = some p)
+    (free : unitsMargin syms ps = some G) (page : PageSize P) (al : N % 16 = 0) (started : Elf.Started f (N + G + P) s)
+    (above : s.sp.toNat ≤ top) (aside : Aside N G s.sp other) (safe : Complements.Satisfies (Csem.semantics p) not_wrong)
+    (run : (running (Elf.linux P f N top s.sp other) symbols s).Star s t u) :
+    ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b :=
+  run_begins safe (linux_units_process h linked free page al started above aside) run
+
+theorem linux_units_heap_process_run (h : transf_c_units_heap syms size ps check = .ok f) (linked : link_list ps = some p)
+    (free : unitsMargin syms ps = some G) (page : PageSize P) (al : N % 16 = 0) (started : Elf.Started f (N + G + P) s)
+    (above : s.sp.toNat ≤ top) (aside : Aside N G s.sp other) (safe : Complements.Satisfies (Csem.semantics p) not_wrong)
+    (run : (running (Elf.linux P f N top s.sp other) symbols s).Star s t u) :
+    ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b :=
+  run_begins safe (linux_units_heap_process h linked free page al started above aside) run
+
+/-- With a static bound for the stack and `malloc`: if the program has no
+    undefined behavior, the process does what the program does, or the
+    beginning of it until the arena is full. -/
+theorem linux_heap_bounded_defined (h : transf_c_heap syms N p true = .ok f) (page : PageSize P) (le : N ≤ M)
+    (started : Elf.Started f (M + P) s) (above : s.sp.toNat ≤ top) (null : ¬ other.writable 0)
+    (safe : Complements.Satisfies (Csem.semantics p) not_wrong)
+    (hb : ProgramBehaves (running (Elf.linux P f M top s.sp other) symbols s) b) :
+    ProgramBehaves (ending (Csem.semantics p)) b ∨ ∃ b' t u, ProgramBehaves (ending (Csem.semantics p)) b' ∧ behavior_prefix t b' ∧
+      b = .GoesWrong t ∧ (running (Elf.linux P f M top s.sp other) symbols s).Star s t u ∧
+      HeapFull (Elf.linux P f M top s.sp other) u := by
+  obtain ⟨b', source, (rfl | ⟨t, rfl, -⟩) | ⟨t, u, e, begins, run, full⟩⟩ := linux_heap_bounded h page le started above null hb
+  · exact .inl source
+  · exact (csem_safe safe _ source).elim
+  · exact .inr ⟨b', t, u, source, begins, e, run, full⟩
+
 end LCC.AArch64.Executable

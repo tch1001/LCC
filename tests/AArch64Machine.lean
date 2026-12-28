@@ -123,6 +123,9 @@ namespace LCC.AArch64
 #print axioms Executable.linux_units_heap_bounded
 #print axioms Executable.linux_bounded_exists
 #print axioms Executable.linux_heap_bounded_exists
+#print axioms Executable.linux_heap_bounded_defined
+#print axioms Executable.linux_units_process_run
+#print axioms Executable.linux_units_heap_process_run
 #print axioms Executable.linux_program_exists
 #print axioms Executable.linux_heap_program_exists
 
