@@ -81,6 +81,11 @@ def checkStub [Caller] (soft : Bool) (r : Loading) (x : Address × ExternalFunct
     decide (x.1.toNat + 4 * st.code.length ≤ r.mid) &&
     !(decide (x.1.toNat ≤ (Caller.address).toNat) && decide ((Caller.address).toNat < x.1.toNat + 4 * st.code.length))
 
+/-- The volatile accesses of the code are ordinary loads and stores: the
+    code has no builtin, or no global variable is volatile. -/
+def quiet (ge : Genv Asm.Fundef) : Bool :=
+  (functions ge).all (fun x => x.2.fn_code.all fun i => !isBuiltin i) || calm ge
+
 /-! ## Loading -/
 
 /-- The program with its code already in `t₀`. `soft` selects the calling
@@ -97,7 +102,7 @@ def build [Caller] (soft : Bool) (p : Asm.Program) (lo mid data size : Nat) (t�
         start := { x := upd (upd (fun _ => 0) 14 Caller.address) 13 (BitVec.ofNat 32 (c.data + size)), pc := main, d := fun _ => 0
                    flags := ⟨false, false, false, false⟩, fflags := ⟨false, false, false, false⟩, mem := look t } }
     if 0 < lo ∧ lo % 16 = 0 ∧ lo ≤ mid ∧ mid ≤ data ∧ data % 16 = 0 ∧ c.code ≤ mid ∧ c.data + size < 2 ^ 32 ∧ size % 8 = 0 ∧
-        checkWorld r ge A = true ∧ r.entries.all (checkStub soft r) = true then some r
+        checkWorld r ge A = true ∧ r.entries.all (checkStub soft r) = true ∧ quiet ge = true then some r
     else none
 
 def storeCode (t : Table) (pc : Address) : List Item → Table
@@ -291,7 +296,7 @@ theorem build_launch (little : cfg.big_endian = false) (h : build soft p lo mid 
   dsimp only at h
   split at h
   · rename_i ok
-    obtain ⟨pos, loal, le, le', dal, code, room, al, world, -⟩ := ok
+    obtain ⟨pos, loal, le, le', dal, code, room, al, world, -, quiet⟩ := ok
     generalize hr : Loading.mk _ _ _ _ _ _ _ = r' at h world
     cases h
     subst hr
@@ -300,7 +305,13 @@ theorem build_launch (little : cfg.big_endian = false) (h : build soft p lo mid 
     obtain ⟨pc, link, aligned, above, codes, values, text, writes, frames⟩ := launch
     dsimp only at pc above codes values text writes
     have high := (s.x 13).isLt
-    refine ⟨by rw [pc]; exact hmain, link, ?_⟩
+    refine ⟨by rw [pc]; exact hmain, link, ?_, fun b f i func mem builtin => ?_⟩
+    rotate_left
+    · rcases Bool.or_eq_true _ _ ▸ quiet with none | calm
+      · have := List.all_eq_true.mp (List.all_eq_true.mp none _ (mem_functions func)) i mem
+        rw [builtin] at this
+        cases this
+      · exact calm_ok calm
     intro m₀ m stk init alloc
     have place : ∀ q b a, Pos.lt b c.next → PTree.get b c.places = some a → placeAt c q b = some a := by
       intro q b a lt h
@@ -436,7 +447,7 @@ theorem load_entries (h : load soft p lo size = some r) : r.mid < 2 ^ 32 ∧ r.e
   split at h
   · rename_i ok
     cases h
-    obtain ⟨-, -, -, -, -, -, room, -, -, stubs⟩ := ok
+    obtain ⟨-, -, -, -, -, -, room, -, -, stubs, -⟩ := ok
     refine ⟨?_, stubs, fun x hx => ?_⟩
     · have := (Cursor.addAll_le p.prog_defs ⟨PTree.empty _, .xH, lo, after (plan p lo 0).code 0 + gap⟩).2.1
       change after (plan p lo 0).code 0 + gap ≤ (plan p lo (after (plan p lo 0).code 0 + gap)).data at this

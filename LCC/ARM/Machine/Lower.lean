@@ -151,8 +151,44 @@ def tableTo (source : Address) : List Pos → Option (List Item)
   | [] => some []
   | l :: tbl => do return (← jumpTo 14 false source (e.label l)) :: (← tableTo (source + 4) tbl)
 
+/-- The base register and the offset of a volatile access, as `Inline.inline`
+    leaves it. -/
+def accessOf : BuiltinArg Preg → Option (Ireg × Int32)
+  | .BA (.IR b) => some (b, 0)
+  | .BA_addptr (.BA (.IR b)) (.BA_int o) => some (b, o)
+  | _ => none
+
+/-- A volatile load is the load of its text (`Asmexpand.vload`). -/
+def volatileLoad (b : Ireg) (o : Int32) : MemoryChunk → BuiltinRes Preg → Option (List Item)
+  | .Mint8unsigned, .BR (.IR r) => access true true .off r b (.SOimm o)
+  | .Mint8signed, .BR (.IR r) => accessHalf .ldrsb .off r b (.SOimm o)
+  | .Mint16unsigned, .BR (.IR r) => accessHalf .ldrh .off r b (.SOimm o)
+  | .Mint16signed, .BR (.IR r) => accessHalf .ldrsh .off r b (.SOimm o)
+  | .Mint32, .BR (.IR r) => access true false .off r b (.SOimm o)
+  | .Mfloat32, .BR (.FR f) => accessFloat true false f b o
+  | .Mfloat64, .BR (.FR f) => accessFloat true true f b o
+  | _, _ => none
+
+/-- A volatile store is the store of its text (`Asmexpand.vstore`). -/
+def volatileStore (b : Ireg) (o : Int32) : MemoryChunk → BuiltinArg Preg → Option (List Item)
+  | .Mint8unsigned, .BA (.IR r) | .Mint8signed, .BA (.IR r) => access false true .off r b (.SOimm o)
+  | .Mint16unsigned, .BA (.IR r) | .Mint16signed, .BA (.IR r) => accessHalf .strh .off r b (.SOimm o)
+  | .Mint32, .BA (.IR r) => access false false .off r b (.SOimm o)
+  | .Mfloat32, .BA (.FR f) => accessFloat false false f b o
+  | .Mfloat64, .BA (.FR f) => accessFloat false true f b o
+  | _, _ => none
+
+/-- The words of a builtin that is left in the code: volatile accesses of at
+    most a word or of a floating-point number. That they are accesses to
+    ordinary memory is a condition on the program (`Loaded.calm`). -/
+def builtinWords : ExternalFunction → List (BuiltinArg Preg) → BuiltinRes Preg → Option (List Item)
+  | .EF_vload c, [a], res => (accessOf a).bind fun x => volatileLoad x.1 x.2 c res
+  | .EF_vstore c, [a, src], .BR_none => (accessOf a).bind fun x => volatileStore x.1 x.2 c src
+  | _, _, _ => none
+
 /-- The words of an instruction at address `pc`. Instructions without a
-    semantics, and builtins, have none. -/
+    semantics have none, and of the builtins only those of `builtinWords`
+    have some. -/
 def lower : Instruction → Option (List Item)
   | .Plabel _ | .Pcfi_adjust _ | .Pcfi_rel_offset _ | .Pnop => some []
   | .Padd r a s => aluOp .add false r a s
@@ -277,6 +313,7 @@ def lower : Instruction → Option (List Item)
   | .Pftouizd r a => some [always (.fp1 .toIntu true 6 (fnum a)),always (.core true (snum (.FR6,false)) (num r))]
   | .Pftosizs r a => some [always (.fp1 .toInt false 6 (fnum a)),always (.core true (snum (.FR6,false)) (num r))]
   | .Pftouizs r a => some [always (.fp1 .toIntu false 6 (fnum a)),always (.core true (snum (.FR6,false)) (num r))]
+  | .Pbuiltin ef args res => builtinWords ef args res
   | _ => none
 
 end

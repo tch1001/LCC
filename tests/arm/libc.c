@@ -9,7 +9,7 @@ typedef int (*cmp)(const void *, const void *);
 #define HOST(name) __asm__(".text\n.globl " #name "\n.balign 4\n.type " #name ",%function\n" #name ": bx lr\n");
 #endif
 extern int printf(const char *, ...);
-HOST(printf) HOST(fprintf) HOST(exit) HOST(abort) HOST(write)
+HOST(printf) HOST(fprintf) HOST(exit) HOST(abort) HOST(write) HOST(getchar)
 HOST(sin) HOST(cos) HOST(tan) HOST(asin) HOST(acos) HOST(atan) HOST(atan2) HOST(pow) HOST(sqrt)
 HOST(floor) HOST(ceil) HOST(exp) HOST(log) HOST(fmod) HOST(fabs)
 /* The run-time ABI. The code under test uses the first two; clang uses all. */

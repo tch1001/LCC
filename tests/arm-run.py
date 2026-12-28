@@ -82,7 +82,7 @@ def round_single(n):
 
 class Machine:
     def __init__(self, target, image):
-        self.target, self.out, self.status, self.error = target, [], None, None
+        self.target, self.out, self.status, self.error, self.given = target, [], None, None, []
         self.symbols = symbols = {}
         for line in sh("llvm-nm", "--defined-only", image).decode().splitlines():
             addr, _, name = line.split()
@@ -113,7 +113,7 @@ class Machine:
             m.reg_write(arm.UC_ARM_REG_CPSR, m.reg_read(arm.UC_ARM_REG_CPSR) | (1 << 9))
         m.reg_write(arm.UC_ARM_REG_C1_C0_2, m.reg_read(arm.UC_ARM_REG_C1_C0_2) | (15 << 20))
         m.reg_write(arm.UC_ARM_REG_FPEXC, 1 << 30)
-        for name in MATH + ["__aeabi_" + n for n in AEABI] + ["printf", "fprintf", "exit", "abort", "write"]:
+        for name in MATH + ["__aeabi_" + n for n in AEABI] + ["printf", "fprintf", "exit", "abort", "write", "getchar"]:
             if name in symbols:
                 at = symbols[name] & ~1
                 m.hook_add(uc.UC_HOOK_CODE, self.hook(name), begin=at, end=at)
@@ -172,6 +172,8 @@ class Machine:
             if c in "di":
                 return ((spec + "d") % signed(v, bits)).encode()
             if c in "uxXo":
+                if v == 0 and c in "xX":
+                    spec = spec.replace("#", "")  # C writes zero without 0x, Python with it
                 return ((spec + ("d" if c == "u" else c)) % v).encode()
             if c == "c":
                 return bytes([v & 255])
@@ -245,6 +247,8 @@ class Machine:
                     if self.reg(0) == 1:
                         self.out.append(bytes(m.mem_read(self.reg(1), self.reg(2))))
                     result = self.reg(2)
+                elif name == "getchar":
+                    result = self.given.pop(0) if self.given else 0xFFFFFFFF
                 elif name in ("exit", "abort"):
                     self.status = self.reg(0) & 255 if name == "exit" else 134
                     m.emu_stop()

@@ -263,4 +263,55 @@ theorem started_launch (h : write r = some f) (started : Started f size s) :
     · exact fixed (.inr ⟨h₁, h₂⟩)
     · exact .inr ⟨h₁, h₂⟩
 
+/-! ## A first state exists
+
+    `Started` is a premise of the theorems about processes. It can be met: by
+    the integration lane of round 3, moved here from its audit. -/
+
+/-- The parts of the file are at different places in memory, with room for
+    `N` bytes of stack above them in the lower half of the address space. -/
+def startable (f : ByteArray) (N : Nat) : Bool :=
+  (parse f).any fun e => decide (e.segments.Pairwise fun a b =>
+      a.address + a.size ≤ b.address ∨ b.address + b.size ≤ a.address) &&
+    e.segments.all fun g => decide (g.address + g.size + N ≤ 2 ^ 31)
+
+theorem segment_unique {f : ByteArray} {l : List Segment} {g : Segment} {x : Nat} {v : BitVec 8}
+    (apart : l.Pairwise fun (a b : Segment) => a.address + a.size ≤ b.address ∨ b.address + b.size ≤ a.address)
+    (hg : g ∈ l) (h : g.byte f x = some v) : l.findSome? (·.byte f x) = some v := by
+  induction apart with
+  | nil => contradiction
+  | @cons a l other _ ih =>
+    rw [List.findSome?_cons]
+    rcases List.mem_cons.mp hg with rfl | hg
+    · rw [h]
+    · have : a.byte f x = none := by
+        have range : ∀ (g : Segment) v, g.byte f x = some v → g.address ≤ x ∧ x < g.address + g.size := by
+          intro g v h
+          unfold Segment.byte at h
+          split at h
+          · assumption
+          · contradiction
+        cases h' : a.byte f x with
+        | none => rfl
+        | some w =>
+          have := range g v h
+          have := range a w h'
+          rcases other g hg with o | o <;> omega
+      rw [this]
+      exact ih hg
+
+/-- `Started` is not empty: there is a first state for every file with
+    separate segments that end `N` bytes below 2 GiB. -/
+theorem started_exists {f : ByteArray} {N : Nat} (h : startable f N) : ∃ s, Started f N s := by
+  obtain ⟨e, he, h⟩ := (Option.any_eq_true ..).mp h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  let s : MState := ⟨fun _ => BitVec.ofNat 32 (2 ^ 31), BitVec.ofNat 32 e.entry, fun _ => 0,
+    ⟨false, false, false, false⟩, ⟨false, false, false, false⟩,
+    fun x => (e.segments.findSome? (·.byte f x.toNat)).getD 0⟩
+  refine ⟨s, ⟨e, he, rfl, fun g hg => ⟨h.2 g hg, fun x v hv => ?_⟩⟩,
+    show (BitVec.ofNat 32 (2 ^ 31)).toNat % 8 = 0 by decide⟩
+  change (e.segments.findSome? (·.byte f x.toNat)).getD 0 = v
+  rw [segment_unique h.1 hg hv]
+  rfl
+
 end LCC.ARM.A32.Elf

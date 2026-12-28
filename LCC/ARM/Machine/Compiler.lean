@@ -33,7 +33,7 @@ theorem lift_backward {L : Semantics} (plain : Plain Conf.cfg) (C : calls.Ok)
     (sim : letI := byteOffsets; BackwardSimulation L (Expanded.semantics Conf.cfg (Events.external_call Conf.cfg calls) size tp)) :
     BackwardSimulation L (running lib Z start tp) :=
   compose_backward_simulation (semantics_single around.library _ _) sim
-    (machine_backward plain (Events.external_ok _ C) around.library around.loaded)
+    (machine_backward plain (Events.external_ok _ C) (.of _ _) around.library around.loaded)
 
 /-- For complete programs without recursion, whose stack is checked: every
     behaviour of the machine is one that C allows, or continues one in which

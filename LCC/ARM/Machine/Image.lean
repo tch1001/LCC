@@ -31,7 +31,8 @@ def place [Caller] (cfg : Config) (lo size : Nat) (p : Asm.Program) : Except Str
     | some (_,ef) => .error s!"the program needs {match ef with | .EF_external n _ | .EF_builtin n _ | .EF_runtime n _ => n | _ => "malloc or free"}"
     | none => match A32.load cfg.soft p lo size with
       | some r => .ok r
-      | none => .error "the program has instructions without machine code, or is too large"
+      | none => .error (if A32.quiet (Genv.globalenv p) then "the program has instructions without machine code, or is too large"
+          else "the program has a volatile global variable, and the machine has only memory")
 
 /-- The code of a complete program for `size` bytes of stack. With `check`,
     that is enough for the program. -/
