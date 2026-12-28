@@ -11,6 +11,7 @@
 # TEXT and STAGES name the two compiled tests; without them the script compiles
 # them. OUT keeps the lines of both tools. JOBS (4) files at a time, each with
 # LIMIT (1800) seconds and BUDGET (1000000) steps for the evaluation of the text.
+# With KEEP=1 a file whose lines are in OUT from an earlier run is not run again.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/text-coverage.XXXXXX")
@@ -28,12 +29,13 @@ out=${OUT:-$work/out}
 mkdir -p "$out"
 ulimit -s unlimited
 export CCOMP_INCLUDE="$runtime/include" SYSTEM_HEADERS=1 lcc runtime text stages out work
-export BUDGET=${BUDGET:-1000000} LIMIT=${LIMIT:-1800}
+export BUDGET=${BUDGET:-1000000} LIMIT=${LIMIT:-1800} KEEP=${KEEP:-}
 
 one() {
   local src=$1 name images=() model
   set -o pipefail
   name=$(basename "$src" .c)
+  if [ -n "${KEEP:-}" ] && [ -s "$out/$name.stage" ] && [ -s "$out/$name.text" ]; then return 0; fi
   for model in -pie -no-pie; do
     # shellcheck disable=SC2046
     if "$lcc" $(sed -n '1s|^// FLAGS: *||p' "$src") -stdlib "$runtime" "$model" "$src" -o "$work/$name$model" 2> /dev/null
