@@ -161,7 +161,7 @@ structure RunsOnLinux (f : ByteArray) (P N : Nat) (bytes : List Int32) (status :
     ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b ∧ possible_behavior writing b ↔
       b = .Terminates (writes bytes) status
 
-/-- `RunsHeap` for the process that Linux makes. Nothing but the file is
+/-- `RunsHeap` for the process that Linux makes. The `other` memory is not
     writable at address 0. The process may stop early in a call of `malloc`
     that finds no room, by a store at address 0. -/
 structure RunsHeapOnLinux (f : ByteArray) (P N : Nat) (bytes : List Int32) (status : Int32) : Prop where

@@ -336,8 +336,7 @@ in the program, and for four programs checked on a copy without it.
 | builtins without a semantics | `ExpandedCompiler`, from CompCert C to expanded assembly | 4, all `va_start`: 22, 51, 75, 76. They have `Compiler.transf_c_program_correct` with the premise `ExternalCalls`, as in CompCert, but no instance of this premise describes `va_start`, which reads the frame of its caller |
 | no static bound for the stack (recursion, calls through pointers) | the same | 10 have the theorem with the premise `FitsStack`; from the raw text the conclusion allows a fault below the stack instead |
 | definitions of variadic functions | raw text: source semantics of the lanes typed, elab and c2c | 5: the four above and 65, whose function never reads its additional arguments |
-| volatile objects | the same, and the machine code of lane aarch64-back | 2: 61 and 80 are accepted without the qualifier. 63 needs this and the next line |
-| `inline` definition with a later `extern` declaration | raw text | 1 (63), together with volatile |
+| volatile objects | the same, and the machine code of lane aarch64-back | 3: 61, 63 and 80 are accepted without the qualifier. Until 2026-12-24 program 63 was also refused for an `inline` definition with a later `extern` declaration; lane elab's source semantics accepts that now (19af9d4, here by the merge), which `tests/aarch64-source.txt` records since 2026-12-29 |
 | packed structures | raw text | 1: 66 is accepted without the attribute |
 | a `switch` that jumps into a loop | raw text, C-to-C passes | 1 (58) |
 | call of a function declared without a prototype and defined in the old style | raw text, check of C2C | 1 (64) |
@@ -524,6 +523,9 @@ With stacks of 4 and 64 KB no program without a static bound differs from the
 theorem: it gives the same result, or the beginning of the output and a fault.
 `tests/aarch64-source.sh` (tests/c to expanded assembly, both ABIs, with a run
 of the text): 110 of 152 accepted, and the results agree with a native build.
+Run again on 2026-12-29 after the merges (2 minutes): the same 110, and the
+42 refusals as recorded but for program 63, whose reason changed (see the
+table of limits).
 
 Commands (Lean ones through `lean-job`):
 
