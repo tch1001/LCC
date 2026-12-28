@@ -210,7 +210,9 @@ In namespace `LCC.Binary.Calls`:
   external functions that obey the contract, and with them the bytes run to the return address of main's caller
   with the events and the result of the Asm, or to a call of `malloc` for which the arena is too small.
   `checkImageRaw_bootable` and `checkImageServed_bootable` (Loader.lean:487, 497): such states with an arena exist
-  for every accepted image. See "The premises of `Answers`, one by one".
+  for every accepted image. `Image.Table.arena`, `checkImageRaw_arena`, `checkImageServed_arena` (Loader.lean:545,
+  571, 582): the premise `Arena` of `Starts` holds for every region with `A + 16` in its first word that is apart
+  from the segments of the file and from the stack region. See "The premises of `Answers`, one by one".
 
 `#print axioms` reports subsets of `propext`, `Classical.choice`, `Quot.sound`.
 
@@ -293,7 +295,7 @@ program has the behavior `Terminates tr n`. What each premise says, and what bec
 | `Caller.room`, `Caller.high` | RSP is above `depth`, and RSP + 8 does not wrap | assumed, unchanged (`Booted.room`, `Booted.high`) |
 | `Caller.apart`, `Caller.clear` | the `depth` bytes below RSP and the return slot meet no function, constant or variable | **proved** from `Booted.apart`: they meet no segment of the file (tested, see below) |
 | `depth` | bytes of stack below the return slot that the program may use | without a run 8388600 (`External.Enough.full`: the stack block of the expanded Asm semantics, 8 MiB, less the return slot), with a run the depth that the checker measured (8 to 1032 bytes in the programs of `tests/binary-calls.sh`) |
-| `D.Fits` | the memory of the library is apart from the stack region, from code and from the variables of the program, and RSP is 8 modulo 16 at the entry | `Performs` and `Starts` replace `D` by an arena `[A, A+N)` of free memory; the alignment stays assumed (tested, see below) |
+| `D.Fits` | the memory of the library is apart from the stack region, from code and from the variables of the program, and RSP is 8 modulo 16 at the entry | `Performs` and `Starts` replace `D` by an arena `[A, A+N)` of free memory; that it is apart from code and variables is **proved** when it is apart from the segments (`Image.Table.arena`); the alignment stays assumed (tested, see below) |
 | `Obeys` | every external function returns to its caller, keeps the callee-saved registers and the stack above its return address, writes only its own memory (and what its `Writer` says), and gives the value and the events of its meaning; `malloc` gives a new block or null | **removed** in `Performs` and `Starts`: functions that obey exist (`Answers.allocator`, `Answers.strings`). That the real C library obeys stays an assumption |
 | `choices` | undefined flags and the answers of the library | universally quantified, no premise |
 
@@ -313,7 +315,7 @@ variables that the checker made, only the file and the names of the program:
 A false statement and its counterexample: the first form of `Loaded` (638020d) said this of every byte of every
 segment. For a real process that is wrong, so the premise could not have been met. glibc 2.35 rewrites entries of the
 dynamic section in place (in a PIE it adds the bias to the values of DT_GNU_HASH, DT_STRTAB, DT_SYMTAB, DT_PLTGOT,
-DT_JMPREL, DT_RELA, DT_VERNEED and DT_VERSYM, and in every file it fills DT_DEBUG), and with lazy binding it fills the
+DT_JMPREL, DT_RELA and DT_VERSYM, and in every file it fills DT_DEBUG), and with lazy binding it fills the
 second and third word of the table at DT_PLTGOT. Smallest case: `tests/c/01_return42.c` as PIE, 30 to 36 bytes of
 `.dynamic` differ from the file at `main`, the first at link-time address 0x3e79; as ET_EXEC with `printf`, 6 bytes
 of `.dynamic` and 12 of `.got.plt`. All of them are in the writable segment and in no symbol, which is why `Settled`
@@ -682,3 +684,58 @@ What each class would need:
 * 2026-12-29 01:15 · 773ecd3, 0d81cd6: the first `Loaded` was false of real processes (the dynamic section and the
   table at DT_PLTGOT, see the counterexample above); now it speaks of settled bytes only. `tests/binary-loaded.sh`:
   168 images, status 0. `tests/binary-survey.sh -lines` again: 48 static, 25 with a run, 11 refused, as before.
+* 2026-12-29 01:20 · 5e41d75: `Image.Table.arena`. `lake build LCC` status 0, `tests/BinaryCalls.lean` passes (112
+  axiom lines).
+
+## Coverage of the 84 programs of `tests/c`
+
+Counted by `tests/binary-survey.sh` on 2026-12-29 at 0d81cd6, both images (PIE and ET_EXEC) of each program, nothing
+executed. "Static" means: `checkImage` or `checkImageRaw` accepts, so `checkImageRaw_runs` and, for the library
+functions that `Console.library` knows, `checkImageRaw_starts` apply to the image, under the premises listed in
+"The premises of `Answers`, one by one" and provided the expanded Asm has a terminating behavior (19 has none).
+"With a run" means: only `checkImageRun`, `checkImageRawWith` or `checkImageWrites` can accept, after evaluating the
+Asm once within the fuel (`checkImageServed_runs`, `checkImageRawWith_starts`, `checkImageWrites_starts`).
+The end-to-end statement from C text is composed by lanes elab and integration, not here.
+
+```
+programs: 84, static: 48, with a run of the Asm at best: 25, refused: 11
+static:  48  01 02 03 04 05 06 07 08 11 13 14 15 16 17 18 19 20 21 23 24 25 26 28 29 32 33 34 35 37 38 39 40 41 42 43 47 48 52 56 59 60 64 69 72 73 74 83 84
+run:     25  09 10 12 27 30 31 36 44 45 46 50 53 54 55 57 58 62 66 68 70 71 77 78 79 81
+refused: 11  22 49 51 61 63 65 67 75 76 80 82
+refused   5  not certified                                           22 51 65 75 76
+refused   2  instruction without a machine form                      67 82
+refused   1  call through a register that is not clean               49
+refused   1  variable ticks                                          61
+refused   1  function iabs                                           63
+refused   1  variable trace                                          80
+run      15  load through a pointer with an index                    09 27 30 36 44 45 46 54 57 58 62 66 68 71 77
+run      10  store through a pointer with an index                   09 27 30 36 44 45 46 68 71 77
+run       9  comparison or difference of addresses                   10 12 27 50 55 58 70 71 77
+run       8  load through a pointer                                  10 12 27 36 45 46 50 71
+run       4  call through a register                                 31 70 78 81
+run       4  copy of bytes through an unknown address                53 62 77 78
+run       3  store through a pointer                                 36 45 46
+run       2  string move                                             68 77
+run       1  code of __compcert_i64_dtou, __compcert_i64_utod        55
+run       1  code of __compcert_i64_utod                             57
+run       1  code of __compcert_i64_dtou                             79
+needs     5  index                                                   09 30 44 54 66
+needs     5  index + pointer                                         36 45 46 62 68
+needs     3  comparison + index + pointer                            27 71 77
+needs     3  comparison + pointer                                    10 12 50
+needs     2  call through a register                                 31 81
+needs     1  call through a register + comparison                    70
+needs     1  call through a register + pointer                       78
+needs     1  comparison + index                                      58
+needs     1  comparison + library code                               55
+needs     1  index + library code                                    57
+needs     1  library code                                            79
+needs     1  pointer                                                 53
+```
+
+The first three lines after the count give the programs of each kind. The lines `refused` and `run` give the check
+that fails, and a program appears in every class of which it has a line. The lines `needs` give for each program with
+a run all that it needs at once ("index": the two classes with an index; "pointer": loads, stores, copies of bytes
+and string moves through other pointers; "library code": the conversion functions of libcompcert.a). Refused: 22, 51,
+65, 75, 76 use `va_arg` or define variadic functions, 67 and 82 use `bsr`, 49 calls through a pointer read from a
+structure in the caller's frame, 61 and 80 have volatile variables, 63 defines the variadic `iabs`.

@@ -49,6 +49,7 @@ for line in open(sys.argv[1]):
     rows.setdefault(f[0], []).append((f[2], f[3]))
 order = {'static': 0, 'run': 1, 'refused': 2}
 kinds = collections.Counter()
+members = collections.defaultdict(list)
 classes = collections.defaultdict(list)
 needs = collections.defaultdict(list)
 def feature(part):
@@ -61,6 +62,7 @@ for src, vs in rows.items():
     worst = max(vs, key=lambda v: order[v[0]])
     kinds[worst[0]] += 1
     number = re.sub(r'^.*/(\d+)_.*$', r'\1', src)
+    members[worst[0]].append(number)
     if worst[0] == 'static': continue
     if worst[0] == 'refused':
         why = re.sub(r'^.*line \d+: ', '', worst[1])
@@ -75,6 +77,8 @@ for src, vs in rows.items():
 print()
 print('programs: %d, static: %d, with a run of the Asm at best: %d, refused: %d' %
       (len(rows), kinds['static'], kinds['run'], kinds['refused']))
+for kind in ('static', 'run', 'refused'):
+    print('%-8s %2d  %s' % (kind + ':', len(members[kind]), ' '.join(members[kind])))
 for (kind, why), numbers in sorted(classes.items(), key=lambda x: (x[0][0], -len(x[1]))):
     print('%-8s %2d  %-55s %s' % (kind, len(numbers), why, ' '.join(numbers)))
 # What each program with a run would need at once: guards on accesses with
