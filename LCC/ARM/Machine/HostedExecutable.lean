@@ -360,6 +360,28 @@ theorem hosted_safe {c : @ExpandedC.Program ⟨o.cfg⟩} (h : hostedExecutable o
   cases linked.symm.trans hc
   exact backward_simulation_same_safe_behavior sim safe run
 
+/-- The two facts about a file of several units in one statement: a first
+    state exists, and from every first state the process is as
+    `hosted_correct` says. -/
+theorem hosted_process (h : hostedExecutable o size s = .ok f) :
+    (∃ start, A32.Elf.Started f size start) ∧ ∀ start, A32.Elf.Started f size start →
+      letI : Conf := ⟨o.cfg⟩
+      letI := Upper.hosted
+      ∃ c, s.linked = some c ∧ BackwardSimulation (A32.status (ExpandedC.semantics c))
+        (A32.conversing o.cfg.target (A32.Elf.zones f size (start.x 13)) (ExpandedC.semantics c).symbolenv start) :=
+  ⟨hosted_startable h, fun _ started => hosted_correct h started⟩
+
 end Units
+
+/-- The two facts about a written file in one statement: a first state
+    exists, and from every first state the process is as `hosted_correct`
+    says. What remains assumed is in the definitions: `Elf.Started` for what
+    Linux does with the file, and `conversing` for the processor and the
+    kernel. -/
+theorem hosted_process (h : hostedExecutable o size true s = .ok f) :
+    (∃ start, A32.Elf.Started f size start) ∧ ∀ start, A32.Elf.Started f size start →
+      letI := @Upper.hosted ⟨o.cfg⟩
+      BackwardSimulation (A32.status (semantics s.whole)) (conversing o f size s start) :=
+  ⟨hosted_startable h, fun _ started => hosted_correct h started⟩
 
 end LCC.ARM.Pipeline

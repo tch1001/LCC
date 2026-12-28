@@ -57,6 +57,15 @@ stack that does not fit first (a stack of 2^32 - 132096 bytes is accepted,
 one of 2^32 - 131072 is not), so the check is the route of the proof and no
 new limit for a user.
 
+`Pipeline.hosted_process` (`HostedExecutable.lean`, line 381, and
+`Pipeline.Units.hosted_process`, line 366, for several files) says both in
+one statement, with the result of the pipeline as its only hypothesis: if
+`hostedExecutable o size true s = .ok f`, then a state `start` with
+`Elf.Started f size start` exists, and for every such state
+`BackwardSimulation (A32.status (semantics s.whole)) (conversing o f size s start)`.
+What is assumed is then only in the definitions: `Elf.Started` for what Linux
+does with the file, and `conversing` for the processor and the kernel.
+
 ### Volatile accesses to memory
 
 CompCert compiles a read or a write through a volatile type to the builtin
@@ -250,8 +259,9 @@ ends with the status that says all eight results are those of C; each of
 `__builtin_clz`, `ctz`, `clzl`, `ctzl`, `clzll`, `ctzll` and `membar` is
 refused with the message that there are no machine words. It prints the axioms of
 `volatile_step`, `long_load`, `long_store`, `calm_ok`, `settle_same`,
-`settle_settled`, `Elf.started_exists`, `Elf.started_room` and the two
-`hosted_startable` (`propext`, `Classical.choice`, `Quot.sound`, or fewer).
+`settle_settled`, `Elf.started_exists`, `Elf.started_room`, the two
+`hosted_startable` and the two `hosted_process` (`propext`,
+`Classical.choice`, `Quot.sound`, or fewer).
 
 The driver now adds the reason to its message when `-static` is refused and
 the bytes of `-stack` are not a multiple of 8 below 2^32 (before, the message
