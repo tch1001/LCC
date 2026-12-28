@@ -14,6 +14,57 @@ describe the largest one and its connection from raw text to machine code.
 
 Branch `round3/elab`. This section has what was added after the lane was taken over on 24 December; the
 sections after it describe the earlier work and were brought up to date where a number changed.
+`round3/machine` 3073c60 is merged (root build 3035 jobs).
+
+## The strongest theorem: from the raw text to a loaded file
+
+`LCC/Driver/Integration/TextStarts.lean`, namespace `LCC.Integration.Source` (semantic proofs; the checks are a
+checked translation validation of one compiler run and one linked file).
+
+| Theorem | Line | Route |
+| --- | --- | --- |
+| **`translateImageRaw_starts`** | 41 | No run. Units with a static bound on the stack that call `printf`, `putchar`, `puts`, … (`Console.library`) |
+| `translateHeapImageStatic_starts` | 54 | No run. The same with `malloc`, for units that do not import `free` |
+| `translateHeapImageWith_starts` | 72 | After one run of the expanded Asm inside the check. `malloc` and `free`, any depth of the stack that the run needs |
+| **`translateWriterImage_starts`** | 97 | After one run. Functions that write memory (`memcpy`, `strcpy`, `sprintf`, …: the 24 of `Strings.console`), `malloc`, `free` |
+| `translateImageRaw_bootable`, `translateWriterImage_bootable` | 125, 136 | The states of the conclusion exist |
+
+Statement of the first one, in words. Premises:
+
+1. `translateImageRaw opts env name source candidate exe temps = some i`: the checks of the lane accepted the raw
+   text `source` with the headers in `env`, the output `candidate` of the real preprocessor, the captured run
+   of the compiler and the bytes `exe` of the linked file (preprocessor model, parser, validator of `Elab`, check
+   of the transformations, c2c's `compileStatic`, machine's `checkImageRaw`). Nothing runs.
+2. `shareable i.imports = true`: the imports of the file can be served by one family of functions, each
+   under one signature (a decidable check on the file).
+3. `Returns (linked Console.library.model temps) env name source (r, t)`: the text, as the preprocessor model
+   translates it, returns `r` with the events `t` under the Cabs source semantics with the model of the
+   library. Nothing is claimed for a text without a value or one that does not end.
+
+Conclusion: `i.exe = exe`, and machine's `Starts` (`LCC/X86/Binary/Calls/Loader.lean` 380) for the depth
+`stackDepth` of 8 MiB: for every load bias and every state `s` that is `Booted` (the segments of the file are
+mapped as its headers and relocations say, RIP is at the symbol `main`, there are `depth` bytes below RSP that
+meet no segment; all registers but RIP and RSP, the flags and all other memory are arbitrary), with RSP
+congruent to 8 modulo 16, and for every arena of free memory, and all values of undefined flags, **there are
+external functions that obey the contract of the library**, and with them the bytes run along one list of
+addresses to the return address of the caller of `main`, make exactly the events `t`, leave `r` in EAX, RSP
+and the callee-saved registers as the ABI says, and change no byte outside the stack below RSP, the variables
+of the image and the arena; or the run stops at a call of `malloc` for which the arena is too small (`Starved`).
+
+What is not in the statement any more: a table of the checker (`Caller`), and a premise that the C library
+obeys a contract. What is still assumed and not proved: the machine model itself (decoder and instruction
+semantics of machine's `step`), that the kernel loads a file as `Booted` says, and that the real C library
+behaves like the functions whose existence is proved (the theorem shows that *some* functions do what the
+model says; glibc is not verified). The theorems with `Answers` (for *all* functions that obey the
+contract) remain, see the next table.
+
+`translateWriterImage_starts` has `composable i.imports` in place of `shareable`, the text returns under
+`heap Strings.console.model` (typed's `malloc` and `free`), the check contains one run of the expanded Asm with a
+budget `fuel` (it refuses when the budget is used up), and `depth` is the stack that this run needed.
+
+Existence (`…_bootable`): for an accepted image, any bias up to 2^45 (0 for a file of type ET_EXEC), any stack
+pointer `sp` with `2^46 + depth ≤ sp` above the segments and any arena of at least 16 bytes above it, there is
+a state that is `Booted` and has this arena. So the conclusion of `Starts` is about at least these states.
 
 ## New theorems (semantic proofs, composed from the theorems of lanes c2c and machine)
 
@@ -177,10 +228,17 @@ system headers, so the declarations that reach the compiler differ from those gc
 
 - The exit status at the level of the machine: `Answers.until` stops at the entry of `exit`; the events before it
   and the register are not in the statement (see above).
-- Goal 4 (relative completeness for the newer fragments) was not started. `validate_iff` and `validateTemps_iff`
-  cover the fragment with objects, including what was added to the source semantics, since the typing relation
-  is stated over the same definitions.
-- The preprocessor still refuses `args...`, `#pragma` and conditions that gcc does not evaluate (`#if 0 && f(`).
+- Relative completeness (goal 4): the note of the first agent lists no fragment without one. Each of the three
+  fragments has its `validate_iff` (acceptance is equivalent to the typing relation), the one with objects also
+  `validateTemps_iff`, and the preprocessor `translates_iff`. What was added to the source semantics since is
+  under the same statements, since the relation is stated over the same definitions. There is no completeness
+  statement for the checks after the validator (transformations, conversion, image): they are tested, not proved
+  complete.
+- The preprocessor reads `#define f(a, rest...)` since 918c01b (`named`, `LCC/Cparser/Preprocess/Directives.lean` 23):
+  it is `#define f(a, ...)` with `__VA_ARGS__` for `rest`. `tests/preprocess/named.c` is validated against `gcc -E`
+  in `tests/preprocess-checked.sh`. A call that leaves the variable arguments out (`f(1)`, which GNU C allows) is
+  still refused. Still refused: `#pragma`, `#line` with macros, and conditions with an operand that gcc does not
+  evaluate (`#if 0 && (0/0)`).
 - The integration lane fixed the defect of `-fstruct-passing` on its branch (261788d). The compiler on this
   branch is unchanged, so `tests/ElabObjectResults.lean` here still records the wrong value 11 of `clash`;
   after the merge the expectation is that of the integration lane.
@@ -190,8 +248,8 @@ system headers, so the declarations that reach the compiler differ from those gc
 ## Next step
 
 Merge `round3/c2c` once it builds with typed's updates, then `round3/elab-count`, and count the values again
-(37 should get one where two calls count in one variable). Then merge `round3/machine` 385d0c3 (ranges of frame data without a run) and run
-`tests/integration/text-coverage.sh` again: programs should move from "after one run" to "every run".
+(37 should get one where two calls count in one variable). For the exit status at the level of the machine, ask
+lane machine for an `Exited` case in `Starts` (see `Answers.until`).
 
 # From raw text to machine code, for every library
 
