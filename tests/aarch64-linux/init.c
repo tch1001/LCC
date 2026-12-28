@@ -219,7 +219,17 @@ static void run(const char *name, u64 stack, i64 limit)
       relay(pipe[0]);
       if ((status & 0xff) != 0x7f) break;
       signal = status >> 8 & 0xff;
-      if (signal != 0x85) continue;
+      if (signal != 0x85) {
+        /* A signal for the program: where it is, and the address of the fault. */
+        u64 at[34], info[16];
+        struct { void *base; u64 size; } io3 = { at, sizeof at };
+        for (int k = 0; k < 16; k++) info[k] = 0;
+        sys(PTRACE, 0x4204, pid, 1, (i64)&io3, 0, 0);
+        sys(PTRACE, 0x4202, pid, 0, (i64)info, 0, 0);
+        text("@@signal "); number(signal); put(' '); hex(at[32], 16); put(' '); hex(info[2], 16); put(' '); hex(at[31], 16);
+        end();
+        continue;
+      }
       signal = 0;
       u64 now[34];
       struct { void *base; u64 size; } io2 = { now, sizeof now };
