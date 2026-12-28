@@ -109,6 +109,7 @@ private def sources : List Name :=
    `compileExecutable_correct, `translate_correct, `translateExecutable_correct, `translateAny_correct,
    `translateAny_every, `translateHeapAny_every, `translateAny_linux, `translateHeapAny_linux,
    `translateAny_signal, `translateHeapAny_signal, `translateAny_process, `translateHeapAny_process,
+   `translateExecutable_process, `translateHeapExecutable_process,
    `translateHeap_correct, `translateHeap_library, `compileHeapRun_correct,
    `translateHeapExecutable_correct, `compileHeapExecutable_correct, `translateHeapAny_correct].map
     (`LCC.AArch64.Integration.Source ++ ·) ++

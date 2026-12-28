@@ -12,6 +12,10 @@
   that is not at address 0 and not just below the stack (`Aside`). In place of
   the check of the file they have a bound: the stack, the margin and a page
   are at most `2 ^ 46` bytes.
+
+  `translateExecutable_process` and `translateHeapExecutable_process` are the
+  same step for texts with a static bound for the stack. There the process
+  does exactly what the text does, whatever else the kernel has mapped.
 -/
 import LCC.AArch64.Integration.Signal
 
@@ -140,5 +144,101 @@ theorem translateHeapAny_process (h : translateHeapAny opts argv M env name sour
     ((translateHeapAny_every h run out N al (translateHeapAny_startable h (Nat.le_trans (Nat.le_add_right ..) le))).only s
       (started.mono (Nat.le_add_right ..)) _ rights symbols b hb possible).weaken
       fun _ bad => ⟨bad.1, rights.exhausted_access bad.1⟩
+
+/-! ## Texts with a static bound for the stack -/
+
+attribute [local instance] Elf.caller
+
+variable {N : Nat} {how : Enough}
+
+/-- `Runs` for the process that Linux makes, with pages of `P` bytes: its
+    rights are the pages of the file, the stack, and any `other` memory. Linux
+    can start the file, and each process that starts so writes `bytes`, ends
+    with `status` and does nothing else. -/
+structure RunsOnLinux (f : ByteArray) (P N : Nat) (bytes : List Int32) (status : Int32) : Prop where
+  starts : ∃ s, Elf.Started f (N + P) s
+  only : ∀ s, Elf.Started f (N + P) s → ∀ top, s.sp.toNat ≤ top → ∀ other symbols b,
+    ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b ∧ possible_behavior writing b ↔
+      b = .Terminates (writes bytes) status
+
+/-- `RunsHeap` for the process that Linux makes. Nothing but the file is
+    writable at address 0. The process may stop early in a call of `malloc`
+    that finds no room, by a store at address 0. -/
+structure RunsHeapOnLinux (f : ByteArray) (P N : Nat) (bytes : List Int32) (status : Int32) : Prop where
+  starts : ∃ s, Elf.Started f (N + P) s
+  only : ∀ s, Elf.Started f (N + P) s → ∀ top, s.sp.toNat ≤ top → ∀ other, ¬ other.writable 0 → ∀ symbols b,
+    ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b → possible_behavior writing b →
+      WritesUntil (Elf.linux P f N top s.sp other) symbols s
+        (fun u => HeapFull (Elf.zones f N s.sp) u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) bytes status b
+
+omit abi in
+/-- The rights of the process on Linux, without a margin below the stack. -/
+theorem linux_plain {P top : Nat} {s : MState} {other : Zones} (pages : Elf.checkPages f = true) (page : PageSize P)
+    (started : Elf.Started f (N + P) s) (above : s.sp.toNat ≤ top) (null : ¬ other.writable 0) :
+    Rights f N 0 s.sp (Elf.linux P f N top s.sp other) :=
+  (pages_rights (G := 0) pages page started above).union null fun _ _ _ => by omega
+
+omit abi in
+theorem Runs.onLinux {P : Nat} (h : Runs f N bytes status) (pages : Elf.checkPages f = true) (room : Elf.checkRoom f = true)
+    (page : PageSize P) (le : N + P ≤ 2 ^ 46) : RunsOnLinux f P N bytes status where
+  starts := Elf.started_exists (Elf.startable_of_room pages room le)
+  only s started _ above other symbols b :=
+    have rights : Rights f N 0 s.sp (Elf.pages P f N _ s.sp) := pages_rights (G := 0) pages page started above
+    h.only s (started.mono (Nat.le_add_right ..)) (Elf.linux P f N _ s.sp other)
+      ⟨fun x h => .inl (rights.le.readable x h), fun x h => .inl (rights.le.writable x h),
+        fun x h => .inl (rights.le.executable x h)⟩ symbols b
+
+omit abi in
+theorem RunsHeap.onLinux {P : Nat} (h : RunsHeap f N bytes status) (pages : Elf.checkPages f = true)
+    (room : Elf.checkRoom f = true) (page : PageSize P) (le : N + P ≤ 2 ^ 46) : RunsHeapOnLinux f P N bytes status where
+  starts := Elf.started_exists (Elf.startable_of_room pages room le)
+  only s started _ above _ null symbols b hb possible :=
+    have rights := linux_plain pages page started above null
+    (h.only s (started.mono (Nat.le_add_right ..)) _ rights.le rights.null symbols b hb possible).weaken
+      fun _ bad => ⟨bad.1, rights.exhausted_access (.inr bad.1)⟩
+
+theorem build_written (built : build opts argv name N how temps c = some f) : Elf.checkPages f = true ∧ Elf.checkRoom f = true := by
+  obtain ⟨_, -, built⟩ := Option.bind_eq_some_iff.mp built
+  obtain ⟨q, -, linked⟩ := Option.bind_eq_some_iff.mp built
+  obtain ⟨i, -, -, -, written, -⟩ := link_inv linked
+  exact ⟨Elf.write_pages written, Elf.write_room written⟩
+
+theorem buildHeap_written (built : buildHeap opts argv name N how temps c = some f) :
+    Elf.checkPages f = true ∧ Elf.checkRoom f = true := by
+  obtain ⟨_, -, built⟩ := Option.bind_eq_some_iff.mp built
+  obtain ⟨q, -, linked⟩ := Option.bind_eq_some_iff.mp built
+  obtain ⟨i, -, -, -, written, -⟩ := linkHeap_inv linked
+  exact ⟨Elf.write_pages written, Elf.write_room written⟩
+
+/-- **From a raw C text with a static bound for the stack to the process that
+    Linux makes.** Whatever the text writes before it calls `exit`, the process
+    writes the same, ends with the same status and does nothing else. The
+    premise `fits` is empty, unless the compiler was told not to look for a
+    bound. Nothing is asked of the memory that the kernel maps besides the
+    file and the stack. -/
+theorem translateExecutable_process
+    (h : translateExecutable opts argv N how env name source candidate temps = some (c, f))
+    (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N)
+    (run : Returns (linked device.model temps) env name source (r, t)) (out : outcome r t = some (bytes, status))
+    {P : Nat} (page : PageSize P) (le : N + P ≤ 2 ^ 46) : RunsOnLinux f P N bytes status := by
+  have runs := translateExecutable_correct h fits run out
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, built, eq⟩ := Option.bind_eq_some_iff.mp h
+  cases eq
+  exact runs.onLinux (build_written built).1 (build_written built).2 page le
+
+/-- **The same for a text that calls `malloc` and `free`.** The process does
+    what the text does, or the beginning of it up to a call of `malloc` that
+    finds no room in the arena; it ends there by a store at address 0. -/
+theorem translateHeapExecutable_process
+    (h : translateHeapExecutable opts argv N how env name source candidate temps = some (c, f))
+    (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N)
+    (run : Returns (linked deviceHeap temps) env name source (r, t)) (out : outcome r t = some (bytes, status))
+    {P : Nat} (page : PageSize P) (le : N + P ≤ 2 ^ 46) : RunsHeapOnLinux f P N bytes status := by
+  have runs := translateHeapExecutable_correct h fits run out
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, built, eq⟩ := Option.bind_eq_some_iff.mp h
+  cases eq
+  exact runs.onLinux (buildHeap_written built).1 (buildHeap_written built).2 page le
 
 end LCC.AArch64.Integration.Source
