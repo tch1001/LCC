@@ -106,6 +106,13 @@ def write (file : String) (contents : ByteArray) : IO Unit := do
 def settledWarning : String :=
   "the volatile global variables are ordinary memory in the executable, and the theorem is about the program without the qualifier on them"
 
+/-- An executable cannot have a stack of this size. The pipeline refuses it
+    with a message about something else, so the reason is added. -/
+def stackHint (stack : Option Int) (e : String) : String :=
+  match stack with
+  | some n => if n % 8 = 0 ∧ n < 2 ^ 32 then e else s!"{e} (the bytes of -stack must be a multiple of 8 below 2^32)"
+  | none => e
+
 /-- Write an executable. -/
 def executable (a : Arguments) (o : Pipeline.Options) (input : String) (unit : Pipeline.Source o.cfg) : IO UInt32 := do
   let some file := a.output | fail "-static needs an output file"
@@ -122,7 +129,7 @@ def executable (a : Arguments) (o : Pipeline.Options) (input : String) (unit : P
         | .error e => pure (.error e)
       else pure (Except.error e)
   match made with
-  | .error e => fail s!"{input}: {e}"
+  | .error e => fail s!"{input}: {stackHint a.stack e}"
   | .ok contents =>
     if a.stack.isNone then
       IO.eprintln s!"lcc-arm: warning: {input}: {size} bytes of stack are assumed to be enough"
@@ -147,9 +154,9 @@ def executableUnits (a : Arguments) (o : Pipeline.Options) (inputs : List String
       write file contents
       return 0
     | .error e =>
-      if !all.unsettled then return ← fail e
+      if !all.unsettled then return ← fail (stackHint a.stack e)
       match Pipeline.Units.hostedExecutable o size.toNat all.settled with
-      | .error e => fail e
+      | .error e => fail (stackHint a.stack e)
       | .ok contents =>
         IO.eprintln s!"lcc-arm: warning: {settledWarning}"
         write file contents
