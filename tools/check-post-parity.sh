@@ -56,6 +56,12 @@ while IFS= read -r -d '' path; do
       ;;
     tests/integration/Axioms.lean) ;;
     tests/*.lean) tests+=("$path") ;;
+    tools/arm_upper/*.lean)
+      # Pieces of proof text that tools/specialise_arm_upper.py puts into the
+      # generated modules under LCC/ARM/Upper. They are not modules, so they
+      # are scanned here and checked where the generated modules are built.
+      sources+=("$path")
+      ;;
     tools/*.lean) tests+=("$path"); sources+=("$path") ;;
     *) printf 'unclassified Lean file: %s\n' "$path" >&2; exit 1 ;;
   esac
