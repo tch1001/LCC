@@ -9,6 +9,7 @@ import LCC.Cparser.ObjectTempAtoms
 import LCC.Cparser.ObjectConsole
 import LCC.Cparser.ObjectCount
 import LCC.Cparser.ObjectUpdate
+import LCC.Cparser.ObjectSolid
 
 namespace LCC.Cparser.CSemantics.Objects.CountTests
 open Driver.FrontendHook
@@ -29,6 +30,10 @@ open Driver.FrontendHook
 #print axioms Mem.Holds.put
 #print axioms Mem.Holds.concrete
 #print axioms Mem.Counted.adds
+#print axioms solid_iff
+#print axioms solid_congr
+#print axioms solid_inject
+#print axioms solid_of_inject
 #print axioms Temp.discard_simT
 #print axioms Temp.validate_runLinked
 #print axioms transformWithDebug_results_exact

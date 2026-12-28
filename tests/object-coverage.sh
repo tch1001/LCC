@@ -8,8 +8,9 @@
 # "accepted": the check of the transformation driver accepts the unit, so the
 # theorem about the driver's output applies to it. "same": the typed run has the
 # exit status and the output of CompCert's executable. The class of a refused
-# program is read off its preprocessed text (a definition with `...`, a
-# `volatile` object at file scope); it is a hint, not the reason of the check.
+# program is read off its preprocessed text and its FLAGS line (a definition
+# with `...`, a `volatile` object at file scope, `__packed__`, an option); it is
+# a hint, not the reason of the check.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,6 +34,8 @@ class() {
   # own text only: lines after the last line marker of a system header
   awk '/^# [0-9]+ "/ { own = ($3 !~ /^"\/usr\// && $3 !~ /include\//) ; next } own' "$work/text.i" > "$work/own.i"
   if tr '\n' ' ' < "$work/own.i" | grep -Eq '\.\.\. *\) *\{'; then echo "variadic definition"
+  elif grep -q '__packed__' "$work/own.i"; then echo "packed structure"
+  elif [[ "$flags" == *-funstructured-switch* ]]; then echo "option -funstructured-switch"
   elif grep -Eq '^(static +|extern +)?(const +)?volatile\b|^(static|extern) +[a-z_ ]*\bvolatile\b|^[a-z_ ]+ volatile +[a-z_]+ *(=|;|\[)' "$work/own.i"; then echo "volatile at file scope"
   else echo "other"
   fi

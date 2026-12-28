@@ -380,6 +380,7 @@ import LCC.Cparser.ObjectLocal
 import LCC.Cparser.ObjectLocalRun
 import LCC.Cparser.ObjectCount
 import LCC.Cparser.ObjectUpdate
+import LCC.Cparser.ObjectSolid
 import LCC.Cparser.ObjectMove
 import LCC.Cparser.ObjectAtoms
 import LCC.Cparser.ObjectAtomsRun
