@@ -28,9 +28,9 @@ open AsmexpandProof.Open (meaning)
 open AsmexpandProof.Heap (terminates_raw star_raw)
 open AsmexpandProof.Static (marks)
 open Binary (word)
-open Binary.Calls (Image Image.parts Image.imports Starts Booted Arena State rsp segments shareable composable
+open Binary.Calls (Image Image.parts Image.imports Starts Launches Booted Arena State rsp segments shareable composable
   checkImageRaw_starts checkImageRawWith_starts checkImageWrites_starts checkImageRaw_bootable
-  checkImageServed_bootable)
+  checkImageServed_bootable checkImageRaw_launches checkImageRawWith_launches checkImageWrites_launches)
 open Binary.Calls.External (survey_sound)
 
 variable {opts : Pipeline.Options} {env : Preprocess.Env}
@@ -163,5 +163,105 @@ theorem translateWriterImage_bootable {W : CSemantics.Objects.Writer} {fuel k : 
   obtain ⟨c, p', q', q, h, d, checked, d', good, eq⟩ := h
   cases eq
   exact checkImageServed_bootable checked still low below room above size high s
+
+/-! ## The same without the word `Arena`
+
+`Starts` asks for an `Arena`, which speaks of the tables of the checker.
+Machine's `Launches` asks instead, in terms of the file and the first state:
+a region `[A, A + N)` of at least 16 bytes, with `A + 16` in its first word,
+apart from the segments of the file and from the stack region. The theorems
+above hold with it; the proofs are the same up to the last step. -/
+
+/-- No run by the checker; `printf`, `putchar`, `puts`, … -/
+theorem translateImageRaw_launches (h : translateImageRaw opts env name source candidate exe temps = some i)
+    (hi : shareable i.imports = true)
+    (run : Returns (linked Console.library.model temps) env name source (r, t)) :
+    i.exe = exe ∧ ∃ pcs, Launches (meaning Console.library) i stackDepth pcs t r := by
+  simp only [translateImageRaw, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c, p', q', q, h, checked⟩ := h
+  split at checked <;> cases checked
+  rename_i ok
+  exact ⟨rfl, checkImageRaw_launches ok hi
+    (((translateRaw_correct h honest_console plain_console run).1 _).mpr rfl)
+    (Binary.Calls.External.Enough.full _ _ _)⟩
+
+/-- After one run of the expanded Asm; the case of a stack overflow of the
+    expanded Asm is left, as in `translateImageWith_starts`. -/
+theorem translateImageWith_launches {fuel depth : Nat}
+    (h : translateImageWith Console.library opts env name source candidate exe fuel temps = some (i, depth))
+    (hi : shareable i.imports = true)
+    (run : Returns (linked Console.library.model temps) env name source (r, t)) :
+    i.exe = exe ∧ ((∃ pcs, Launches (meaning Console.library) i depth pcs t r) ∨
+      ∃ p' t₁ t₂, t = t₁ ++ t₂ ∧
+        AsmexpandProof.Raw.Overflows (meaning Console.library) (marks p') i.program t₁) := by
+  simp only [translateImageWith, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c, p', q', q, h, d, checked, eq⟩ := h
+  cases eq
+  refine ⟨rfl, (translateCodeRaw_correct h honest_console plain_console run).1.imp (fun only => ?_)
+    fun over => ⟨p', over⟩⟩
+  exact checkImageRawWith_launches checked hi ((only _).mpr rfl)
+
+/-- With `malloc`, without `free`, no run by the checker. -/
+theorem translateHeapImageStatic_launches
+    (h : translateHeapImageStatic opts env name source candidate exe temps = some i)
+    (hi : shareable i.imports = true)
+    (run : Returns (linked (CSemantics.Objects.heap Console.library.model) temps) env name source (r, t)) :
+    i.exe = exe ∧ ∃ pcs, Launches (meaning Console.library) i stackDepth pcs t r := by
+  simp only [translateHeapImageStatic, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c, p', q', q, h, checked⟩ := h
+  split at checked <;> cases checked
+  rename_i ok
+  obtain ⟨ok, no⟩ := Bool.and_eq_true_iff.mp ok
+  refine ⟨rfl, ?_⟩
+  rcases terminates_raw (((translateHeap_correct h honest_console plain_console run).1 _).mpr rfl) with
+    runs | ⟨s, t', u, start, star, bad⟩
+  · exact checkImageRaw_launches ok hi runs (Binary.Calls.External.Enough.full _ _ _)
+  · exact absurd bad (freeless_uses no u)
+
+/-- With `malloc` and `free`, after one run; no case of an overflow. -/
+theorem translateHeapImageWith_launches {fuel depth : Nat}
+    (h : translateHeapImageWith Console.library opts env name source candidate exe fuel temps = some (i, depth))
+    (hi : shareable i.imports = true)
+    (run : Returns (linked (CSemantics.Objects.heap Console.library.model) temps) env name source (r, t)) :
+    i.exe = exe ∧ ∃ pcs, Launches (meaning Console.library) i depth pcs t r := by
+  simp only [translateHeapImageWith, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c, p', q', q, h, d, checked, d', good, eq⟩ := h
+  cases eq
+  refine ⟨rfl, ?_⟩
+  have never : ∀ {s t' u}, start q' = some s →
+      Smallstep.Star (Raw.Step (meaning Console.library) (marks p')) (Genv.globalenv q') s t' u →
+        lost q' u = false :=
+    fun start star => by simpa using (survey_sound good).2 _ ⟨_, _, start, star⟩
+  rcases (translateHeapCode_correct h honest_console plain_console run).1 with
+    only | ⟨t₁, t₂, _, s, u, start, star, full⟩
+  · rcases terminates_raw ((only _).mpr rfl) with runs | ⟨s, t', u, start, star, bad⟩
+    · exact checkImageRawWith_launches checked hi runs
+    · simpa [lost, misused_iff.mpr bad] using never start star
+  · rcases star_raw star with star | ⟨t', v, star, bad⟩
+    · simpa [lost, exhausted_of full] using never start star
+    · simpa [lost, misused_iff.mpr bad] using never start star
+
+/-- With functions that write memory, `malloc` and `free`, after one run. -/
+theorem translateWriterImage_launches {fuel depth : Nat}
+    (h : translateWriterImage Strings.console opts env name source candidate exe fuel temps = some (i, depth))
+    (hi : composable i.imports = true)
+    (run : Returns (linked (CSemantics.Objects.heap Strings.console.model) temps) env name source (r, t)) :
+    i.exe = exe ∧ ∃ pcs, Launches (.writes Strings.console) i depth pcs t r := by
+  simp only [translateWriterImage, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c, p', q', q, h, d, checked, d', good, eq⟩ := h
+  cases eq
+  refine ⟨rfl, ?_⟩
+  have never : ∀ {s t' u}, start q' = some s →
+      Smallstep.Star (Strict.Step (Open.change Strings.console) (marks p')) (Genv.globalenv q') s t' u →
+        lost q' u = false :=
+    fun start star => by simpa using (survey_sound good).2 _ ⟨_, _, start, star⟩
+  rcases (translateHeapCode_writer h honest_strings plain_strings run).1 with
+    only | ⟨t₁, t₂, _, s, u, start, star, full⟩
+  · rcases Strict.terminates_of_write ((only _).mpr rfl) with runs | ⟨s, t', u, start, star, bad⟩
+    · exact checkImageWrites_launches checked hi runs
+    · simpa [lost, misused_iff.mpr bad] using never start star
+  · rcases Strict.star_of_write star with star | ⟨t', v, star, bad⟩
+    · simpa [lost, exhausted_of full] using never start star
+    · simpa [lost, misused_iff.mpr bad] using never start star
 
 end LCC.Integration.Source

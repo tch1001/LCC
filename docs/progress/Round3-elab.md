@@ -14,7 +14,7 @@ describe the largest one and its connection from raw text to machine code.
 
 Branch `round3/elab`. This section has what was added after the lane was taken over on 24 December; the
 sections after it describe the earlier work and were brought up to date where a number changed.
-`round3/machine` 3073c60 is merged (root build 3035 jobs).
+`round3/machine` 6f2f63a is merged (root build 3035 jobs).
 
 ## The strongest theorem: from the raw text to a loaded file
 
@@ -29,6 +29,7 @@ checked translation validation of one compiler run and one linked file).
 | `translateHeapImageWith_starts` | 92 | After one run. `malloc` and `free`, any depth of the stack that the run needs; a second check excludes the case of the overflow |
 | **`translateWriterImage_starts`** | 117 | After one run. Functions that write memory (`memcpy`, `strcpy`, `sprintf`, …: the 24 of `Strings.console`), `malloc`, `free` |
 | `translateImageRaw_bootable`, `translateWriterImage_bootable` | 145, 156 | The states of the conclusion exist |
+| `translateImageRaw_launches`, `translateImageWith_launches`, `translateHeapImageStatic_launches`, `translateHeapImageWith_launches`, **`translateWriterImage_launches`** | 176, 190, 205, 222, 245 | The five above with machine's `Launches` (`Loader.lean` 645) in place of `Starts`: the free region is described without a table of the checker, see below |
 
 Statement of the first one, in words. Premises:
 
@@ -43,7 +44,7 @@ Statement of the first one, in words. Premises:
    translates it, returns `r` with the events `t` under the Cabs source semantics with the model of the
    library. Nothing is claimed for a text without a value or one that does not end.
 
-Conclusion: `i.exe = exe`, and machine's `Starts` (`LCC/X86/Binary/Calls/Loader.lean` 380) for the depth
+Conclusion: `i.exe = exe`, and machine's `Starts` (`LCC/X86/Binary/Calls/Loader.lean` 440) for the depth
 `stackDepth` = 8,388,600 bytes: for every load bias and every state `s` that is `Booted` (the segments of the file are
 mapped as its headers and relocations say, RIP is at the symbol `main`, there are `depth` bytes below RSP that
 meet no segment; all registers but RIP and RSP, the flags and all other memory are arbitrary), with RSP
@@ -52,6 +53,15 @@ external functions that obey the contract of the library**, and with them the by
 addresses to the return address of the caller of `main`, make exactly the events `t`, leave `r` in EAX, RSP
 and the callee-saved registers as the ABI says, and change no byte outside the stack below RSP, the variables
 of the image and the arena; or the run stops at a call of `malloc` for which the arena is too small (`Starved`).
+
+A correction, from lane machine's board entry of 29 December 01:45: the `Loaded` inside `Booted` of
+`round3/machine` 3073c60, on which commits d6b3459 to e1a3b2a of this branch were built, asked for every byte of
+every segment to be as in the file. No real process meets that (glibc rewrites entries of `.dynamic` and two
+words at DT_PLTGOT), so the theorems were true and said nothing about a real process. Since the merge of
+6f2f63a, `Loaded` speaks of the bytes of segments that are not writable and of the object symbols that the
+program names, with the relocations R_X86_64_RELATIVE applied; machine's `tests/binary-loaded.sh` compares
+exactly these bytes with real processes under gdb (168 images of `tests/c`, a test of lane machine, not run
+here). The statements and proofs in `TextStarts.lean` did not change with it.
 
 What is not in the statement any more: a table of the checker (`Caller`), and a premise that the C library
 obeys a contract. What is still assumed and not proved: the machine model itself (decoder and instruction
@@ -67,6 +77,14 @@ budget `fuel` (it refuses when the budget is used up), and `depth` is the stack 
 Existence (`…_bootable`): for an accepted image, any bias up to 2^45 (0 for a file of type ET_EXEC), any stack
 pointer `sp` with `2^46 + depth ≤ sp` above the segments and any arena of at least 16 bytes above it, there is
 a state that is `Booted` and has this arena. So the conclusion of `Starts` is about at least these states.
+
+`Launches` (the `…_launches` theorems, same premises, same proofs up to the last step, which is machine's
+`checkImageRaw_launches`, `checkImageRawWith_launches` or `checkImageWrites_launches`): the words "for every arena
+of free memory" above are replaced by elementary ones. For every region `[A, A + N)` with `0 < A`, `16 ≤ N`,
+`A + N < 2^64`, whose first word holds `A + 16`, which lies below the stack region (`A + N ≤ RSP - depth`) or
+above the return address (`RSP + 8 ≤ A`) and is apart from every segment of the file at this bias. The
+conclusion is the same, and the bytes that may change are named directly: those owned by the image and those of
+the region. No definition of the checker occurs in the statement except through the image `i` itself.
 
 ## New theorems (semantic proofs, composed from the theorems of lanes c2c and machine)
 
@@ -109,7 +127,7 @@ Premises, in words:
   the model says. `Exit.ended` (`LCC/Cparser/ObjectExit.lean` 67) cuts the events at the first mark and gives
   the status; `ended_prefix` (75) is the only fact proved about it.
 
-`#print axioms` of all of them is `[propext, Classical.choice, Quot.sound]` (`tests/integration/TextCorpus.lean`, 27 lines).
+`#print axioms` of all of them is `[propext, Classical.choice, Quot.sound]` (`tests/integration/TextCorpus.lean`, 39 lines with those of `TextStarts.lean`, checked at the tip after the merge of `round3/machine` 6f2f63a).
 
 ## The source semantics reads more (definitions; `validate_behave` and `validate_iff` hold as before)
 
@@ -646,7 +664,9 @@ Every axiom report shows `propext`, `Classical.choice` and `Quot.sound` only.
 # Coverage of the 84 programs of `tests/c`
 
 Counted by `tests/integration/text-coverage.sh` on 29 December, with the two test tools compiled from d6b3459
-(`round3/machine` 3073c60 merged), 900 seconds and a budget of 1,000,000 for each file. The six files whose
+(`round3/machine` 3073c60 merged), 900 seconds and a budget of 1,000,000 for each file. The later merge of
+`round3/machine` 6f2f63a changed one module of `LCC/`, `LCC/X86/Binary/Calls/Loader.lean` (statements, no
+checker), so the counts are those of the tip. The six files whose
 evaluation takes longer were run a second time with the present script, which does the checks without a run
 first, and the fifteen that need a run with the tool of 25ba38a and later, which tries the check with a second
 run first. The script runs the
@@ -705,7 +725,9 @@ How the rows relate to the theorems:
   typed's updates give this a value, see "Counting statements". 50: `qsort` calls back. 54: stores into
   bit-fields of storage that is not initialized. 57: a floating value outside the range of `int`. 60 and 69:
   two calls in one expression write the same object (69 has two behaviours in CompCert C). 62: `%p`. 72:
-  arithmetic on an address converted to an integer.
+  arithmetic on an address converted to an integer. Lane machine read the same off `ccomp -interp` for 19, 54,
+  57 and 72 (undefined behaviour in CompCert C; its board entry of 29 December 01:55, not a theorem), and 62
+  runs in the interpreter.
 - **Refused**: see "Refusals by class" in the first section; the text in brackets is the declaration at which
   the source semantics stops.
 

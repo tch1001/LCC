@@ -63,6 +63,11 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateWriterImage_starts
 #print axioms LCC.Integration.Source.translateImageRaw_bootable
 #print axioms LCC.Integration.Source.translateWriterImage_bootable
+#print axioms LCC.Integration.Source.translateImageRaw_launches
+#print axioms LCC.Integration.Source.translateImageWith_launches
+#print axioms LCC.Integration.Source.translateHeapImageStatic_launches
+#print axioms LCC.Integration.Source.translateHeapImageWith_launches
+#print axioms LCC.Integration.Source.translateWriterImage_launches
 
 -- The cut of a trace at the first mark of `exit` or `abort`.
 section
