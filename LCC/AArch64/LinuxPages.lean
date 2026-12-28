@@ -522,6 +522,22 @@ theorem linux_heap_program (h : transf_c_heap syms size p check = .ok f) :
   ⟨G, free, fun _ le => heap_starts h le, fun _ _ _ _ _ _ _ page al started above aside hb =>
     linux_heap_process h free page al started above aside hb⟩
 
+theorem linux_heap_program_exists (h : transf_c_heap syms size p check = .ok f) (page : PageSize P) (al : N % 16 = 0)
+    (symbols : Senv.T) :
+    ∃ G, margin syms p = some G ∧ (N + G + P ≤ 2 ^ 46 → ∃ s b b', Elf.Started f (N + G + P) s ∧
+      ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b ∧
+      ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s
+        (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N s.sp.toNat s.sp .empty) u) b b') := by
+  obtain ⟨G, free⟩ := heap_margin h
+  refine ⟨G, free, fun le => ?_⟩
+  obtain ⟨s, started⟩ := heap_starts h le
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s
+  have runs : ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b :=
+    .program_runs (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s _ rfl hb
+  obtain ⟨b', source, cut⟩ := linux_heap_process h free page al started (Nat.le_refl _) Aside.empty runs
+  exact ⟨s, b, b', started, runs, source, cut⟩
+
 /-- The same for units that are compiled one by one and linked: `p` is their
     link in the sense of CompCert. -/
 theorem linux_units_program (h : transf_c_units syms size ps check = .ok f) (linked : link_list ps = some p) :

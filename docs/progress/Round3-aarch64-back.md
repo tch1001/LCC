@@ -184,7 +184,7 @@ with CompCert's passes from C:
   bound for its stack, in a process with the `N` bytes that the compiler computed and one page between the file and SP, there is no
   second case: all that the process does is a behavior of the C program, up to undefined behavior. `linux_program_exists`: for each
   size of pages and each stack that fits, there is such a process, it has a behavior, and that is one of the two cases; so the
-  theorems are not about nothing.
+  theorems are not about nothing (`linux_heap_program_exists` with a heap).
 - `Integration/AnyStack.lean`: the file does not depend on the number of bytes of stack that the compiler was told (`translateAny_stack`),
   so the theorems hold for the stack that a process happens to have. `translateAny_linux` and `translateHeapAny_linux` put this together:
   if the text writes `bytes` and exits with `status`, each process that Linux makes from the file, with its pages and any
@@ -562,8 +562,13 @@ Suspected defects of CompCert 3.17 for AArch64. Nothing was reported, and neithe
 - Volatile global variables: a condition on the C program under which `Executable.hosted` loses nothing (see the limits above).
 - The alignment check of SP on hardware: one run of the two-line program of `Upstream findings` and of a few executable files on an
   AArch64 machine would test what no emulator here does.
-- `Integration/AnyStack.lean` (lane `aarch64-front`) can state the early end of `translateAny_linux` with `Rights.overflows_access` in the
-  same way as `linux_overflow_signal`.
+- Lane `aarch64-front` has stated the early end of `translateAny_linux` as a signal (`Integration/Signal.lean`). Its premise
+  `Elf.startable f (N + G + P)` can become `N + G + P ≤ 2 ^ 46` with `Elf.starts`, `Elf.write_pages` and `Elf.write_room`, and a
+  theorem from the raw text with the one premise of `linux_program` (the compiler wrote the file) and the premise about the text
+  (it has an execution that writes these bytes) would follow in the same way.
+- The model of the processor rests on one emulator (QEMU's, also inside Unicorn). A second source for `Machine.exec` would be the
+  machine-readable Arm specification (ASL, or its translation to Sail): its interpreter is large, but it also has the alignment check
+  of SP and the unpredictable cases, which no test here reaches.
 - macOS: a Mach-O writer with the same check as the ELF writer, and a process model with its system calls.
 - Printing: a proof that the printed text has the words of the encoder as its meaning would need a semantics of assembly text. The verified ELF
   writer makes this less important.
