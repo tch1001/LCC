@@ -14,6 +14,57 @@ describe the largest one and its connection from raw text to machine code.
 
 Branch `round3/elab`. This section has what was added after the lane was taken over on 24 December; the
 sections after it describe the earlier work and were brought up to date where a number changed.
+`round3/machine` 3073c60 is merged (root build 3035 jobs).
+
+## The strongest theorem: from the raw text to a loaded file
+
+`LCC/Driver/Integration/TextStarts.lean`, namespace `LCC.Integration.Source` (semantic proofs; the checks are a
+checked translation validation of one compiler run and one linked file).
+
+| Theorem | Line | Route |
+| --- | --- | --- |
+| **`translateImageRaw_starts`** | 41 | No run. Units with a static bound on the stack that call `printf`, `putchar`, `puts`, … (`Console.library`) |
+| `translateHeapImageStatic_starts` | 54 | No run. The same with `malloc`, for units that do not import `free` |
+| `translateHeapImageWith_starts` | 72 | After one run of the expanded Asm inside the check. `malloc` and `free`, any depth of the stack that the run needs |
+| **`translateWriterImage_starts`** | 97 | After one run. Functions that write memory (`memcpy`, `strcpy`, `sprintf`, …: the 24 of `Strings.console`), `malloc`, `free` |
+| `translateImageRaw_bootable`, `translateWriterImage_bootable` | 125, 136 | The states of the conclusion exist |
+
+Statement of the first one, in words. Premises:
+
+1. `translateImageRaw opts env name source candidate exe temps = some i`: the checks of the lane accepted the raw
+   text `source` with the headers in `env`, the output `candidate` of the real preprocessor, the captured run
+   of the compiler and the bytes `exe` of the linked file (preprocessor model, parser, validator of `Elab`, check
+   of the transformations, c2c's `compileStatic`, machine's `checkImageRaw`). Nothing runs.
+2. `shareable i.imports = true`: the imports of the file can be served by one family of functions, each
+   under one signature (a decidable check on the file).
+3. `Returns (linked Console.library.model temps) env name source (r, t)`: the text, as the preprocessor model
+   translates it, returns `r` with the events `t` under the Cabs source semantics with the model of the
+   library. Nothing is claimed for a text without a value or one that does not end.
+
+Conclusion: `i.exe = exe`, and machine's `Starts` (`LCC/X86/Binary/Calls/Loader.lean` 380) for the depth
+`stackDepth` of 8 MiB: for every load bias and every state `s` that is `Booted` (the segments of the file are
+mapped as its headers and relocations say, RIP is at the symbol `main`, there are `depth` bytes below RSP that
+meet no segment; all registers but RIP and RSP, the flags and all other memory are arbitrary), with RSP
+congruent to 8 modulo 16, and for every arena of free memory, and all values of undefined flags, **there are
+external functions that obey the contract of the library**, and with them the bytes run along one list of
+addresses to the return address of the caller of `main`, make exactly the events `t`, leave `r` in EAX, RSP
+and the callee-saved registers as the ABI says, and change no byte outside the stack below RSP, the variables
+of the image and the arena; or the run stops at a call of `malloc` for which the arena is too small (`Starved`).
+
+What is not in the statement any more: a table of the checker (`Caller`), and a premise that the C library
+obeys a contract. What is still assumed and not proved: the machine model itself (decoder and instruction
+semantics of machine's `step`), that the kernel loads a file as `Booted` says, and that the real C library
+behaves like the functions whose existence is proved (the theorem shows that *some* functions do what the
+model says; glibc is not verified). The theorems with `Answers` (for *all* functions that obey the
+contract) remain, see the next table.
+
+`translateWriterImage_starts` has `composable i.imports` in place of `shareable`, the text returns under
+`heap Strings.console.model` (typed's `malloc` and `free`), the check contains one run of the expanded Asm with a
+budget `fuel` (it refuses when the budget is used up), and `depth` is the stack that this run needed.
+
+Existence (`…_bootable`): for an accepted image, any bias up to 2^45 (0 for a file of type ET_EXEC), any stack
+pointer `sp` with `2^46 + depth ≤ sp` above the segments and any arena of at least 16 bytes above it, there is
+a state that is `Booted` and has this arena. So the conclusion of `Starts` is about at least these states.
 
 ## New theorems (semantic proofs, composed from the theorems of lanes c2c and machine)
 
@@ -92,16 +143,17 @@ On the count branch the root build fails in that module only; the modules that i
 
 `tests/text-refusals.py STAGES OUT FILE.c|DIR…` runs the compiled `tests/integration/TextStages.lean` on raw
 texts and classifies each refusal by the stage and by what the text contains. `ccomp` decides whether a file is
-CompCert C at all. Counts of 24 December, after the changes above; these are runs of the checks, not theorems.
+CompCert C at all. Counts of 29 December at d6b3459, all files run again (4 minutes with 4 jobs); these are runs
+of the checks, not theorems.
 
 | Suite | Files | Accepted up to the expanded Asm | Not compiled by `ccomp` | Refused by a check |
 | --- | --- | --- | --- | --- |
 | `tests/c` | 84 | 70 | 0 | 14 |
 | c-testsuite `single-exec` | 220 | 197 | 11 | 12 |
-| GCC `gcc.c-torture/execute` | 1702 | 764 | 787 | 151 |
+| GCC `gcc.c-torture/execute` | 1702 | 766 | 787 | 149 |
 
 Lane c2c's numbers at the start (770 of 1695 and 12 of 220 refused) counted the files that `ccomp` does not
-compile among the refusals. Of the 915 torture programs that are CompCert C, 764 are accepted (before: 690 of 842
+compile among the refusals. Of the 915 torture programs that are CompCert C, 766 are accepted (before: 690 of 842
 with the script of that time).
 
 Refused of `tests/c`:
@@ -116,17 +168,22 @@ Refused of `tests/c`:
 | Packed structure | 1 | 66 | Yes, with `-fpacked-structs`. The source semantics has no packed layout |
 | Unstructured `switch` (refused at the transformations) | 1 | 58 | Yes. Needs a typed semantics of a `case` inside a nested statement (lane typed: not this round) |
 
-Refused of the GCC programs (151), largest classes: 45 definitions of functions with variable arguments, 26
-`main` with parameters (`Csem` has no initial state for it), 25 volatile objects with static storage, 9 at the
-preprocessor (4 macros with `args...`, 2 `#pragma`, and va-arg-21, wchar_t-1, widechar-1), 7 packed
+Refused of the GCC programs (149), largest classes: 45 definitions of functions with variable arguments, 27
+volatile objects with static storage, 26 `main` with parameters (`Csem` has no initial state for it), 7 packed
 structures without the option, 7 where the comparison with `Elab` fails (3 of them implicit declarations of
-functions), 6 at the conversion, 4 attribute `mode`, 4 other attributes, 4 vectors, 3 at the transformations.
-The first three classes are 96 of the 151 and have no behaviour, or not one, in CompCert C. Of c-testsuite (12): 5 at
-the preprocessor, 2 at the conversion, 2 at the transformations, `main` with parameters, one comparison, one
-variadic definition.
+functions), 6 at the conversion, 6 at the preprocessor (20131127-1, pushpop_macro, va-arg-21, wchar_t-1,
+widechar-1, and 20000227-1, whose string literal has a byte outside of UTF-8), 4 attribute `mode`, 4 other
+attributes (`weak`, `externally_visible`, `aligned` without an argument, and a vector), 4 vectors, 3 at the
+transformations. The first three classes
+are 98 of the 149 and have no behaviour, or not one, in CompCert C. Of c-testsuite (12): 5 at the preprocessor
+(a condition with an operand that is not evaluated, `#line` with a macro, `#pragma push_macro`, `wchar.h`, and
+00201), 2 at the conversion, 2 at the transformations, `main` with parameters, one comparison, one variadic
+definition.
 
 Classes removed since the takeover (all in the source semantics): `inline` with external linkage, arrays of size
-zero, hints after `*` and on parameters, `aligned` after a closing brace. Accepted torture programs before: 690.
+zero, hints after `*` and on parameters, `aligned` after a closing brace, and in the preprocessor variable
+arguments of a macro with a name (printf-1 and fprintf-1; the two other files with such macros now stop at a
+volatile object). Accepted torture programs before: 690.
 
 ## Values of the accepted texts next to native runs (a test)
 
@@ -138,7 +195,8 @@ zero, hints after `*` and on parameters, `aligned` after a closing brace. Accept
 | GCC torture | 764 | 350 | 343 | 5 | 62 | 4 | 0 |
 | c-testsuite | 197 | 187 | 0 | 0 | 10 | 0 | 0 |
 
-Before `Exit.console`, 377 of the 764 torture texts had no value, 346 of them because they end with `exit(0)`:
+The table is of 24 December, for the 764 texts accepted then; of the two accepted since, printf-1 has the value
+of gcc's run and fprintf-1 has none. Before `Exit.console`, 377 of the 764 torture texts had no value, 346 of them because they end with `exit(0)`:
 the theorems had no case for them. The 62 without a value: undefined behaviour in CompCert C that gcc tolerates,
 a function `int f() {}` whose missing result is not used but is a statement of its own in the caller, functions
 that the model of the library does not have (`isprint`, …). They were not examined one by one.
@@ -170,6 +228,17 @@ that the model of the library does not have (`isprint`, …). They were not exam
    `struct x { int a; int b; } const __attribute__((aligned(32))) v;`. This is a difference from gcc on a GNU
    extension, not against the C standard. Reproduced with `ccomp` 3.17 and gcc 11.4; `lcc` agrees with `ccomp` (64).
 
+3. **`aligned` without an argument is ignored without a warning.** Smallest program:
+
+   ```c
+   struct c { int a; } __attribute__((aligned));
+   int main(void) { return sizeof(struct c); }
+   ```
+
+   gcc returns 16 (the largest alignment of the target), `ccomp` 3.17 returns 4: `Cutil.alignas_attribute` reads
+   only `aligned` with one integer argument. Again a GNU extension. Reproduced with `ccomp` 3.17 and gcc 11.4;
+   `lcc` returns 4 as well. The source semantics refuses a bare `aligned` (torture program 990326-1).
+
 Not defects, but worth knowing: under `ccomp`'s preprocessing glibc's `cdefs.h` erases `__attribute__` in the
 system headers, so the declarations that reach the compiler differ from those gcc sees.
 
@@ -177,21 +246,33 @@ system headers, so the declarations that reach the compiler differ from those gc
 
 - The exit status at the level of the machine: `Answers.until` stops at the entry of `exit`; the events before it
   and the register are not in the statement (see above).
-- Goal 4 (relative completeness for the newer fragments) was not started. `validate_iff` and `validateTemps_iff`
-  cover the fragment with objects, including what was added to the source semantics, since the typing relation
-  is stated over the same definitions.
-- The preprocessor still refuses `args...`, `#pragma` and conditions that gcc does not evaluate (`#if 0 && f(`).
+- Relative completeness (goal 4): the note of the first agent lists no fragment without one. Each of the three
+  fragments has its `validate_iff` (acceptance is equivalent to the typing relation), the one with objects also
+  `validateTemps_iff`, and the preprocessor `translates_iff`. What was added to the source semantics since is
+  under the same statements, since the relation is stated over the same definitions. There is no completeness
+  statement for the checks after the validator (transformations, conversion, image): they are tested, not proved
+  complete.
+- The preprocessor reads `#define f(a, rest...)` since 918c01b (`named`, `LCC/Cparser/Preprocess/Directives.lean` 23):
+  it is `#define f(a, ...)` with `__VA_ARGS__` for `rest`. `tests/preprocess/named.c` is validated against `gcc -E`
+  in `tests/preprocess-checked.sh`. A call that leaves the variable arguments out (`f(1)`, which GNU C allows) is
+  still refused. Still refused: `#pragma`, `#line` with macros, and conditions with an operand that gcc does not
+  evaluate (`#if 0 && (0/0)`).
 - The integration lane fixed the defect of `-fstruct-passing` on its branch (261788d). The compiler on this
   branch is unchanged, so `tests/ElabObjectResults.lean` here still records the wrong value 11 of `clash`;
   after the merge the expectation is that of the integration lane.
 - `LCC/Driver/PreprocessEnv.lean`: `collect` was a `partial def`; it has a bound now (4411d50), as the
   integration lane asked.
+- `tests/integration/TextStages.lean` stopped with an exception when the output of gcc was not UTF-8 (one torture
+  file); it reports that now. `TextCorpus.lean` still stops there, which the scripts count as no result.
+- `tests/preprocess-named.py` (new): 300 random macros with named variable arguments. gcc gives the same text
+  for the named form and for `__VA_ARGS__` in all of them; the preprocessor accepts 88, all equal to gcc, and
+  refuses 212 (85 of them are errors for gcc too).
 
 ## Next step
 
 Merge `round3/c2c` once it builds with typed's updates, then `round3/elab-count`, and count the values again
-(37 should get one where two calls count in one variable). Then merge `round3/machine` 385d0c3 (ranges of frame data without a run) and run
-`tests/integration/text-coverage.sh` again: programs should move from "after one run" to "every run".
+(37 should get one where two calls count in one variable). For the exit status at the level of the machine, ask
+lane machine for an `Exited` case in `Starts` (see `Answers.until`).
 
 # From raw text to machine code, for every library
 
@@ -277,7 +358,7 @@ Results with `tests/integration/TextStages.lean` (stage that refuses a file) and
 | CompCert `test/c`, `main(void)` for `main(argc, argv)` | 24 of 24 | |
 | CompCert `test/raytracer`, `test/compression` | 22 of 26 | `main` with parameters |
 | SPASS (51 files, 69,000 lines), `main` added where there is none | 47 of 51 | `main` with parameters, a character outside of ASCII in a string, two scanners of flex (transformations) |
-| GCC `c-torture/execute`, the 915 of 1702 files that `ccomp` compiles | 764 of 915 | see "Refusals by class" above |
+| GCC `c-torture/execute`, the 915 of 1702 files that `ccomp` compiles | 766 of 915 | see "Refusals by class" above |
 
 - `tests/c`: 08 28 37 60 without a bound on the stack, 37 and 49 with `malloc`. The 14 refusals and those of GCC's programs are in
   "Refusals by class" above.

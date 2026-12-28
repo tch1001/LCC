@@ -697,6 +697,7 @@ import LCC.Driver.Integration.WriterImage
 import LCC.Driver.Integration.TextPerforms
 import LCC.Driver.Integration.TextBehaviors
 import LCC.Driver.Integration.TextExit
+import LCC.Driver.Integration.TextStarts
 import LCC.Driver.PreprocessEnv
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image

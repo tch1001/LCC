@@ -25,6 +25,7 @@
 -/
 import LCC.Driver.Integration.TextPerforms
 import LCC.Driver.Integration.TextExit
+import LCC.Driver.Integration.TextStarts
 import LCC.Driver.Integration.TextBehaviors
 import LCC.Driver.PreprocessEnv
 
@@ -55,6 +56,12 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateWriterImage_exits
 #print axioms LCC.Integration.Source.translateImageRaw_exits
 #print axioms LCC.Binary.Calls.Answers.until
+#print axioms LCC.Integration.Source.translateImageRaw_starts
+#print axioms LCC.Integration.Source.translateHeapImageStatic_starts
+#print axioms LCC.Integration.Source.translateHeapImageWith_starts
+#print axioms LCC.Integration.Source.translateWriterImage_starts
+#print axioms LCC.Integration.Source.translateImageRaw_bootable
+#print axioms LCC.Integration.Source.translateWriterImage_bootable
 
 -- The cut of a trace at the first mark of `exit` or `abort`.
 section
