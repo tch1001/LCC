@@ -586,4 +586,63 @@ theorem checkImageServed_arena {F H name p exe fuel k} (hc : checkImageServed F 
   obtain ⟨_,_,_,T,V,h,_⟩ := checkImageServed_sound hc
   exact h.arena still positive room high start stack apart
 
+/-! ## One statement
+
+Everything above in one: what is assumed of the start is said about the
+file, the first state and a free region, in elementary terms. -/
+
+/-- From every state that a loader leaves (`Booted`) with RSP = 8 modulo 16,
+    and for every region of at least 16 bytes that is apart from the
+    segments of the file and from the stack region and has `A + 16` in its
+    first word, there are external functions with this meaning which let
+    the bytes run to the return address of main's caller with these events
+    and this result, or up to a call of `malloc` for which the region is
+    too small. -/
+def Launches (F : Service) (u : Image) (depth : Nat) (pcs : List Nat) (tr : Trace) (n : Int32) : Prop :=
+  ∀ bias s, Booted u bias depth s → (s.regs rsp).toNat % 16 = 8 →
+    ∀ A N, 0 < A → 16 ≤ N → A + N < 2^64 → read s.mem A 8 = A + 16 →
+      (A + N ≤ (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat + 8 ≤ A) →
+      (∀ g ∈ segments u.exe, Separate A N (bias + g.addr) g.size) →
+      ∀ flags : Nat → Flags, ∃ call, Obeys F u.parts (arena A N) bias depth s call ∧ ((∃ t,
+        Exec (u.parts.Gate bias) (Popped s) (fun i => ⟨flags i,call⟩) s (loaded bias pcs) tr t ∧
+          Returned (fun a => u.parts.Owned bias a ∨ A ≤ a ∧ a < A + N) n depth s t) ∨
+        Starved u.parts bias (Popped s) (fun i => ⟨flags i,call⟩) s (loaded bias pcs) tr)
+
+theorem Starts.launches {F : Service} {u : Image} {H : Raw.Marks} {T V} {depth pcs tr n}
+    (st : Starts F u depth pcs tr n) (h : u.Table T V H) : Launches F u depth pcs tr n :=
+  fun bias s b aligned A N positive room high start stack apart =>
+    st bias s b aligned A N (h.arena b.still positive room high start stack apart)
+
+/-- **A statically accepted image, from the loaded file to the return of
+    main.** Programs with `printf`, `malloc` and `free`; nothing is run by
+    the checker. -/
+theorem checkImageRaw_launches {H name p exe} {tr : Trace} {n : Int32} {depth : Nat}
+    (hc : checkImageRaw H name p exe = true) (hi : shareable (Image.imports ⟨name,p,exe⟩) = true)
+    (hb : ProgramBehaves (Raw.semantics (Open.meaning Console.library) H p) (.Terminates tr n))
+    (hd : External.Enough (Open.meaning Console.library) p depth H) :
+    ∃ pcs, Launches (Open.meaning Console.library) ⟨name,p,exe⟩ depth pcs tr n := by
+  obtain ⟨pcs,st⟩ := checkImageRaw_starts hc hi hb hd
+  obtain ⟨_,_,_,T,V,h,_⟩ := checkImageRaw_sound hc
+  exact ⟨pcs,st.launches h⟩
+
+/-- The same with guarded lines, after one run of the Asm by the checker. -/
+theorem checkImageRawWith_launches {H name p exe fuel} {tr : Trace} {n : Int32} {depth : Nat}
+    (hc : checkImageRawWith (Open.meaning Console.library) H name p exe fuel = some depth)
+    (hi : shareable (Image.imports ⟨name,p,exe⟩) = true)
+    (hb : ProgramBehaves (Raw.semantics (Open.meaning Console.library) H p) (.Terminates tr n)) :
+    ∃ pcs, Launches (Open.meaning Console.library) ⟨name,p,exe⟩ depth pcs tr n := by
+  obtain ⟨pcs,st⟩ := checkImageRawWith_starts hc hi hb
+  obtain ⟨_,_,_,T,V,h,_⟩ := checkImageServed_sound hc
+  exact ⟨pcs,st.launches h⟩
+
+/-- Programs whose library functions also write memory. -/
+theorem checkImageWrites_launches {H name p exe fuel} {tr : Trace} {n : Int32} {depth : Nat}
+    (hc : checkImageWrites Strings.console H name p exe fuel = some depth)
+    (hi : composable (Image.imports ⟨name,p,exe⟩) = true)
+    (hb : ProgramBehaves (Strict.semantics (Open.change Strings.console) H p) (.Terminates tr n)) :
+    ∃ pcs, Launches (.writes Strings.console) ⟨name,p,exe⟩ depth pcs tr n := by
+  obtain ⟨pcs,st⟩ := checkImageWrites_starts hc hi hb
+  obtain ⟨_,_,_,T,V,h,_⟩ := checkImageServed_sound hc
+  exact ⟨pcs,st.launches h⟩
+
 end LCC.Binary.Calls

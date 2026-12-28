@@ -124,6 +124,10 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Image.Table.arena
 #print axioms checkImageRaw_arena
 #print axioms checkImageServed_arena
+-- Everything in one statement.
+#print axioms checkImageRaw_launches
+#print axioms checkImageRawWith_launches
+#print axioms checkImageWrites_launches
 #print axioms Performs.always
 #print axioms checkImageRaw_performs
 #print axioms checkImageRawWith_performs
