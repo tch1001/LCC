@@ -89,6 +89,7 @@ for f in files:
             if level == 2 and any('with an `exit` that returns' in l for l in lines):
                 kind += ', for a library whose `exit` returns'
             if 'without a bound' in stage and level < 2: kind += ', or the stack overflows'
+            if level == 2 and any('case of a stack overflow' in l for l in lines): kind += ', or the stack overflows'
             if any('has a value up to' in l for l in lines): kind += ', up to `exit` or `abort`'
             if late: kind += ' (the value of the text was not seen within the time)'
             rows[name] = ('image', kind + ('' if library else ' (no C library by the imports)'))

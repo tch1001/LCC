@@ -219,8 +219,18 @@ def main (args : List String) : IO Unit := do
           say s!"{name} {image} accepted"
         else
           say s!"{name} {image} not accepted without a run"
-          if budget != "0" then runs image exe fun _ =>
-            Source.translateImageWith console { flags } env path source candidate exe budget.toNat! temps
+          if budget != "0" then
+            /- The check for units with `malloc` runs the Asm a second time and so excludes that it runs out
+               of stack (`translateHeapImageWith_starts`). Where only the other one accepts, the theorem is
+               `translateImageWith_starts`, which keeps this case. -/
+            let weak (_ : Unit) :=
+              Source.translateImageWith console { flags } env path source candidate exe budget.toNat! temps
+            let sure : Option (LCC.Binary.Calls.Image × Nat) := if reads.get.isSome then
+                Source.translateHeapImageWith console { flags } env path source candidate exe budget.toNat! temps
+              else none
+            if reads.get.isSome && sure.isNone && (weak ()).isSome then
+              say s!"{name} {image} needs the case of a stack overflow"
+            runs image exe fun _ => if sure.isSome then sure else weak ()
       if dir != "-" then
         match value console.model with
         | some r => report r

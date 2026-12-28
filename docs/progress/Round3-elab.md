@@ -646,19 +646,21 @@ Every axiom report shows `propext`, `Classical.choice` and `Quot.sound` only.
 # Coverage of the 84 programs of `tests/c`
 
 Counted by `tests/integration/text-coverage.sh` on 29 December, with the two test tools compiled from d6b3459
-(`round3/machine` 3073c60 merged), 900 seconds and a budget of 1,000,000 for each file. The script runs the
+(`round3/machine` 3073c60 merged), 900 seconds and a budget of 1,000,000 for each file. The six files whose
+evaluation takes longer were run a second time with the present script, which does the checks without a run
+first, and the fifteen that need a run with the tool of 25ba38a and later, which tries the check with a second
+run first. The script runs the
 checks that are the premises of the theorems, on the raw text with the headers of the system and on the PIE
 and the no-PIE image that `lcc` links. It is a count of accepted premises, not a proof, and it says nothing
 about files it does not list in a row.
 
-<!-- coverage table: first run; the six files whose evaluation takes too long are being run again -->
 | Reach | Case | Files | Which |
 | --- | --- | --- | --- |
 | To the bytes of both images | every run | 36 | 01 02 03 04 05 06 07 11 13 14 15 16 17 18 20 21 23 24 25 26 29 32 33 34 35 40 42 43 48 52 56 59 73 74 83 84 |
 | To the bytes of both images | after one run | 15 | 09 10 12 27 30 31 36 53 55 70 71 77 78 79 81 |
+| To the bytes of both images | every run (the value of the text was not seen within the time) | 4 | 38 39 41 47 |
 | To the bytes of both images | every run, or the stack overflows | 2 | 08 28 |
-| To the bytes of both images | every run (the value of the text was not seen within the time) | 1 | 41 |
-| To the expanded Asm only | the evaluation of the text takes too long | 6 | 38 39 44 45 46 47 |
+| To the expanded Asm only | the evaluation of the text takes too long | 3 | 44 45 46 |
 | To the expanded Asm only | the image is refused | 1 | 49 |
 | The checks pass, but no theorem has a case | the text has no value under the model of the library | 9 | 19 37 50 54 57 60 62 69 72 |
 | Refused | typing [check main] | 2 | 68 82 |
@@ -685,15 +687,18 @@ How the rows relate to the theorems:
 - **every run, or the stack overflows**: units without a static bound on the stack (recursion). The theorem is
   `translateCodeImageRaw_correct`, whose conclusion has the case that the expanded Asm needs more than
   `stackDepth`. It speaks about a `Caller` and all libraries that obey the contract, not about `Starts`.
-- **after one run**: the premises of `translateImageWith_starts` hold for all of these (none calls `malloc` or a
-  function that writes; the checks for those are `translateHeapImageWith` and `translateWriterImage`): the check
-  ran the expanded Asm once with the model of the library, because an access through a pointer could not be
-  bounded without it. Its conclusion keeps the case that the Asm runs out of stack.
+- **after one run**: the premises of `translateHeapImageWith_starts` hold for all fifteen: the check ran the
+  expanded Asm with the model of the library, because an access through a pointer could not be bounded without
+  it, and a second time to see that it never runs out of stack. None of them calls `malloc` or a function that
+  writes. A file that only `translateImageWith` accepts would be listed as "after one run, or the stack
+  overflows" (`translateImageWith_starts`); there is none.
 - **(the value of the text was not seen within the time)**: the image is accepted as in the row, but the
-  evaluator of the source semantics did not finish, so it is not known here that the theorem has a case.
+  evaluator of the source semantics did not finish in 900 seconds, so it is not known from this run that the
+  theorem has a case. In the run of 24 December, with 2400 seconds, 38 had a value after 35 minutes.
 - **To the expanded Asm only**: the text is accepted up to the expanded Asm (`translateRaw_correct` and the
-  theorems next to it), the image is not: for 49 the check of machine refuses accesses to blocks of `malloc`
-  even after a run.
+  theorems next to it). 44 45 46 need a run for the image, and the evaluation of the text, which the tool does
+  before that run, did not finish. For 49 the check of machine refuses the image also after a run (accesses to
+  blocks of `malloc`).
 - **The checks pass, but no theorem has a case**: the text has no value under the source semantics with the
   model of the library, so every theorem holds without saying anything. 19: bit-fields of a local structure
   that was not written as a whole (see Scope). 37: two calls in one expression count in one variable; lane
