@@ -566,10 +566,11 @@ Commands (Lean ones through `lean-job`):
 
 ## Coverage of tests/c
 
-Output of `tests/aarch64-front-coverage.sh` (6 to 8 minutes). Run on
-2026-12-24 on the tips 1ab34b9 and 6ac496a, and on 2026-12-29 on 4a8a4d8,
-after the merges of lanes elab 9e3e24d, c2c 0cedd75 and aarch64-back 48b7eca:
-the same numbers each time. The emulator is Unicorn as a Python module, with
+Output of `tests/aarch64-front-coverage.sh` (4 to 8 minutes). Run on
+2026-12-24 on the tips 1ab34b9 and 6ac496a, and on 2026-12-29 on 4a8a4d8 and
+on 3e2c1cd, the last one after the merges of lanes elab 73e1145 (which holds
+lane machine), c2c 8c1f4e4 and aarch64-back 0587a8e: the same numbers each
+time. The emulator is Unicorn as a Python module, with
 clang and lld as assembler and linker; nothing was installed for it.
 
 | 84 programs | Linux | macOS |
