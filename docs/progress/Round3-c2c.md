@@ -527,8 +527,9 @@ range. Typed bc2a7d8 (pushed 2026-12-29 00:55) adds what the order proof needs f
 and `After.near` (a run from a memory where such integers are moved gives the same value and log,
 and leaves them moved alike). Three steps remain in this lane:
 
-1. `C2CObjectUpdate.lean`, the definitions (checked on paper against `Access.clash` of typed 9ff3ce9, not
-   built): `Upd Z r := 0 < r.n ∧ .bytes .update r.b r.lo (r.lo + r.n) ∈ Z`; `Sets Z b o :=` an entry of kind
+1. `C2CObjectUpdate.lean`, the definitions (rehearsed in `tests/C2CObjectUpdateSwitch.lean` against a copy of
+   typed's `Touch`, `Access.clash`, `apart`, `settle`, `Reads`, `Writes` at ebdb9c4; the proofs there are the
+   ones to move, with typed's own definitions): `Upd Z r := 0 < r.n ∧ .bytes .update r.b r.lo (r.lo + r.n) ∈ Z`; `Sets Z b o :=` an entry of kind
    `write` or `pending` of block `b` whose range has `o`. Then `writes_cases` (the slot of an update entry
    `lo … hi` is `⟨b, lo, (hi - lo).toNat⟩`), `Upd.writes`, `Sets.span`, the `append`/`settle` lemmas, `Upd.list` (a
    `filterMap` over the log), `apart_touch` (two entries with a common byte clash unless both are reads
@@ -552,8 +553,9 @@ The order proof describes what an operand touches by bytes (`Reads`, `Writes` at
 `C2CObjectValue.lean` and in `call_rerun`). Typed's `After.updated` and `After.near` ask for `Free Z b lo hi`,
 which is stated with `Access.clash`, and `clash` compares only `lo < hi'` and `lo' < hi`. An entry
 `.bytes k b l l` with `lo < l < hi` (from `span` with size 0, if an object of size 0 can be accessed)
-clashes with the update of `lo … hi` and touches no byte. So the bytewise condition does not give `Free`
-unless such entries cannot occur or do not clash. Asked on the board (entry of 01:53): typed makes
+clashes with the update of `lo … hi` and touches no byte (checked for the copy of `clash`: the example
+at the end of `tests/C2CObjectUpdateSwitch.lean`; `Free.only` there is the direction that holds). So the
+bytewise condition does not give `Free` unless such entries cannot occur or do not clash. Asked on the board (entry of 01:53): typed makes
 `clash` false for an empty range, or proves that logs of runs have none. Otherwise this lane has to
 carry `Free` through the descriptions (`Clean`, `Near`, the site), which is a larger change.
 
@@ -593,6 +595,7 @@ not be finished and pushed before 02:50.
 | `lean-job lake env lean tests/C2CObjectSlot.lean` | no error; 33 `#print axioms`, all within `propext`, `Classical.choice`, `Quot.sound` |
 | `LEAN_JOB=lean-job tests/integration/check-wide.sh` (at 4bcc9bf, 01:09, and again at 71baf50, 01:59, same output) | exit 0: 55 programs with a typed result, each agrees with the native run of LCC (and of GCC where GCC compiles the flags); the 22 refused ones are exactly the list in the script; 7 not run (slow) |
 | `RESULTS=<output of check-wide> LEAN_JOB=lean-job tests/integration/coverage.sh` | exit 0; the table at the end |
+| `lean-job lake env lean tests/C2CObjectUpdateSwitch.lean` | exit 0; 4 `#print axioms`, `propext` and `Quot.sound` only. A rehearsal on copied definitions: no theorem of the lane depends on it |
 
 ### What failed or was not done
 
