@@ -182,7 +182,9 @@ with CompCert's passes from C:
   one of the `G` bytes (or, with a heap, up to the store at address 0 in `malloc`). `linux_units_program` and
   `linux_units_heap_program` are the same for linked units. `linux_bounded` and `linux_bounded_defined`: for a program with a static
   bound for its stack, in a process with the `N` bytes that the compiler computed and one page between the file and SP, there is no
-  second case: all that the process does is a behavior of the C program, up to undefined behavior.
+  second case: all that the process does is a behavior of the C program, up to undefined behavior. `linux_program_exists`: for each
+  size of pages and each stack that fits, there is such a process, it has a behavior, and that is one of the two cases; so the
+  theorems are not about nothing.
 - `Integration/AnyStack.lean`: the file does not depend on the number of bytes of stack that the compiler was told (`translateAny_stack`),
   so the theorems hold for the stack that a process happens to have. `translateAny_linux` and `translateHeapAny_linux` put this together:
   if the text writes `bytes` and exits with `status`, each process that Linux makes from the file, with its pages and any
@@ -455,7 +457,7 @@ are not trusted.
 | `Executable.pages_rights`, `Rights.union` (`LinuxPages.lean`) | | the rights that Linux gives page by page are those that the theorems above want | one more page is free below the stack |
 | `Executable.linux_bounded`, `linux_bounded_defined` (`LinuxPages.lean`) | CompCert C | the first row for a process with pages of 4, 16 or 64 KiB and the other mappings of the kernel, whatever they are | the compiler found a static bound (`check = true`), and the process has that many bytes of stack |
 | `Executable.linux_process`, `linux_units_process`, `linux_heap_process`, `linux_units_heap_process`, and `linux_process_run`, `linux_heap_process_run` for any time (`LinuxPages.lean`) | CompCert C, one or several units, with or without `malloc` | the second and third row for a process with pages of 4, 16 or 64 KiB, a stack of any `N` bytes (a multiple of 16) and the other mappings of the kernel | none. The model of Linux appears as: the first state is `Elf.Started` with `N + G` bytes and one page between the file and SP, and the other mappings are `Aside` |
-| `Elf.starts`, `Executable.executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts` (`LinuxPages.lean`) | | such a first state exists, for each file that the compiler writes and each stack of at most `2 ^ 46` bytes | none |
+| `Elf.starts`, `Executable.executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts`, `linux_program_exists` (`LinuxPages.lean`) | | such a first state exists, for each file that the compiler writes and each stack of at most `2 ^ 46` bytes; the process from it has a behavior, which is as the rows above say | none |
 | `Executable.executable_margin`, `heap_margin`, `units_margin`, `units_heap_margin` (`LinuxPages.lean`) | | the margin `G` of the rows above exists for each program that is compiled | none |
 | **`Executable.linux_program`, `linux_heap_program`**, and `linux_units_program`, `linux_units_heap_program` (`LinuxPages.lean`) | CompCert C, with or without `malloc`, one or several units | the three rows above in one statement | the compiler wrote the file (and for several units: they link in the sense of CompCert); nothing else |
 | `Source.translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` (lane `aarch64-front`, `Integration/`) | the raw text | the process writes the bytes of the text and ends with its status; for any stack: or the first of these bytes and then the early end above | the text has an execution that writes these bytes and ends, and the kernel writes every byte |
@@ -568,7 +570,7 @@ Suspected defects of CompCert 3.17 for AArch64. Nothing was reported, and neithe
 
 ## Coverage of `tests/c`
 
-Counted by `tests/aarch64-coverage.sh` on 24 December: each of the 84 programs, with the C library of the tests in front, goes to the
+Counted by `tests/aarch64-coverage.sh` on 24 December, and again on 29 December with the same numbers: each of the 84 programs, with the C library of the tests in front, goes to the
 functions of the theorems, strongest first, and the first that accepts it counts. Nothing is run. "Accepted" means that all checks
 succeed, so that the theorem speaks about the executable file. The strongest end-to-end theorems cover 71 of the 84 programs, none of
 them needs a run, 9 more are covered from CompCert C on, and 4 get no file.

@@ -488,6 +488,26 @@ theorem linux_program (h : transf_c_executable syms size p check = .ok f) :
   ⟨G, free, fun _ le => executable_starts h le, fun _ _ _ _ _ _ _ page al started above aside hb =>
     linux_process h free page al started above aside hb⟩
 
+/-- **There is such a process**, for each size of pages and each stack that
+    fits below `2 ^ 46`: it has a behavior, and that is one of the two cases.
+    So `linux_program` is not about nothing. Here the process has no other
+    mappings, and its stack ends at the first stack pointer. -/
+theorem linux_program_exists (h : transf_c_executable syms size p check = .ok f) (page : PageSize P) (al : N % 16 = 0)
+    (symbols : Senv.T) :
+    ∃ G, margin syms p = some G ∧ (N + G + P ≤ 2 ^ 46 → ∃ s b b', Elf.Started f (N + G + P) s ∧
+      ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b ∧
+      ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s
+        (fun u => Overflows f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N s.sp.toNat s.sp .empty) u) b b') := by
+  obtain ⟨G, free⟩ := executable_margin h
+  refine ⟨G, free, fun le => ?_⟩
+  obtain ⟨s, started⟩ := executable_starts h le
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s
+  have runs : ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b :=
+    .program_runs (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s _ rfl hb
+  obtain ⟨b', source, cut⟩ := linux_process h free page al started (Nat.le_refl _) Aside.empty runs
+  exact ⟨s, b, b', started, runs, source, cut⟩
+
 /-- **The same for a program that calls `malloc` and `free`**: or the process
     ends in `malloc`, when the arena is full. -/
 theorem linux_heap_program (h : transf_c_heap syms size p check = .ok f) :
