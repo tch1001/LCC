@@ -50,6 +50,26 @@ theorem translateImageRaw_starts (h : translateImageRaw opts env name source can
     (((translateRaw_correct h honest_console plain_console run).1 _).mpr rfl)
     (Binary.Calls.External.Enough.full _ _ _)⟩
 
+/-- **After one run of the expanded Asm**, for units in which an access
+    through a pointer cannot be bounded without it. The stack that the run
+    needed is `depth`. As in `translateImageWith_correct`, the conclusion has
+    the case that the expanded Asm runs out of the stack of CompCert's Asm
+    after a part of the events; `translateHeapImageWith_starts` excludes it
+    with a second check. -/
+theorem translateImageWith_starts {fuel depth : Nat}
+    (h : translateImageWith Console.library opts env name source candidate exe fuel temps = some (i, depth))
+    (hi : shareable i.imports = true)
+    (run : Returns (linked Console.library.model temps) env name source (r, t)) :
+    i.exe = exe ∧ ((∃ pcs, Starts (meaning Console.library) i depth pcs t r) ∨
+      ∃ p' t₁ t₂, t = t₁ ++ t₂ ∧
+        AsmexpandProof.Raw.Overflows (meaning Console.library) (marks p') i.program t₁) := by
+  simp only [translateImageWith, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c, p', q', q, h, d, checked, eq⟩ := h
+  cases eq
+  refine ⟨rfl, (translateCodeRaw_correct h honest_console plain_console run).1.imp (fun only => ?_)
+    fun over => ⟨p', over⟩⟩
+  exact checkImageRawWith_starts checked hi ((only _).mpr rfl)
+
 /-- The same with `malloc`, for units that do not import `free`. -/
 theorem translateHeapImageStatic_starts
     (h : translateHeapImageStatic opts env name source candidate exe temps = some i)

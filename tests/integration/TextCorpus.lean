@@ -57,6 +57,7 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateImageRaw_exits
 #print axioms LCC.Binary.Calls.Answers.until
 #print axioms LCC.Integration.Source.translateImageRaw_starts
+#print axioms LCC.Integration.Source.translateImageWith_starts
 #print axioms LCC.Integration.Source.translateHeapImageStatic_starts
 #print axioms LCC.Integration.Source.translateHeapImageWith_starts
 #print axioms LCC.Integration.Source.translateWriterImage_starts

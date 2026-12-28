@@ -24,10 +24,11 @@ checked translation validation of one compiler run and one linked file).
 | Theorem | Line | Route |
 | --- | --- | --- |
 | **`translateImageRaw_starts`** | 41 | No run. Units with a static bound on the stack that call `printf`, `putchar`, `puts`, … (`Console.library`) |
-| `translateHeapImageStatic_starts` | 54 | No run. The same with `malloc`, for units that do not import `free` |
-| `translateHeapImageWith_starts` | 72 | After one run of the expanded Asm inside the check. `malloc` and `free`, any depth of the stack that the run needs |
-| **`translateWriterImage_starts`** | 97 | After one run. Functions that write memory (`memcpy`, `strcpy`, `sprintf`, …: the 24 of `Strings.console`), `malloc`, `free` |
-| `translateImageRaw_bootable`, `translateWriterImage_bootable` | 125, 136 | The states of the conclusion exist |
+| `translateImageWith_starts` | 59 | After one run of the expanded Asm inside the check, for accesses through pointers that cannot be bounded without it. The conclusion has a second case: the expanded Asm runs out of the stack of CompCert's Asm after a part of the events (`Raw.Overflows`) |
+| `translateHeapImageStatic_starts` | 74 | No run. With `malloc`, for units that do not import `free` |
+| `translateHeapImageWith_starts` | 92 | After one run. `malloc` and `free`, any depth of the stack that the run needs; a second check excludes the case of the overflow |
+| **`translateWriterImage_starts`** | 117 | After one run. Functions that write memory (`memcpy`, `strcpy`, `sprintf`, …: the 24 of `Strings.console`), `malloc`, `free` |
+| `translateImageRaw_bootable`, `translateWriterImage_bootable` | 145, 156 | The states of the conclusion exist |
 
 Statement of the first one, in words. Premises:
 
@@ -678,15 +679,16 @@ about files it does not list in a row.
 
 How the rows relate to the theorems:
 
-- **every run**: the premises of `translateImageRaw_starts` hold for both images (of
-  `translateHeapImageStatic_starts` for a unit with `malloc`): nothing runs in the check, the imports can be
-  served, and the text has a value under the model of the library. This is the strongest theorem.
+- **every run**: the premises of `translateImageRaw_starts` hold for both images: nothing runs in the check, the
+  imports can be served, and the text has a value under the model of the library. This is the strongest
+  theorem. (None of these units calls `malloc`; for one that does it would be `translateHeapImageStatic_starts`.)
 - **every run, or the stack overflows**: units without a static bound on the stack (recursion). The theorem is
   `translateCodeImageRaw_correct`, whose conclusion has the case that the expanded Asm needs more than
   `stackDepth`. It speaks about a `Caller` and all libraries that obey the contract, not about `Starts`.
-- **after one run**: the premises of `translateHeapImageWith_starts` or `translateWriterImage_starts` hold: the
-  check ran the expanded Asm once with the model of the library, because an access through a pointer or a
-  function that writes could not be bounded without it.
+- **after one run**: the premises of `translateImageWith_starts` hold for all of these (none calls `malloc` or a
+  function that writes; the checks for those are `translateHeapImageWith` and `translateWriterImage`): the check
+  ran the expanded Asm once with the model of the library, because an access through a pointer could not be
+  bounded without it. Its conclusion keeps the case that the Asm runs out of stack.
 - **(the value of the text was not seen within the time)**: the image is accepted as in the row, but the
   evaluator of the source semantics did not finish, so it is not known here that the theorem has a case.
 - **To the expanded Asm only**: the text is accepted up to the expanded Asm (`translateRaw_correct` and the
