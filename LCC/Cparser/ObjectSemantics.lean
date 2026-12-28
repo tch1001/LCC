@@ -512,15 +512,26 @@ def counts (N : Names) : C.exp → Bool
         | none => false)
   | _ => false
 
+/-- The range of the first entry of a log can be read in `m` and has the bytes of an integer.
+    Eight fragments of a `Vlong` load as that `long`, so a range that holds an integer need not
+    have the bytes of one. -/
+def solid (m : Mem) : Log → Bool
+  | .bytes _ b lo hi :: _ =>
+      match Mem.loadbytes m b lo (hi - lo) with
+      | some vs => (proj_bytes vs).isSome
+      | none => false
+  | _ => false
+
 /-- An expression statement. Its value is not used, so a counting expression
-    leaves an update in the log. -/
+    leaves an update in the log, if its variable had the bytes of an integer
+    before. Otherwise the log keeps the read and the write. -/
 def discard (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
-  let (v, m, X) ← value Γ m e
-  return (v, m, if counts Γ.names e then fuse X else X)
+  let (v, m₁, X) ← value Γ m e
+  return (v, m₁, if counts Γ.names e && solid m X then fuse X else X)
 
 theorem discard_value {Γ : Ctx} {e : C.exp} (h : counts Γ.names e = false) (m : Mem) :
     discard Γ m e = value Γ m e := by
-  simp only [discard, h, Bool.false_eq_true, if_false]
+  simp only [discard, h, Bool.false_and, Bool.false_eq_true, if_false]
   cases value Γ m e <;> rfl
 
 /-- The value of an expression converted to a type. -/

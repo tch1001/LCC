@@ -34,6 +34,9 @@ open Driver.FrontendHook
 #print axioms solid_congr
 #print axioms solid_inject
 #print axioms solid_of_inject
+#print axioms discard_sim
+#print axioms counts_load
+#print axioms Mem.Counted.before
 #print axioms Temp.discard_simT
 #print axioms Temp.validate_runLinked
 #print axioms transformWithDebug_results_exact

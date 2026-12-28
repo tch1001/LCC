@@ -501,7 +501,7 @@ theorem value_counts_eq {Γ : Ctx} {e : C.exp} (hc : counts Γ.names e = true) (
 
 theorem discard_iff {Γ : Ctx} {e : C.exp} {m m₁ : Mem} {v : Val} {L : Log} :
     discard Γ m e = some (v, m₁, L) ↔
-      ∃ X, value Γ m e = some (v, m₁, X) ∧ L = if counts Γ.names e then fuse X else X := by
+      ∃ X, value Γ m e = some (v, m₁, X) ∧ L = if counts Γ.names e && solid m X then fuse X else X := by
   constructor
   · intro h
     obtain ⟨⟨v', m', X⟩, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
@@ -528,22 +528,67 @@ theorem discard_simT {Γ Γ' : Ctx} {P : World → Val → Val → Prop} (hN : �
     obtain ⟨b', rfl⟩ := Objects.counts_log hce' hv'
     have hw : Objects.width Γ'.names e = Objects.width Γ.names e := by rw [hN]
     rw [hw] at hX
-    refine ⟨_, Objects.discard_run hv', u, hu.weaken (fun _ h => h) (by rw [if_pos hce]; exact Marks.fuse _),
+    have hpos := Objects.width_pos (Γ := Γ) hce
+    -- the bytes of an integer on the left are the same bytes in the partner block
+    have hsol : u.maps b b' →
+        solid w.left (Objects.span .read b POfs.zero (Objects.width Γ.names e) ++
+          Objects.span .pending b POfs.zero (Objects.width Γ.names e)) = true →
+        solid w.right (Objects.span .read b' POfs.zero (Objects.width Γ.names e) ++
+          Objects.span .pending b' POfs.zero (Objects.width Γ.names e)) = true := by
+      intro hb hs
+      simp only [Objects.span, List.cons_append, List.nil_append] at hs ⊢
+      have hvb : valid_block w.left b :=
+        Mem.perm_valid_block _ _ _ _ _ ((solid_iff.mp hs).1 (POfs.unsigned POfs.zero)
+          ⟨Int.le_refl _, by omega⟩)
+      have hwb : w.maps b b' := by
+        cases hm : w.map b with
+        | none => exact absurd hvb (hu.fresh hm hb).1
+        | some x =>
+          obtain ⟨c₀, d₀⟩ := x
+          have := hu.incr hm
+          rw [World.maps] at hb
+          rw [hb] at this
+          cases this
+          exact hm
+      exact solid_inject w.inj hwb hs
+    refine ⟨_, Objects.discard_run hv', u, hu.weaken (fun _ h => h) (by split; exact Marks.fuse _; exact .refl _),
       rfl, rfl, ?_, hp⟩
-    simp only [hce, hce', if_true, Objects.fuse_spans, hw]
-    rcases hX.cover (.bytes .pending b' (POfs.unsigned POfs.zero)
-        (POfs.unsigned POfs.zero + Objects.width Γ.names e)) (by simp [Objects.span]) with
-      ⟨a, ha, hr⟩ | ⟨_, _, _, _, e, he⟩
-    · have hb : u.maps b b' := by
-        simp only [Objects.span, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at ha
-        rcases ha with rfl | rfl <;> cases hr <;> assumption
-      exact .both (.bytes hb (.same _) (Int.le_refl _) (Int.le_refl _) fun _ => ⟨rfl, rfl⟩) .nil
-    · cases e
-      exact .right he (.left .nil)
-  · refine ⟨_, Objects.discard_run hv', u, hu.weaken (fun _ h => h) (by rw [if_neg hce]; exact .refl _),
+    simp only [hce, hce', Bool.true_and, hw]
+    by_cases hsl : solid w.left (Objects.span .read b POfs.zero (Objects.width Γ.names e) ++
+        Objects.span .pending b POfs.zero (Objects.width Γ.names e)) = true
+    · by_cases hsr : solid w.right (Objects.span .read b' POfs.zero (Objects.width Γ.names e) ++
+          Objects.span .pending b' POfs.zero (Objects.width Γ.names e)) = true
+      · simp only [hsl, hsr, if_true, Objects.fuse_spans]
+        rcases hX.cover (.bytes .pending b' (POfs.unsigned POfs.zero)
+            (POfs.unsigned POfs.zero + Objects.width Γ.names e)) (by simp [Objects.span]) with
+          ⟨a, ha, hr⟩ | ⟨_, _, _, _, e, he⟩
+        · have hb : u.maps b b' := by
+            simp only [Objects.span, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at ha
+            rcases ha with rfl | rfl <;> cases hr <;> assumption
+          exact .both (.bytes hb (.same _) (Int.le_refl _) (Int.le_refl _) fun _ => ⟨rfl, rfl⟩) .nil
+        · cases e
+          exact .right he (.left .nil)
+      · rcases hX.cover (.bytes .read b' (POfs.unsigned POfs.zero)
+            (POfs.unsigned POfs.zero + Objects.width Γ.names e)) (by simp [Objects.span]) with
+          ⟨a, ha, hr⟩ | ⟨_, _, _, _, e, he⟩
+        · have hb : u.maps b b' := by
+            simp only [Objects.span, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at ha
+            rcases ha with rfl | rfl <;> cases hr <;> assumption
+          exact absurd (hsol hb hsl) hsr
+        · cases e
+          rw [if_pos hsl, if_neg hsr, Objects.fuse_spans]
+          simp only [Objects.span, List.cons_append, List.nil_append]
+          exact .right he (.right he (.left .nil))
+    · rw [if_neg hsl]
+      split
+      · exact hX.fused
+      · exact hX
+  · have hf : (counts Γ.names e && solid w.left X) = false := by simp [hce]
+    refine ⟨_, Objects.discard_run hv', u, hu.weaken (fun _ h => h) (by
+        simp only [hf, Bool.false_eq_true, ↓reduceIte]; exact .refl _),
       rfl, rfl, ?_, hp⟩
-    rw [if_neg hce]
     dsimp only
+    simp only [hf, Bool.false_eq_true, ↓reduceIte]
     split
     · exact hX.fused
     · exact hX

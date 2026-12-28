@@ -4,27 +4,13 @@
   of the range: what a stored integer looks like, the memory with one integer
   moved, and a run from that memory.
 
-  A range that holds an integer need not have the bytes of one: eight
-  fragments of a `Vlong` load as that `long`. So the statements about the
-  bytes before a run take them as a premise (`proj_bytes … = some bs`).
+  `Holds` includes that the range has the bytes of an integer (eight
+  fragments of a `Vlong` would load as that `long` too; `discard` leaves an
+  update in the log only when the bytes are there, see `solid`).
 -/
 import LCC.Cparser.ObjectCount
 
 namespace LCC.Mem
-
-theorem inj_bytes_inj {a b : List Byte} (h : inj_bytes a = inj_bytes b) : a = b :=
-  Option.some.inj (by rw [← proj_inj_bytes a, ← proj_inj_bytes b, h])
-
-/-- The bytes of an `int` or a `long`. -/
-theorem num_bytes {c : MemoryChunk} (hc : c = .Mint32 ∨ c = .Mint64) (x : Int) :
-    encode_val c (num c x) = inj_bytes (encode_int (size_chunk_nat c) x) := by
-  rcases hc with rfl | rfl
-  · show inj_bytes (encode_int 4 (I32.unsigned (I32.repr x))) = inj_bytes (encode_int 4 x)
-    unfold encode_int
-    rw [bytes_of_int_mod 4 _ x (by rw [I32.unsigned_repr_eq]; exact Int.emod_emod_of_dvd _ (Int.dvd_refl _))]
-  · show inj_bytes (encode_int 8 (I64.unsigned (I64.repr x))) = inj_bytes (encode_int 8 x)
-    unfold encode_int
-    rw [bytes_of_int_mod 8 _ x (by rw [I64.unsigned_repr_eq]; exact Int.emod_emod_of_dvd _ (Int.dvd_refl _))]
 
 /-- Equal integers stay equal when the same amount is added. -/
 theorem num_add {c : MemoryChunk} {x y : Int} (h : num c x = num c y) (d : Int) : num c (x + d) = num c (y + d) := by
@@ -43,21 +29,33 @@ theorem Stored.bytes (h : Stored m b lo hi y) :
   obtain ⟨c, hc, rfl, -, hg⟩ := h
   rw [range_size, hg, num_bytes hc]
 
-/-- If the range has the bytes of an integer, it holds that integer. -/
+/-- A range that holds an integer has the bytes of one. -/
+theorem Holds.bytes (h : Holds m b lo hi x) :
+    ∃ bs, proj_bytes (getN (hi - lo).toNat lo (PMap.get b m.mem_contents)) = some bs := by
+  obtain ⟨c, -, rfl, -, hb⟩ := h
+  rwa [range_size]
+
+/-- The bytes of the range before a count are those of an integer. -/
+theorem Counted.before (h : Counted m m' b lo hi) :
+    ∃ bs, proj_bytes (getN (hi - lo).toNat lo (PMap.get b m.mem_contents)) = some bs :=
+  let ⟨_, _, _, _, hx, _⟩ := h
+  hx.bytes
+
+/-- The range holds the integer that its bytes are. -/
 theorem Holds.concrete (h : Holds m b lo hi x) {bs : List Byte}
     (hb : proj_bytes (getN (hi - lo).toNat lo (PMap.get b m.mem_contents)) = some bs) :
     Holds m b lo hi (decode_int bs) := by
-  obtain ⟨c, hc, rfl, hl⟩ := h
+  obtain ⟨c, hc, rfl, hl, hb'⟩ := h
   rw [range_size] at hb
-  refine ⟨c, hc, rfl, ?_⟩
+  refine ⟨c, hc, rfl, ?_, hb'⟩
   rw [hl, load_result _ _ _ _ _ hl]
   rcases hc with rfl | rfl <;> simp only [decode_val, hb, num, I32.repr, I64.repr]
 
 /-- Two integers that the range holds are the same integer of its size. -/
 theorem Holds.num_eq (h : Holds m b lo hi x) (k : Holds m b lo hi y) :
     ∃ c, (c = .Mint32 ∨ c = .Mint64) ∧ hi = lo + size_chunk c ∧ num c x = num c y := by
-  obtain ⟨c, hc, rfl, hl⟩ := h
-  obtain ⟨c', hc', hs, hl'⟩ := k
+  obtain ⟨c, hc, rfl, hl, -⟩ := h
+  obtain ⟨c', hc', hs, hl', -⟩ := k
   have : c' = c := Cparser.CSemantics.Objects.chunk_unique hc' hc (by omega)
   subst this
   exact ⟨c', hc, rfl, Option.some.inj (hl.symm.trans hl')⟩
@@ -81,7 +79,7 @@ theorem Holds.put (h : Holds m b lo hi x)
     (ha : ∀ o, lo ≤ o → o < hi → PMap.get b m'.mem_access o = PMap.get b m.mem_access o)
     (hb : getN (hi - lo).toNat lo (PMap.get b m'.mem_contents) = inj_bytes (encode_int (hi - lo).toNat y)) :
     Stored m' b lo hi y := by
-  obtain ⟨c, hc, rfl, hl⟩ := h
+  obtain ⟨c, hc, rfl, hl, -⟩ := h
   rw [range_size, ← num_bytes hc] at hb
   refine ⟨c, hc, rfl, ?_, hb⟩
   have hv := load_valid_access _ _ _ _ _ hl

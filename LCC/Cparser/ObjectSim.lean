@@ -7,6 +7,7 @@
   This file has the relations and the operators.
 -/
 import LCC.Cparser.ObjectSemantics
+import LCC.Cparser.ObjectCount
 import LCC.Cparser.ScalarMono
 
 namespace LCC.Cparser.CSemantics.Objects
@@ -872,15 +873,52 @@ theorem value_sim (h : CtxRel w Γ Γ') (e : C.exp) :
   simp only [value, h.names, h.type]
   exact Fits.step fun _ _ => load_sim (eval_sim e w Γ Γ' h)
 
+theorem LogRel.head {u : World} {k k' : Touch} {b b' : Block} {lo hi lo' hi' : Int} {Y Y' : Log}
+    (h : LogRel u (.bytes k b lo hi :: Y) (.bytes k' b' lo' hi' :: Y')) : u.maps b b' ∧ lo' = lo ∧ hi' = hi := by
+  cases h with
+  | cons ha _ => cases ha with | bytes hb => exact ⟨hb, rfl, rfl⟩
+
+/-- An expression statement. A counting statement has an update in its log on both sides or on
+    none: the variable has the bytes of an integer on the left exactly if it has them on the right. -/
 theorem discard_sim (h : CtxRel w Γ Γ') (e : C.exp) :
     Sim w World.rel (discard Γ w.left e) (discard Γ' w.right e) := by
-  simp only [discard, ← h.names]
-  refine (value_sim h e).bind ?_
-  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
-  refine Sim.done hu ?_ hv
-  split
-  · exact hX.fuse
-  · exact hX
+  rintro ⟨v, m₁, L⟩ ho
+  obtain ⟨X, hv, rfl⟩ := discard_iff.mp ho
+  obtain ⟨⟨v', m₁', X'⟩, hv', u, hu, e₁, e₂, hX, hp⟩ := value_sim h e _ hv
+  dsimp only at e₁ e₂ hX hp
+  subst e₁ e₂
+  refine ⟨_, discard_run hv', u, hu, rfl, rfl, ?_, hp⟩
+  dsimp only
+  rw [← h.names]
+  cases hc : counts Γ.names e with
+  | false => simpa using hX
+  | true =>
+    simp only [Bool.true_and]
+    have hc' : counts Γ'.names e = true := by rw [← h.names]; exact hc
+    obtain ⟨b, c, old, hold, hl, rfl⟩ := counts_load hc hv
+    obtain ⟨b', c', old', -, -, rfl⟩ := counts_load hc' hv'
+    obtain ⟨hbb, -, hhi⟩ := hX.head
+    have hvb : valid_block w.left b :=
+      Mem.perm_valid_block _ _ 0 _ _ ((Mem.load_valid_access _ _ _ _ _ hl).1 0
+        ⟨Int.le_refl _, by have := size_chunk_pos c; omega⟩)
+    have hwb : w.maps b b' := by
+      cases hm : w.map b with
+      | none => exact absurd hvb (hu.fresh hm hbb).1
+      | some x =>
+        obtain ⟨c₀, d₀⟩ := x
+        have := hu.incr hm
+        rw [World.maps] at hbb
+        rw [hbb] at this
+        cases this
+        exact hm
+    have hsol : solid w.left [Access.bytes .read b 0 (0 + size_chunk c), .bytes .pending b 0 (0 + size_chunk c)] =
+        solid w.right [Access.bytes .read b' 0 (0 + size_chunk c'), .bytes .pending b' 0 (0 + size_chunk c')] := by
+      rw [Bool.eq_iff_iff, hhi]
+      exact ⟨solid_inject w.inj hwb, solid_of_inject w.inj hwb hl hold⟩
+    rw [hsol]
+    split
+    · exact hX.fuse
+    · exact hX
 
 theorem valueAt_sim (h : CtxRel w Γ Γ') (t : Ctypes.type) (e : C.exp) :
     Sim w World.rel (valueAt Γ t w.left e) (valueAt Γ' t w.right e) := by

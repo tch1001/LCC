@@ -8,6 +8,7 @@
   leaves the variable greater by `d`.
 -/
 import LCC.Cparser.ObjectLocal
+import LCC.Cparser.ObjectSolid
 
 namespace LCC.Cparser.CSemantics.Objects
 
@@ -120,17 +121,22 @@ theorem counts_log {e : C.exp} (hc : counts Γ.names e = true) {m m₁ : Mem} {v
     cases h
     exact ⟨b, by simp only [width, ht]⟩
 
+theorem width_pos {e : C.exp} (hc : counts Γ.names e = true) : 0 < width Γ.names e := by
+  obtain ⟨op, x, t, ty, d, first, τ, rfl, hop, ht, ha⟩ := counts_iff.mp hc
+  simp only [width, ht]
+  exact size_chunk_pos _
+
 theorem fuse_spans (b : Block) (o : Ptrofs) (n : Int) :
     fuse (span .read b o n ++ span .pending b o n) = span .update b o n := fuse_pair ..
 
 /-- An expression statement runs as its expression does. -/
 theorem discard_run {e : C.exp} {m m₁ : Mem} {v : Val} {X : Log} (h : value Γ m e = some (v, m₁, X)) :
-    discard Γ m e = some (v, m₁, if counts Γ.names e then fuse X else X) := by
+    discard Γ m e = some (v, m₁, if counts Γ.names e && solid m X then fuse X else X) := by
   simp only [discard, h, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
 
 theorem discard_iff {e : C.exp} {m m₁ : Mem} {v : Val} {L : Log} :
     discard Γ m e = some (v, m₁, L) ↔
-      ∃ X, value Γ m e = some (v, m₁, X) ∧ L = if counts Γ.names e then fuse X else X := by
+      ∃ X, value Γ m e = some (v, m₁, X) ∧ L = if counts Γ.names e && solid m X then fuse X else X := by
   constructor
   · intro h
     obtain ⟨⟨v', m', X⟩, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
@@ -233,6 +239,30 @@ theorem chunk_unique {c c' : MemoryChunk} (h : c = .Mint32 ∨ c = .Mint64) (h' 
     (hs : size_chunk c = size_chunk c') : c = c' := by
   rcases h with rfl | rfl <;> rcases h' with rfl | rfl <;> first | rfl | (revert hs; decide)
 
+/-- What a counting expression loads from its variable: an `int` or a `long`. -/
+theorem counts_load {e : C.exp} (hc : counts Γ.names e = true) {m m₁ : Mem} {v : Val} {X : Log}
+    (h : value Γ m e = some (v, m₁, X)) :
+    ∃ b c old, ((c = .Mint32 ∧ ∃ i, old = .Vint i) ∨ (c = .Mint64 ∧ ∃ i, old = .Vlong i)) ∧
+      Mem.load c m b 0 = some old ∧
+      X = [.bytes .read b 0 (0 + size_chunk c), .bytes .pending b 0 (0 + size_chunk c)] := by
+  obtain ⟨op, x, t, ty, d, first, τ, rfl, hop, ht, ha⟩ := counts_iff.mp hc
+  rw [value_counts hop ht ha] at h
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨b, _, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨old, hl, h⟩ := Option.bind_eq_some_iff.mp h
+  split at h
+  · cases h
+  · rename_i ho
+    obtain ⟨new, hs, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨m', _, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    rw [loadv_zero] at hl
+    obtain ⟨z, rfl⟩ := num_of_load ha (Mem.load_type _ _ _ _ _ hl) ho hs
+    refine ⟨b, chunkOf τ, _, ?_, hl, ?_⟩
+    · rcases chunkOf_cases τ with hc | hc <;> rw [hc] <;>
+        first | exact .inl ⟨rfl, _, rfl⟩ | exact .inr ⟨rfl, _, rfl⟩
+    · simp [Objects.span, show POfs.unsigned POfs.zero = 0 by decide]
+
 /-- A counting statement in closed form: one load, one step, one store, and one update in the log. -/
 theorem count_iff {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Cop.incr_or_decr} {first : Bool}
     {τ : Ctypes.type} (hop : Scalars.unary op = .step d first) (ht : Γ.names.type t = some τ)
@@ -244,11 +274,13 @@ theorem count_iff {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Cop.
         Mem.load (chunkOf τ) m b 0 = some old ∧ old ≠ .Vundef ∧
         stepped Γ.names.toComposites d old τ m = some new ∧
         Mem.store (chunkOf τ) m b 0 new = some m₁ ∧ a = r ∧
-        L = [.bytes .update b 0 (size_chunk (chunkOf τ))] := by
+        L = if solid m [.bytes .read b 0 (size_chunk (chunkOf τ))] then
+            [.bytes .update b 0 (size_chunk (chunkOf τ))]
+          else [.bytes .read b 0 (size_chunk (chunkOf τ)), .bytes .pending b 0 (size_chunk (chunkOf τ))] := by
   have hc : counts Γ.names (.mk (.EUnop op (.mk (.EVar x) t)) ty) = true :=
     counts_iff.mpr ⟨op, x, t, ty, d, first, τ, rfl, hop, ht, ha⟩
   have hz : POfs.unsigned POfs.zero = 0 := by decide
-  simp only [discard, hc, if_true, value_counts hop ht ha, loadv_zero, storev_zero, Option.bind_eq_bind,
+  simp only [discard, hc, Bool.true_and, value_counts hop ht ha, loadv_zero, storev_zero, Option.bind_eq_bind,
     Option.pure_def]
   cases hσ : Γ.names.type ty with
   | none => simp
@@ -273,7 +305,8 @@ theorem count_iff {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Cop.
             | none => simp [hl, hs, hst]
             | some m₂ =>
               simp only [Option.bind_some, Objects.span, List.cons_append, List.nil_append, fuse_pair, hz, Int.zero_add,
-                Option.some.injEq, Prod.mk.injEq, Option.isSome_some, true_and, exists_and_left, exists_eq_left']
+                Option.some.injEq, Prod.mk.injEq, Option.isSome_some, true_and, exists_and_left, exists_eq_left',
+                solid_head (X := [_])]
               constructor
               · rintro ⟨rfl, rfl, rfl⟩
                 exact ⟨old, hl, ho, new, hs, hst, rfl, rfl⟩
@@ -300,19 +333,92 @@ theorem store_still {c : MemoryChunk} {m m₁ : Mem} {b : Block} {v : Val} (h : 
     · exact .inr (Int.not_lt.mp fun h₄ => hd rfl (by omega) (by omega))
   · rfl
 
+/-- Memories that agree on a range give the same answer to the test of its bytes. -/
+theorem _root_.LCC.Mem.Agree.solid {F : Block → Int → Prop} {m m' : Mem} (g : Agree F m m') {k : Touch} {b : Block}
+    {lo hi : Int} {X : Log} (hF : ∀ o, lo ≤ o → o < hi → F b o) :
+    solid m' (.bytes k b lo hi :: X) = solid m (.bytes k b lo hi :: X) :=
+  solid_congr (fun o h₁ h₂ => g.byte b o (hF o h₁ h₂)) fun o h₁ h₂ hp =>
+    g.contents b o (Mem.perm_max _ _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ hp (.perm_any_N _))) (hF o h₁ h₂)
+
+/-- An expression statement whose log is not fused runs as its expression does. -/
+theorem drop_of_value {e : C.exp} {β : Type} {r a : β} {m m₁ : Mem} {L : Log}
+    (h : ((value Γ m e).bind fun o =>
+        match o with
+        | (_, m, X) => some (r, m, X)) = some (a, m₁, L))
+    (hs : (counts Γ.names e && solid m L) = false) :
+    ((discard Γ m e).bind fun o =>
+        match o with
+        | (_, m, X) => some (r, m, X)) = some (a, m₁, L) := by
+  obtain ⟨⟨v, m', X⟩, hv, hd⟩ := Option.bind_eq_some_iff.mp h
+  cases hd
+  rw [discard_run hv, hs]
+  rfl
+
 /-- A counting statement is local. In a memory where its variable is greater by `d`, it leaves the
-    variable greater by `d`: the proof of the clause about `Near`. -/
+    variable greater by `d`: the proof of the clause about `Near`. If the variable does not have the
+    bytes of an integer, the log is that of the expression, and so is the proof (`hv`). -/
 theorem count_local {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Cop.incr_or_decr} {first : Bool}
     {τ : Ctypes.type} (hop : Scalars.unary op = .step d first) (ht : Γ.names.type t = some τ)
-    (ha : additive τ = true) {β : Type} (r : β) {calm : Calm} :
+    (ha : additive τ = true) {β : Type} (r : β) {calm : Calm}
+    (hv : Local (fun m => (value Γ m (.mk (.EUnop op (.mk (.EVar x) t)) ty)).bind fun o =>
+        match o with
+        | (_, m, X) => some (r, m, X)) calm) :
     Local (fun m => (discard Γ m (.mk (.EUnop op (.mk (.EVar x) t)) ty)).bind fun o =>
         match o with
         | (_, m, X) => some (r, m, X)) calm := by
   intro m a m₁ L h
-  obtain ⟨b, old, new, hσ, hb, hl, ho, hs, hst, e, rfl⟩ := (count_iff hop ht ha r).mp h
+  obtain ⟨b, old, new, hσ, hb, hl, ho, hs, hst, e, hL⟩ := (count_iff hop ht ha r).mp h
   have e := e.symm
   subst e
+  have hcnt : counts Γ.names (.mk (.EUnop op (.mk (.EVar x) t)) ty) = true :=
+    counts_iff.mpr ⟨op, x, t, ty, d, first, τ, rfl, hop, ht, ha⟩
+  by_cases hsol : solid m [.bytes .read b 0 (size_chunk (chunkOf τ))] = true
+  case neg =>
+    -- the log is the read and the write of the expression
+    rw [if_neg hsol] at hL
+    subst hL
+    have hsol' : solid m [Access.bytes .read b 0 (size_chunk (chunkOf τ)),
+        Access.bytes .pending b 0 (size_chunk (chunkOf τ))] = false := by
+      rw [solid_head (X := [_])]; exact Bool.not_eq_true _ ▸ hsol
+    have h₁ : ((value Γ m (.mk (.EUnop op (.mk (.EVar x) t)) ty)).bind fun o =>
+        match o with
+        | (_, m, X) => some (r, m, X)) = some (r, m₁, [Access.bytes .read b 0 (size_chunk (chunkOf τ)),
+          Access.bytes .pending b 0 (size_chunk (chunkOf τ))]) := by
+      obtain ⟨⟨v, m', X⟩, hd, hx⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨X', hv', rfl⟩ := discard_iff.mp hd
+      obtain ⟨b', rfl⟩ := counts_log hcnt hv'
+      have hx' := hx
+      simp only [hcnt, Bool.true_and, Option.some.injEq, Prod.mk.injEq] at hx'
+      obtain ⟨-, rfl, hX⟩ := hx'
+      rw [hv']
+      by_cases hsb : solid m (span .read b' POfs.zero (width Γ.names (.mk (.EUnop op (.mk (.EVar x) t)) ty)) ++
+          span .pending b' POfs.zero (width Γ.names (.mk (.EUnop op (.mk (.EVar x) t)) ty))) = true
+      · rw [if_pos hsb, fuse_spans] at hX
+        simp [Objects.span] at hX
+      · rw [if_neg hsb] at hX
+        simp only [Option.bind_some, hX]
+    obtain ⟨r1, w1, f1, s1, d1, ag1, fr1, nr1, ct1⟩ := hv m r m₁ _ h₁
+    have hrd : ∀ o, 0 ≤ o → o < size_chunk (chunkOf τ) → Reads [Access.bytes .read b 0 (size_chunk (chunkOf τ)),
+        Access.bytes .pending b 0 (size_chunk (chunkOf τ))] b o := fun o h₁ h₂ =>
+      ⟨0, _, List.mem_cons_self .., h₁, h₂⟩
+    refine ⟨r1, w1, f1, s1, d1, fun F m' hs hF => ?_, fr1, fun F P m' hn hF hP => ?_, ct1⟩
+    · obtain ⟨m₁', e', g⟩ := ag1 F m' hs hF
+      refine ⟨m₁', drop_of_value e' ?_, g⟩
+      rw [hcnt, Bool.true_and, hs.solid fun o h₁ h₂ => hF b o (.inl (hrd o h₁ h₂))]
+      exact hsol'
+    · obtain ⟨m₁', e', g⟩ := nr1 F P m' hn hF hP
+      refine ⟨m₁', drop_of_value e' ?_, g⟩
+      rw [hcnt, Bool.true_and, hn.agree.solid fun o h₁ h₂ => ⟨hF b o (.inl (hrd o h₁ h₂)),
+        fun ⟨lo, hi, d', hP', h₃, h₄⟩ => (hP b lo hi d' hP').reads h₃ h₄ (hrd o h₁ h₂)⟩]
+      exact hsol'
+  rw [if_pos hsol] at hL
+  subst hL
   clear h
+  have hbytes : ∀ {μ : Mem}, solid μ [Access.bytes .read b 0 (size_chunk (chunkOf τ))] = true →
+      ∃ bs, proj_bytes (Mem.getN (size_chunk_nat (chunkOf τ)) 0 (PMap.get b μ.mem_contents)) = some bs := by
+    intro μ hμ
+    have := (solid_iff.mp hμ).2
+    rwa [Int.sub_zero] at this
   have hc := chunkOf_cases τ
   have hpos := size_chunk_pos (chunkOf τ)
   have hp := Mem.store_put hst
@@ -340,11 +446,13 @@ theorem count_local {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Co
   -- the statement in another memory
   have run : ∀ m' y m₁', Mem.load (chunkOf τ) m' b 0 = some (num (chunkOf τ) y) →
       Mem.store (chunkOf τ) m' b 0 (num (chunkOf τ) (y + delta d)) = some m₁' →
+      solid m' [Access.bytes .read b 0 (size_chunk (chunkOf τ))] = true →
       ((discard Γ m' (.mk (.EUnop op (.mk (.EVar x) t)) ty)).bind fun o =>
         match o with
         | (_, m, X) => some (r, m, X)) =
-          some (r, m₁', [Access.bytes .update b 0 (size_chunk (chunkOf τ))]) := fun m' y m₁' hl' hst' =>
-    (count_iff hop ht ha r).mpr ⟨b, _, _, hσ, hb, hl', num_defined τ y, stepped_num ha d y m', hst', rfl, rfl⟩
+          some (r, m₁', [Access.bytes .update b 0 (size_chunk (chunkOf τ))]) := fun m' y m₁' hl' hst' hso =>
+    (count_iff hop ht ha r).mpr ⟨b, _, _, hσ, hb, hl', num_defined τ y, stepped_num ha d y m', hst', rfl, by
+      rw [if_pos hso]⟩
   -- what the variable holds after the store
   have stored : ∀ {μ μ₁ : Mem} {y : Int}, Mem.store (chunkOf τ) μ b 0 (num (chunkOf τ) y) = some μ₁ →
       Stored μ₁ b 0 (size_chunk (chunkOf τ)) y := by
@@ -376,14 +484,19 @@ theorem count_local {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Co
       obtain ⟨rfl, rfl⟩ := hfree (hP b lo hi d₀ hP₀) rfl h₁ h₂
       have at_var : ∀ d', P b 0 (size_chunk (chunkOf τ)) d' → ∃ w,
           Mem.load (chunkOf τ) m b 0 = some (num (chunkOf τ) w) ∧
-          Mem.load (chunkOf τ) m' b 0 = some (num (chunkOf τ) (w + d')) := by
+          Mem.load (chunkOf τ) m' b 0 = some (num (chunkOf τ) (w + d')) ∧
+          solid m' [Access.bytes .read b 0 (size_chunk (chunkOf τ))] = true := by
         intro d' hP'
-        obtain ⟨-, -, w, ⟨c₁, hc₁, hs₁, hl₁⟩, ⟨c₂, hc₂, hs₂, hl₂⟩⟩ := hn.moved _ _ _ _ hP'
+        obtain ⟨-, -, w, ⟨c₁, hc₁, hs₁, hl₁, -⟩, ⟨c₂, hc₂, hs₂, hl₂, hb₂⟩⟩ := hn.moved _ _ _ _ hP'
         have e₁ : c₁ = chunkOf τ := chunk_unique hc₁ hc (by omega)
         have e₂ : c₂ = chunkOf τ := chunk_unique hc₂ hc (by omega)
         subst e₁
-        exact ⟨w, hl₁, e₂ ▸ hl₂⟩
-      obtain ⟨w₀, hl₀, hl₀'⟩ := at_var d₀ hP₀
+        subst e₂
+        have hr := (Mem.load_valid_access _ _ _ _ _ hl₂).1
+        rw [Int.zero_add] at hr
+        refine ⟨w, hl₁, hl₂, solid_iff.mpr ⟨hr, ?_⟩⟩
+        rwa [Int.sub_zero]
+      obtain ⟨w₀, hl₀, hl₀', hso₀⟩ := at_var d₀ hP₀
       have hperm := (hn.moved _ _ _ _ hP₀).2.1
       have hva : Mem.valid_access m' (chunkOf τ) b 0 .Writable := by
         have hv := Mem.store_valid_access_3 _ _ _ _ _ _ hst
@@ -395,7 +508,7 @@ theorem count_local {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Co
       have hp' := Mem.store_put hst'
       have kept : ∀ {c lo hi}, (c = b → lo < size_chunk (chunkOf τ) → 0 < hi → False) →
           Still m m₁ c lo hi ∧ Still m' m₁' c lo hi := fun hd => ⟨store_still hst hd, store_still hst' hd⟩
-      refine ⟨m₁', run m' _ m₁' hl₀' hst', by rw [hp.next, hp'.next, hn.next],
+      refine ⟨m₁', run m' _ m₁' hl₀' hst' hso₀, by rw [hp.next, hp'.next, hn.next],
         fun c o hc => by rw [hp.access, hp'.access]; exact hn.byte c o hc,
         fun c hc => by rw [hp.access, hp'.access]; exact hn.block c hc,
         fun c o hperm' hFc hwi => ?_, fun c lo hi d' hP' => ?_⟩
@@ -410,10 +523,11 @@ theorem count_local {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Co
         · obtain ⟨hcb, h₁, h₂⟩ := hov
           subst hcb
           obtain ⟨rfl, rfl⟩ := hfree (hP _ _ _ _ hP') rfl h₁ h₂
-          obtain ⟨w', hl₁, hl₂⟩ := at_var d' hP'
+          obtain ⟨w', hl₁, hl₂, -⟩ := at_var d' hP'
           have e₁ := step_eq (Option.some.inj (hl.symm.trans hl₁))
           have e₂ := step_eq (Option.some.inj (hl₀'.symm.trans hl₂))
-          refine ⟨h₀, hacc, w' + delta d, ⟨chunkOf τ, hc, by omega, ?_⟩, ⟨chunkOf τ, hc, by omega, ?_⟩⟩
+          refine ⟨h₀, hacc, w' + delta d, (stored hst).holds.of_num hc (by omega) ?_,
+            (stored hst').holds.of_num hc (by omega) ?_⟩
           · rw [Mem.load_store_same _ _ _ _ _ _ hst, num_result, e₁]
           · rw [Mem.load_store_same _ _ _ _ _ _ hst', num_result, e₂,
               show w' + d' + delta d = w' + delta d + d' by omega]
@@ -430,7 +544,9 @@ theorem count_local {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Co
           hin b i hwi ((hW b i).mpr ⟨rfl, h₁, by omega⟩)⟩
       have hl' : Mem.load (chunkOf τ) m' b 0 = some (num (chunkOf τ) z) := by rw [g.load hG]; exact hl
       obtain ⟨m₁', hst', g₁⟩ := g.store hst hG
-      refine ⟨m₁', run m' z m₁' hl' hst', hn.rest g₁ (Mem.Frame.rest (frame m.nextblock hst))
+      have hso' : solid m' [Access.bytes .read b 0 (size_chunk (chunkOf τ))] = true := by
+        rw [g.solid fun o h₁ h₂ => hG o h₁ (by omega)]; exact hsol
+      refine ⟨m₁', run m' z m₁' hl' hst' hso', hn.rest g₁ (Mem.Frame.rest (frame m.nextblock hst))
         (Mem.Frame.rest (frame m.nextblock hst')) (fun c lo hi d' hP' => ?_) hin⟩
       obtain ⟨-, -, w, hx, -⟩ := hn.moved c lo hi d' hP'
       exact hx.valid
@@ -443,8 +559,8 @@ theorem count_local {op : C.unary_operator} {x : C.ident} {t ty : C.typ} {d : Co
     · obtain ⟨hcb, h₁, h₂⟩ := hov
       subst hcb
       obtain ⟨rfl, rfl⟩ := hfree hfr rfl h₁ h₂
-      exact .inl ⟨Int.le_refl _, fun o _ _ => by rw [hp.access], z, z + delta d, ⟨chunkOf τ, hc, by omega, hl⟩,
-        stored hst⟩
+      exact .inl ⟨Int.le_refl _, fun o _ _ => by rw [hp.access], z, z + delta d,
+        ⟨chunkOf τ, hc, by omega, hl, hbytes hsol⟩, stored hst⟩
     · refine .inr ⟨store_still hst fun hcb h₁ h₂ => hov ⟨hcb, h₁, h₂⟩, fun o h₁ h₂ hwr => ?_⟩
       obtain ⟨rfl, h₃, h₄⟩ := (hW c o).mp hwr
       exact absurd ⟨rfl, by omega, by omega⟩ hov
@@ -467,6 +583,6 @@ theorem drop_local (hφ : LocalOracle Γ.call calm) (e : C.exp) {β : Type} (r :
     exact After.bind (value_local hφ e) fun _ _ => by logs
   | true =>
     obtain ⟨op, x, t, ty, d, first, τ, rfl, hop, ht, ha⟩ := counts_iff.mp hc
-    exact count_local hop ht ha r
+    exact count_local hop ht ha r (After.bind (value_local hφ _) fun _ _ => by logs)
 
 end LCC.Cparser.CSemantics.Objects

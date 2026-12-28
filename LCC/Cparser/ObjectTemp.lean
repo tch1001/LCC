@@ -154,8 +154,8 @@ def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
 
 /-- An expression statement, as `Objects.discard`. -/
 def discard (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
-  let (v, m, X) ← value Γ m e
-  return (v, m, if counts Γ.names e then fuse X else X)
+  let (v, m₁, X) ← value Γ m e
+  return (v, m₁, if counts Γ.names e && solid m X then fuse X else X)
 
 /-- The value of an expression converted to a type. -/
 def valueAt (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do

@@ -1,25 +1,21 @@
 /-
   Ranges with the bytes of an integer (`solid`).
 
-  Not used by the semantics yet. It is the test that `discard` needs before it
-  turns the read and the write of a counting statement into an update: eight
-  fragments of a `Vlong` load as that `long`, so a range that holds an integer
-  need not have the bytes of one (see docs/progress/Round3-typed.md, limits of
-  round 3). The lemmas here are what the two simulations of `discard` need for
-  that change: the test has the same answer on both sides of an injection when
-  the left side loads an integer, and in memories that agree on the range.
+  `discard` turns the read and the write of a counting statement into an update
+  only if the variable has the bytes of an integer before: eight fragments of a
+  `Vlong` load as that `long`, so a range that holds an integer need not have
+  the bytes of one. The lemmas here are what the simulations of `discard` and
+  the locality proof need: the test has the same answer on both sides of an
+  injection when the left side loads an integer, and in memories that agree on
+  the range.
 -/
 import LCC.Cparser.ObjectSemantics
 
 namespace LCC.Cparser.CSemantics.Objects
 
-/-- The range of the first entry of a log can be read in `m` and has the bytes of an integer. -/
-def solid (m : Mem) : Log → Bool
-  | .bytes _ b lo hi :: _ =>
-      match Mem.loadbytes m b lo (hi - lo) with
-      | some vs => (proj_bytes vs).isSome
-      | none => false
-  | _ => false
+/-- The test looks at the first entry only. -/
+theorem solid_head {m : Mem} {k : Touch} {b : Block} {lo hi : Int} {X : Log} :
+    solid m (.bytes k b lo hi :: X) = solid m [.bytes .read b lo hi] := rfl
 
 theorem solid_iff {m : Mem} {k : Touch} {b : Block} {lo hi : Int} {X : Log} :
     solid m (.bytes k b lo hi :: X) = true ↔

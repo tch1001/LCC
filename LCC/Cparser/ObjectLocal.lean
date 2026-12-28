@@ -324,9 +324,11 @@ def num : MemoryChunk → Int → Val
   | .Mint32, x => .Vint (I32.repr x)
   | _, x => .Vlong (I64.repr x)
 
-/-- The range `[lo, hi)` of a block can be read as an `int` or a `long`, and has the value `x`. -/
+/-- The range `[lo, hi)` of a block can be read as an `int` or a `long`, has the value `x`, and has
+    the bytes of an integer (fragments of a `Vlong` would load as well). -/
 def Holds (m : Mem) (b : Block) (lo hi x : Int) : Prop :=
-  ∃ c, (c = .Mint32 ∨ c = .Mint64) ∧ hi = lo + size_chunk c ∧ load c m b lo = some (num c x)
+  ∃ c, (c = .Mint32 ∨ c = .Mint64) ∧ hi = lo + size_chunk c ∧ load c m b lo = some (num c x) ∧
+    ∃ bs, proj_bytes (getN (size_chunk_nat c) lo (PMap.get b m.mem_contents)) = some bs
 
 /-- The range holds `x`, in the bytes that a store of `x` leaves. -/
 def Stored (m : Mem) (b : Block) (lo hi x : Int) : Prop :=
@@ -341,17 +343,41 @@ def Still (m m' : Mem) (b : Block) (lo hi : Int) : Prop :=
 section
 variable {m m' m₁ : Mem} {b : Block} {lo hi x : Int}
 
+theorem inj_bytes_inj {a b : List Byte} (h : inj_bytes a = inj_bytes b) : a = b :=
+  Option.some.inj (by rw [← proj_inj_bytes a, ← proj_inj_bytes b, h])
+
+/-- The bytes of an `int` or a `long`. -/
+theorem num_bytes {c : MemoryChunk} (hc : c = .Mint32 ∨ c = .Mint64) (x : Int) :
+    encode_val c (num c x) = inj_bytes (encode_int (size_chunk_nat c) x) := by
+  rcases hc with rfl | rfl
+  · show inj_bytes (encode_int 4 (I32.unsigned (I32.repr x))) = inj_bytes (encode_int 4 x)
+    unfold encode_int
+    rw [bytes_of_int_mod 4 _ x (by rw [I32.unsigned_repr_eq]; exact Int.emod_emod_of_dvd _ (Int.dvd_refl _))]
+  · show inj_bytes (encode_int 8 (I64.unsigned (I64.repr x))) = inj_bytes (encode_int 8 x)
+    unfold encode_int
+    rw [bytes_of_int_mod 8 _ x (by rw [I64.unsigned_repr_eq]; exact Int.emod_emod_of_dvd _ (Int.dvd_refl _))]
+
 theorem Stored.holds (h : Stored m b lo hi x) : Holds m b lo hi x :=
-  let ⟨c, hc, hs, hl, _⟩ := h
-  ⟨c, hc, hs, hl⟩
+  let ⟨c, hc, hs, hl, hg⟩ := h
+  ⟨c, hc, hs, hl, _, by rw [hg, num_bytes hc]; exact proj_inj_bytes _⟩
 
 theorem Holds.valid (h : Holds m b lo hi x) : valid_block m b := by
-  obtain ⟨c, -, -, hl⟩ := h
+  obtain ⟨c, -, -, hl, -⟩ := h
   have ha := load_valid_access _ _ _ _ _ hl
   exact perm_valid_block _ _ lo _ _ (ha.1 lo ⟨Int.le_refl _, by have := size_chunk_pos c; omega⟩)
 
+/-- Another number for the same value. -/
+theorem Holds.of_num (h : Holds m b lo hi x) {c : MemoryChunk} {y : Int} (hc : c = .Mint32 ∨ c = .Mint64)
+    (hs : hi = lo + size_chunk c) (hl : load c m b lo = some (num c y)) : Holds m b lo hi y := by
+  obtain ⟨c', hc', hs', -, hb⟩ := h
+  have : c' = c := by
+    have e : size_chunk c' = size_chunk c := by omega
+    rcases hc with rfl | rfl <;> rcases hc' with rfl | rfl <;> first | rfl | exact absurd e (by decide)
+  subst this
+  exact ⟨c', hc, hs, hl, hb⟩
+
 theorem Holds.lt (h : Holds m b lo hi x) : lo < hi := by
-  obtain ⟨c, -, rfl, -⟩ := h
+  obtain ⟨c, -, rfl, -, -⟩ := h
   have := size_chunk_pos c
   omega
 
@@ -377,9 +403,11 @@ theorem Still.load (h : Still m m' b lo hi) (c : MemoryChunk) (hc : hi = lo + si
   · rw [if_pos hv, if_pos (ha.mpr hv), hg]
   · rw [if_neg hv, if_neg (mt ha.mp hv)]
 
-theorem Still.holds (h : Still m m' b lo hi) (k : Holds m b lo hi x) : Holds m' b lo hi x :=
-  let ⟨c, hc, hs, hl⟩ := k
-  ⟨c, hc, hs, (h.load c hs).trans hl⟩
+theorem Still.holds (h : Still m m' b lo hi) (k : Holds m b lo hi x) : Holds m' b lo hi x := by
+  obtain ⟨c, hc, hs, hl, bs, hb⟩ := k
+  refine ⟨c, hc, hs, (h.load c hs).trans hl, bs, ?_⟩
+  rw [← hb]
+  exact congrArg proj_bytes (getN_exten _ _ _ _ fun i hi => (h i hi.1 (by rw [hs, size_chunk_conv]; exact hi.2)).2)
 
 theorem Still.stored (h : Still m m' b lo hi) (k : Stored m b lo hi x) : Stored m' b lo hi x := by
   obtain ⟨c, hc, hs, hl, hg⟩ := k
@@ -414,7 +442,7 @@ theorem Counted.amount (h : Counted m m' b lo hi) :
 
 /-- The range is an `int` or a `long`. -/
 theorem Holds.size (h : Holds m b lo hi x) : hi - lo = 4 ∨ hi - lo = 8 := by
-  obtain ⟨c, hc | hc, rfl, -⟩ := h <;> subst hc
+  obtain ⟨c, hc | hc, rfl, -, -⟩ := h <;> subst hc
   · exact .inl (by change lo + 4 - lo = 4; omega)
   · exact .inr (by change lo + 8 - lo = 8; omega)
 

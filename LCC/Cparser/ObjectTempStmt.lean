@@ -408,7 +408,7 @@ theorem runList_steps (hN : N = Γ.names) : ∀ {es : List C.exp} {m m' : Mem}, 
     obtain ⟨v, m₁, A, B, h₁, h₂, rfl⟩ := perform_cons.mp h
     obtain ⟨A', h₁, hA⟩ := step_ref hN e m v m₁ A h₁
     obtain ⟨B', h₂, hB⟩ := ih h₂
-    refine ⟨(if counts Γ.names (step N e) then fuse A' else A') ++ B', ?_, ?_⟩
+    refine ⟨(if counts Γ.names (step N e) && solid m A' then fuse A' else A') ++ B', ?_, ?_⟩
     · simp only [List.map_cons, here, Objects.runList, Objects.run, Objects.discard_run h₁, Option.bind_eq_bind,
         Option.bind_some, Option.pure_def, andThen, after] at h₂ ⊢
       rw [h₂]; rfl
@@ -454,7 +454,7 @@ theorem passDos_sim (x : Nat) : ∀ (es : List C.exp) (w : World), CtxT w Γ Γ'
           obtain ⟨⟨v', _, X'⟩, hv', u, hu, rfl, rfl, hX, _⟩ :=
             (passStep_value h hR.snd).ref (step_ref h.names _ _) _ hv
           refine ⟨u, (if counts Γ'.names (step Γ.names (passStep Γ.names base
-            (k + (stepsTemps Γ.names x es).length) e)) then fuse X' else X'), hu, rfl, ?_, ?_⟩
+            (k + (stepsTemps Γ.names x es).length) e)) && solid w.right X' then fuse X' else X'), hu, rfl, ?_, ?_⟩
           · simp only [runList_single, here, Objects.run, Objects.discard_run hv', Option.bind_eq_bind,
               Option.bind_some, Option.pure_def]
           · split
