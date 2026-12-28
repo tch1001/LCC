@@ -173,7 +173,8 @@ volatile objects with static storage, 26 `main` with parameters (`Csem` has no i
 structures without the option, 7 where the comparison with `Elab` fails (3 of them implicit declarations of
 functions), 6 at the conversion, 6 at the preprocessor (20131127-1, pushpop_macro, va-arg-21, wchar_t-1,
 widechar-1, and 20000227-1, whose string literal has a byte outside of UTF-8), 4 attribute `mode`, 4 other
-attributes (`weak`, `externally_visible`, vectors), 4 vectors, 3 at the transformations. The first three classes
+attributes (`weak`, `externally_visible`, `aligned` without an argument, and a vector), 4 vectors, 3 at the
+transformations. The first three classes
 are 98 of the 149 and have no behaviour, or not one, in CompCert C. Of c-testsuite (12): 5 at the preprocessor
 (a condition with an operand that is not evaluated, `#line` with a macro, `#pragma push_macro`, `wchar.h`, and
 00201), 2 at the conversion, 2 at the transformations, `main` with parameters, one comparison, one variadic
@@ -226,6 +227,17 @@ that the model of the library does not have (`isprint`, …). They were not exam
    gives every attribute of the specifier list to the structure). The same for
    `struct x { int a; int b; } const __attribute__((aligned(32))) v;`. This is a difference from gcc on a GNU
    extension, not against the C standard. Reproduced with `ccomp` 3.17 and gcc 11.4; `lcc` agrees with `ccomp` (64).
+
+3. **`aligned` without an argument is ignored without a warning.** Smallest program:
+
+   ```c
+   struct c { int a; } __attribute__((aligned));
+   int main(void) { return sizeof(struct c); }
+   ```
+
+   gcc returns 16 (the largest alignment of the target), `ccomp` 3.17 returns 4: `Cutil.alignas_attribute` reads
+   only `aligned` with one integer argument. Again a GNU extension. Reproduced with `ccomp` 3.17 and gcc 11.4;
+   `lcc` returns 4 as well. The source semantics refuses a bare `aligned` (torture program 990326-1).
 
 Not defects, but worth knowing: under `ccomp`'s preprocessing glibc's `cdefs.h` erases `__attribute__` in the
 system headers, so the declarations that reach the compiler differ from those gcc sees.
