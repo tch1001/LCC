@@ -1066,3 +1066,45 @@ of this lane needed the other one; that is said for each.
 * LCC: the verified expansion refuses such a function
   (`OneStack.checkInstr` requires equal result registers at tail calls); the
   unverified path `-fallback` does what CompCert does.
+
+## Coverage of tests/c
+
+Counted by `tests/arm-coverage.py` on 29 December (it compiles each program
+with `lcc-arm -static`, runs the file in the emulator of `tests/arm-static.py`
+and compares output and exit status with clang's or CompCert's executable):
+
+    COMPCERT_ROOT=... python3 tests/arm-coverage.py -target armv7a-eabihf,armv7a-eabi,armv6-eabi,armv7r-eabihf
+
+| 84 programs | armv7a-eabihf | armv7a-eabi | armv6-eabi | armv7r-eabihf | what it means |
+|---|---:|---:|---:|---:|---|
+| covered | 65 | 65 | 65 | 65 | `Pipeline.hosted_correct`: the stack is checked, no premise about the program |
+| covered, two files | 3 | 3 | 3 | 3 | `Pipeline.Units.hosted_correct`: linked with `tests/arm-static/libc.c` |
+| covered, stack assumed | 3 | 3 | 3 | 3 | `Pipeline.hosted_runnable`: premise that 1 MiB of stack is enough |
+| covered as another program | 3 | 3 | 3 | 3 | the same theorems about the program with its volatile global variables as memory |
+| accepted, nothing promised | 1 | 1 | 1 | 1 | the C program goes wrong, as CompCert C sees it |
+| refused: variadic definition | 5 | 5 | 5 | 5 | a function with `...` in its definition |
+| refused: no machine words | 3 | 3 | 3 | 3 | a 64-bit volatile access or a builtin function without machine words |
+| refused: needs a function | 1 | 1 | 1 | 1 | a library function that is not `putchar` or `getchar` and has no C code here |
+
+The same programs are in each class on the four targets. Stack assumed:
+08_recursion, 28_queens, 60_recursion. As another program: 61_storage,
+63_bool_inline, 80_volatile_accesses. Nothing promised: 15_printf (a
+`long long` read as `long`). Variadic: 22_varargs, 51_miniprintf, 65_macros,
+75_varargs_promotions, 76_varargs_register_spill. No machine words:
+67_builtin_ops and 82_builtin_boundaries (`__builtin_clz`, `ctz`, a barrier),
+74_abi_scalar_returns (a volatile `long long`). Needs a function:
+37_binarytrees (`exit`).
+
+In terms of the brief's three classes: 71 programs are covered by the
+strongest theorem of the lane or its form for two files or with the stack
+premise (the theorem is from CompCert C to the process; the front end before
+CompCert C is not verified, so no program is covered from its text); 3 are
+covered only as the settled program; 1 is accepted with a theorem that says
+nothing, because the program goes wrong; 9 are refused. No program is
+accepted by `-static` without a theorem. The 9 refused programs still compile
+to assembly text with `lcc-arm` without `-static`, where the theorem ends at
+expanded assembly and the run of `tests/arm-run.py` is a test.
+
+All of this is the result of a test for the last step: that the file runs as
+the reference does is checked by a run in an emulator, and the theorems are
+about the model of the machine and the kernel, not about the emulator.
