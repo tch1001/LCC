@@ -106,6 +106,12 @@ namespace LCC.AArch64
 #print axioms Executable.units_heap_starts
 #print axioms Executable.linux_process_run
 #print axioms Executable.linux_heap_process_run
+#print axioms Executable.executable_margin
+#print axioms Executable.heap_margin
+#print axioms Executable.units_margin
+#print axioms Executable.units_heap_margin
+#print axioms Executable.linux_program
+#print axioms Executable.linux_heap_program
 
 namespace Machine
 open Asm
