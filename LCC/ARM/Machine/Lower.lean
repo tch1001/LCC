@@ -106,6 +106,7 @@ def words : Instruction → Nat
   | .Pflid .. => 4
   | .Pbtbl _ tbl => 2 + tbl.length
   | .Psdiv .. | .Pudiv .. => 7
+  | .Pbuiltin (.EF_vload .Mint64) .. | .Pbuiltin (.EF_vstore .Mint64) .. => 2
   | _ => 1
 
 /-- What an instruction has to know of its surroundings. -/
@@ -158,8 +159,18 @@ def accessOf : BuiltinArg Preg → Option (Ireg × Int32)
   | .BA_addptr (.BA (.IR b)) (.BA_int o) => some (b, o)
   | _ => none
 
+/-- The two words of a 64-bit integer. The base register is loaded last if it
+    is one of the results. -/
+def longLoad (b : Ireg) (o : Int32) (hi lo : Ireg) : Option (List Item) :=
+  if lo = hi then none
+  else if b = lo then do
+    return (← access true false .off hi b (.SOimm (o + 4))) ++ (← access true false .off lo b (.SOimm o))
+  else do
+    return (← access true false .off lo b (.SOimm o)) ++ (← access true false .off hi b (.SOimm (o + 4)))
+
 /-- A volatile load is the load of its text (`Asmexpand.vload`). -/
 def volatileLoad (b : Ireg) (o : Int32) : MemoryChunk → BuiltinRes Preg → Option (List Item)
+  | .Mint64, .BR_splitlong (.BR (.IR hi)) (.BR (.IR lo)) => longLoad b o hi lo
   | .Mint8unsigned, .BR (.IR r) => access true true .off r b (.SOimm o)
   | .Mint8signed, .BR (.IR r) => accessHalf .ldrsb .off r b (.SOimm o)
   | .Mint16unsigned, .BR (.IR r) => accessHalf .ldrh .off r b (.SOimm o)
@@ -171,6 +182,8 @@ def volatileLoad (b : Ireg) (o : Int32) : MemoryChunk → BuiltinRes Preg → Op
 
 /-- A volatile store is the store of its text (`Asmexpand.vstore`). -/
 def volatileStore (b : Ireg) (o : Int32) : MemoryChunk → BuiltinArg Preg → Option (List Item)
+  | .Mint64, .BA_splitlong (.BA (.IR hi)) (.BA (.IR lo)) => do
+    return (← access false false .off lo b (.SOimm o)) ++ (← access false false .off hi b (.SOimm (o + 4)))
   | .Mint8unsigned, .BA (.IR r) | .Mint8signed, .BA (.IR r) => access false true .off r b (.SOimm o)
   | .Mint16unsigned, .BA (.IR r) | .Mint16signed, .BA (.IR r) => accessHalf .strh .off r b (.SOimm o)
   | .Mint32, .BA (.IR r) => access false false .off r b (.SOimm o)
@@ -178,8 +191,8 @@ def volatileStore (b : Ireg) (o : Int32) : MemoryChunk → BuiltinArg Preg → O
   | .Mfloat64, .BA (.FR f) => accessFloat false true f b o
   | _, _ => none
 
-/-- The words of a builtin that is left in the code: volatile accesses of at
-    most a word or of a floating-point number. That they are accesses to
+/-- The words of a builtin that is left in the code: volatile accesses of
+    integers and floating-point numbers. That they are accesses to
     ordinary memory is a condition on the program (`Loaded.calm`). -/
 def builtinWords : ExternalFunction → List (BuiltinArg Preg) → BuiltinRes Preg → Option (List Item)
   | .EF_vload c, [a], res => (accessOf a).bind fun x => volatileLoad x.1 x.2 c res

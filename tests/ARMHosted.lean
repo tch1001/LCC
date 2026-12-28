@@ -142,6 +142,17 @@ int main(void) {
   putchar('0' + (int)f); putchar('0' + (int)d); putchar('0' + u);
   return a + b + c + e;
 }" "" "392" 96
+/- A 64-bit integer through a volatile type is two words, also when a result register is the base. -/
+#guard prints "
+int putchar(int);
+static long long twice(volatile long long *p) { *p += *p; return *p; }
+int main(void) {
+  volatile long long a = 0x100000003LL; volatile unsigned long long b = 0xfffffffffLL;
+  a += 5; b <<= 4;
+  putchar('0' + (int)(a >> 32)); putchar('0' + (int)(b >> 36));
+  int x = (int)a, y = (int)(twice(&a) >> 32);
+  return x + y + (int)(b & 0xff);
+}" "" "1?" 250
 /- A volatile global variable is a device in CompCert C, and a process has none. -/
 def device := "
 int putchar(int);
@@ -165,6 +176,10 @@ def settledTalk (cfg : Config) (text given : String) : Except String (Option (Li
 #guard_msgs in #print axioms Elf.started_exists
 /-- info: 'LCC.ARM.A32.volatile_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms volatile_step
+/-- info: 'LCC.ARM.A32.long_load' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms long_load
+/-- info: 'LCC.ARM.A32.long_store' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms long_store
 /-- info: 'LCC.ARM.A32.calm_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms calm_ok
 /-- info: 'LCC.ARM.Pipeline.settle_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/

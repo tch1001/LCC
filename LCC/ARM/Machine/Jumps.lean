@@ -316,6 +316,7 @@ theorem instruction_step (st : Start A Z r m s) (plain : Plain cfg)
             | cases hb; done
             | (cases h; exact .inl rfl)
             | (cases h; exact .inr rfl)
+            | cases h; done
             | exact absurd h₅.1 (by simp [words])
         exfalso
         cases i <;> first

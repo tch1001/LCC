@@ -1102,8 +1102,10 @@ CompCert C is not verified, so no program is covered from its text); 3 are
 covered only as the settled program; 1 is accepted with a theorem that says
 nothing, because the program goes wrong; 9 are refused. No program is
 accepted by `-static` without a theorem. The 9 refused programs still compile
-to assembly text with `lcc-arm` without `-static`, where the theorem ends at
-expanded assembly and the run of `tests/arm-run.py` is a test.
+to assembly text with `lcc-arm` without `-static` (the variadic ones only
+with `-fallback`, whose expansion is not verified), where the theorem ends at
+expanded assembly and the run of `tests/arm-run.py` is a test; see the
+section on C and the compiler `lcc-arm` for those numbers.
 
 All of this is the result of a test for the last step: that the file runs as
 the reference does is checked by a run in an emulator, and the theorems are

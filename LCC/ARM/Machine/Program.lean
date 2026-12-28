@@ -302,7 +302,8 @@ theorem simulation (plain : Plain cfg) (ord : Ordinary cfg ext) (lib_ok : Faithf
       · refine .inl ⟨s', here.plus holds size ran, ?_⟩
         obtain ⟨_, _, _, _, -, -, -, -, quiet, run⟩ := ran
         exact .intro start' (world.congr fun a ha => (run.kept a ha.2.1).trans (quiet.keep a ha.2.1)) pc'
-      · cases zero
+      · exfalso
+        first | exact builtin_words ef args res zero | exact builtin_words ef args res zero.symm
   | external hpc func hr ha he =>
     rename_i r r' m b ef args v m'
     cases h with
