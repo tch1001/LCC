@@ -156,7 +156,10 @@ def main (args : List String) : IO Unit := do
       else pure small
     let cmd :: gcc := Frontend.preprocess_command Configuration.defaultConfig flags path
       | throw (IO.userError "empty preprocessing command")
-    let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
+    -- A byte outside of UTF-8 in the output, for instance in a string literal, is an exception of the reader.
+    let output ← try pure (some (← IO.Process.output {cmd, args := gcc.toArray}).stdout) catch _ => pure none
+    let some candidate := output
+      | do say s!"{name} preprocessor [the output of gcc is not UTF-8]"; continue
     /- The semantics with temporary objects is that of units compiled with
        -fstruct-passing. Without the option it is tried second: it also has
        compound literals. -/
