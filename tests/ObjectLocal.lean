@@ -31,4 +31,4 @@ example {α β : Type} {c : Mem → Option (Out α)} {d : Mem → Option (Out β
     ∃ m', d m = some (b, m', Y) ∧ Mem.Agree (Uses Y) m₂ m' := by
   have ha : Mem.Agree (Uses Y) m m₁ := ((hc m a m₁ X h).2.2.1 _ (Pos.le_refl _)).agree hn fun b o hu hw =>
     hu.elim ((apart_bytes hp).1 hw).1 (((apart_bytes hp).1 hw).2 hl)
-  exact (hd _ _ _ _ k).2.2.2.2.2 _ _ ha.symm fun _ _ h => h
+  exact (hd _ _ _ _ k).2.2.2.2.2.1 _ _ ha.symm fun _ _ h => h

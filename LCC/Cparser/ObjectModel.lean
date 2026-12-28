@@ -277,8 +277,32 @@ theorem Answer.log_silent (a : Answer) : (∀ b j, ¬ Reads a.log b j) ∧ ∀ b
 /-- A model may be used between calls of the unit's own functions. -/
 def Model.Local (X : Model) (calm : Calm := {}) : Prop := ∀ name sg vs, Objects.Local (X name sg vs) calm
 
+/-- A reader logs reads only. -/
+theorem Reader.run_plain {α : Type} {m : Mem} {vs : List Val} : ∀ (r : Reader α) {a : α} {X : Log},
+    r.run vs m = some (a, X) → plain X = true
+  | .done _, _, _, h => by cases h; rfl
+  | .fail, _, _, h => by cases h
+  | .read i o k, a, X, h => by
+      simp only [Reader.run] at h
+      obtain ⟨⟨x, c⟩, h₁, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨⟨r, Y⟩, h₂, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      obtain ⟨_, _, _, _, rfl⟩ := byte_iff.mp h₁
+      have := run_plain (k x) h₂
+      simpa [plain] using this
+
+theorem Answer.log_plain (a : Answer) : plain a.log = true := by
+  unfold Answer.log
+  cases a.output <;> rfl
+
 theorem Library.local (L : Library) : L.model.Local := by
-  intro name sg vs m v m₁ X h
+  intro name sg vs
+  refine After.of_plain ?_ fun m v m₁ X h => ?_
+  case refine_2 =>
+    obtain ⟨as, a, Y, has, hr, hn, rfl, rfl, rfl⟩ := Library.model_iff.mp h
+    rw [plain_append, Reader.run_plain _ hr, Answer.log_plain]
+    rfl
+  intro m v m₁ X h
   obtain ⟨as, a, Y, has, hr, hn, rfl, rfl, rfl⟩ := Library.model_iff.mp h
   refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun _ _ => .refl, fun _ _ _ => rfl,
     fun _ => .refl _, fun F m' hs hF => ?_⟩

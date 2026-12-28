@@ -4,11 +4,11 @@
   reads, and it only changes the old bytes that its log writes. The objects
   of the callee are new blocks, which come out of the log at the return.
 -/
-import LCC.Cparser.ObjectLocal
+import LCC.Cparser.ObjectCount
 import LCC.Cparser.ObjectCall
 
 namespace LCC.Cparser.CSemantics.Objects
-open Mem (Agree Frame valid_pointer valid_block)
+open Mem (Agree Frame valid_pointer valid_block Near Within Still)
 open Scalars (Target select holds holdsList)
 
 variable {Γ : Ctx} {R : Ctypes.type} {n : Nat} {α β : Type} {X Y : Log} {calm : Calm}
@@ -29,15 +29,15 @@ mutual
 theorem run_local (hφ : LocalOracle Γ.call calm) : ∀ s, nested s = [] → ∀ n, Local (run Γ R n · s) calm
   | .mk d l, h, n => by
       cases d with
-      | Sskip => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
-      | Sbreak => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
-      | Scontinue => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
-      | Sgoto l => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
-      | Sdo e => simp only [run]; exact After.bind (discard_local hφ e) fun _ _ => by logs
+      | Sskip => simp only [run]; exact .pure
+      | Sbreak => simp only [run]; exact .pure
+      | Scontinue => simp only [run]; exact .pure
+      | Sgoto l => simp only [run]; exact .pure
+      | Sdo e => simp only [run]; exact drop_local hφ e _
       | Sdecl d => simp [nested] at h
       | Sreturn e =>
         cases e with
-        | none => simp only [run]; exact After.fixed fun _ _ => .done (fun _ _ => id) fun _ _ => .rfl
+        | none => simp only [run]; exact After.fixed fun _ _ => .pure
         | some e => simp only [run]; exact After.bind (valueAt_local hφ R e) fun _ _ => by dsimp only; logs
       | Slabeled l s => simp only [run]; exact run_local hφ s (by simpa [nested] using h) n
       | Sseq a b =>
@@ -54,12 +54,12 @@ theorem run_local (hφ : LocalOracle Γ.call calm) : ∀ s, nested s = [] → �
       | Swhile e b =>
         simp only [nested] at h
         simp only [run]
-        exact loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => id) fun _ _ => .rfl) n
+        exact loop_local (test_local hφ e) (run_local hφ b h n) (.pure) n
       | Sdowhile b e =>
         simp only [nested] at h
         simp only [run]
         exact again_local (run_local hφ b h n)
-          (loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => id) fun _ _ => .rfl) n)
+          (loop_local (test_local hφ e) (run_local hφ b h n) (.pure) n)
       | Sfor i e j b =>
         simp only [nested] at h
         simp only [run]
@@ -87,7 +87,7 @@ theorem run_local (hφ : LocalOracle Γ.call calm) : ∀ s, nested s = [] → �
 
 theorem runList_local (hφ : LocalOracle Γ.call calm) : ∀ ss, nestedList ss = [] → ∀ n,
     Local (runList Γ R n · ss) calm
-  | [], _, n => by simp only [runList]; exact .done (fun _ _ => id) fun _ _ => .rfl
+  | [], _, n => by simp only [runList]; exact .pure
   | s :: ss, h, n => by
       simp only [nestedList, List.append_eq_nil_iff] at h
       simp only [runList]
@@ -119,12 +119,12 @@ theorem resume_local (hφ : LocalOracle Γ.call calm) : ∀ s, nested s = [] →
         simp only [nested] at h
         simp only [resume]
         exact again_local (resume_local hφ b h n t)
-          (loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => id) fun _ _ => .rfl) n)
+          (loop_local (test_local hφ e) (run_local hφ b h n) (.pure) n)
       | Sdowhile b e =>
         simp only [nested] at h
         simp only [resume]
         exact again_local (resume_local hφ b h n t)
-          (loop_local (test_local hφ e) (run_local hφ b h n) (.done (fun _ _ => id) fun _ _ => .rfl) n)
+          (loop_local (test_local hφ e) (run_local hφ b h n) (.pure) n)
       | Sfor i e j b =>
         simp only [nested] at h
         simp only [resume]
@@ -362,7 +362,7 @@ theorem bindParams_local : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × 
         obtain ⟨⟨_, m₂, Z⟩, ha, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨hw, hr⟩ := assign_log ha
         have f₁ := fun n hn => (assign_local (calm := {})).frame ha (n := n) hn
-        obtain ⟨-, -, -, -, -, s₁⟩ := assign_local (calm := {}) _ _ _ _ ha
+        obtain ⟨-, -, -, -, -, s₁, -⟩ := assign_local (calm := {}) _ _ _ _ ha
         obtain ⟨f₂, s₂⟩ := bindParams_local ps h
         constructor
         · intro n hn hE
@@ -474,32 +474,85 @@ theorem runFun_local (hφ : LocalOracle φ calm) {f : C.fundef} (hn : nested f.f
       finish R (fun l m => resume ⟨N, Λ, φ, E⟩ R n (.label l) m f.fd_body) n o) calm :=
     After.bind (run_local (Γ := ⟨N, Λ, φ, E⟩) hφ _ hn n) fun o Y =>
       finish_local (fun l => resume_local (Γ := ⟨N, Λ, φ, E⟩) hφ _ hn n _) n o Y
-  obtain ⟨-, -, fr₃, sa₃, de₃, ag₃⟩ := body m₂ v m₃ X (Option.bind_eq_some_iff.mpr ⟨o, ho, hx⟩)
+  obtain ⟨-, -, fr₃, sa₃, de₃, -, -, nr₃, mv₃⟩ := body m₂ v m₃ X (Option.bind_eq_some_iff.mpr ⟨o, ho, hx⟩)
   have hd : E.drop ds.length = [] := List.drop_of_length_le (by omega)
   rw [hd] at hf
   have hnew : ∀ k, Pos.le k m.nextblock → ∀ s ∈ E, ¬ Pos.lt s.2.1 k := fun k hk s hs h =>
     hfresh.1 s hs (Pos.lt_le_trans h hk)
   obtain ⟨hn₂, ha₂⟩ := bindParams_keeps _ hb
   have hle : Pos.le m.nextblock m₂.nextblock := by rw [hn₂]; exact (fr₁ _ (Pos.le_refl _)).next
-  refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun k hk => ?_,
-    fun hc b hv => ?_, fun hc b hv => ?_, fun F m' hs hF => ?_⟩
-  · have h₁ := fr₁ k hk
-    have h₂ := (bindParams_local (F := fun _ _ => False) (W := fun _ _ => False) f.fd_params hb).1 k
-      (Pos.le_trans hk h₁.next) (hnew k hk)
-    have h₃ := fr₃ k (Pos.le_trans hk (Pos.le_trans h₁.next h₂.next))
-    have h₂ := Mem.Frame.rest (h := -margin) (h₁.trans h₂)
-    have h₄ := Mem.Frame.rest (h := -margin) <| free_list_frame (W := fun _ _ => False) (n := k) (by
+  -- the old blocks before the body and after it
+  have early : ∀ k, Pos.le k m.nextblock → Frame k (fun _ _ => False) m m₂ := fun k hk =>
+    ((fr₁ k hk).trans ((bindParams_local (F := fun _ _ => False) (W := fun _ _ => False) f.fd_params hb).1 k
+      (Pos.le_trans hk (fr₁ k hk).next) (hnew k hk))).mono fun _ _ _ h => h.elim id id
+  have freed : ∀ {μ μ₁ : Mem} k, Pos.le k m.nextblock →
+      Mem.free_list μ ((List.take ds.length E).map fun s => (s.2.1, 0, s.2.2)) = some μ₁ →
+      Frame k (fun _ _ => False) μ μ₁ := fun k hk hf =>
+    free_list_frame (W := fun _ _ => False) (n := k) (by
       intro x hx
       obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hx
       exact hnew k hk s (List.mem_of_mem_take hs)) hf
+  -- the call in a memory that is near
+  have near : ∀ F P m', Near F P m m' →
+      (∀ b o, Reads (settle (before m.nextblock (paramReads N f.fd_params vs ++ X))) b o ∨
+        Writes (settle (before m.nextblock (paramReads N f.fd_params vs ++ X))) b o → F b o) →
+      (∀ b lo hi d, P b lo hi d → Free (settle (before m.nextblock (paramReads N f.fd_params vs ++ X))) b lo hi) →
+      ∃ m₄', runFun N Λ φ n f vs m' = some (v, m₄', settle (before m.nextblock (paramReads N f.fd_params vs ++ X))) ∧
+        Near F P m₄ m₄' := by
+    intro F P m' hs hF hP
+    let G : Block → Int → Prop := fun b o => F b o ∨ ¬ Pos.lt b m.nextblock
+    have hG : Near G P m m' := hs.mono fun b o hv h => h.resolve_right fun h => h hv
+    have old : ∀ b lo hi d, P b lo hi d → Pos.lt b m.nextblock := fun b lo hi d hP' => by
+      obtain ⟨-, -, x, hx, -⟩ := hs.moved b lo hi d hP'
+      exact hx.valid
+    have hE : ∀ s ∈ E, ∀ o, G s.2.1 o ∧ ¬ Within P s.2.1 o := fun s hs _ =>
+      ⟨.inr (hnew _ (Pos.le_refl _) s hs), fun ⟨lo, hi, d, hP', _⟩ => hnew _ (Pos.le_refl _) s hs (old _ lo hi d hP')⟩
+    have none : ∀ b o, Within P b o → ¬ (fun (_ : Block) (_ : Int) => False) b o := fun _ _ _ h => h
+    obtain ⟨g₁, e₁⟩ := ag₁ _ m' hG.agree
+    obtain ⟨m₂', e₂, g₂⟩ := (bindParams_local (W := fun _ _ => False) f.fd_params hb).2 (fun b o h => by
+        by_cases hv : Pos.lt b m.nextblock
+        · have hr : Reads (settle (before m.nextblock (paramReads N f.fd_params vs ++ X))) b o :=
+            Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inl h), hv⟩)
+          exact ⟨.inl (hF b o (.inl hr)), fun ⟨lo, hi, d, hP', h₁, h₂⟩ => (hP b lo hi d hP').reads h₁ h₂ hr⟩
+        · exact ⟨.inr hv, fun ⟨lo, hi, d, hP', _⟩ => hv (old b lo hi d hP')⟩) hE _ g₁
+    have le' : Pos.le m.nextblock m'.nextblock := by rw [hs.next]; exact Pos.le_refl _
+    have early' : Frame m.nextblock (fun _ _ => False) m' m₂' := by
+      have h₁ := allocate_frame (W := fun _ _ => False) ds m' le'
+      exact (h₁.trans ((bindParams_local (F := fun _ _ => False) (W := fun _ _ => False) f.fd_params e₂).1 _
+        (Pos.le_trans le' h₁.next) (hnew _ (Pos.le_refl _)))).mono fun _ _ _ h => h.elim id id
+    have n₂ : Near G P m₂ m₂' := hG.rest g₂ (early _ (Pos.le_refl _)).rest early'.rest old none
+    obtain ⟨m₃', e₃, n₃⟩ := nr₃ G P m₂' n₂ (fun b o h => by
+        by_cases hv : Pos.lt b m.nextblock
+        · exact .inl (hF b o (h.imp (fun h => Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inr h), hv⟩))
+            fun h => Writes.settle.mpr (Writes.before.mpr ⟨Writes.append.mpr (.inr h), hv⟩)))
+        · exact .inr hv) fun b lo hi d hP' =>
+          (Free.append.mp ((Free.before (old b lo hi d hP')).mp (Free.settle.mp (hP b lo hi d hP')))).2
+    obtain ⟨o', ho', hx'⟩ := Option.bind_eq_some_iff.mp e₃
+    obtain ⟨m₄', e₄, g₄⟩ := free_list_same n₃.agree hf fun x hx o => by
+      obtain ⟨s, hs', rfl⟩ := List.mem_map.mp hx
+      exact hE s (List.mem_of_mem_take hs') o
+    have n₄ : Near G P m₄ m₄' := n₃.rest g₄ (freed _ (Pos.le_refl _) hf).rest (freed _ (Pos.le_refl _) e₄).rest old none
+    refine ⟨m₄', ?_, n₄.mono fun b o _ h => .inl h⟩
+    unfold runFun
+    refine Option.bind_eq_some_iff.mpr ⟨_, hh, Option.bind_eq_some_iff.mpr ⟨_, hR,
+      Option.bind_eq_some_iff.mpr ⟨_, hds, Option.bind_eq_some_iff.mpr ⟨_, his, ?_⟩⟩⟩⟩
+    simp only [List.append_nil, e₁, hs.next]
+    refine Option.bind_eq_some_iff.mpr ⟨_, e₂, Option.bind_eq_some_iff.mpr ⟨_, ho',
+      Option.bind_eq_some_iff.mpr ⟨_, hx', ?_⟩⟩⟩
+    dsimp only
+    rw [hd]
+    exact Option.bind_eq_some_iff.mpr ⟨_, e₄, rfl⟩
+  refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun k hk => ?_,
+    fun hc b hv => ?_, fun hc b hv => ?_, fun F m' hs hF => ?_, fun _ _ _ _ => Free.nil, near,
+    fun c lo hi hv hfr => ?_⟩
+  · have h₂ := (early k hk).rest (h := -margin)
+    have h₃ := fr₃ k (Pos.le_trans hk h₂.next)
+    have h₄ := (freed k hk hf).rest (h := -margin)
     refine ((h₂.trans h₃).trans h₄).mono fun b o hb h => ?_
     exact Writes.settle.mpr (Writes.before.mpr
       ⟨Writes.append.mpr (.inr (by simpa using h)), Pos.lt_le_trans hb hk⟩)
   · have h₁ := (fr₁ _ (Pos.le_refl _)).access b hv
-    have h₄ := (free_list_frame (W := fun _ _ => False) (n := m.nextblock) (by
-      intro x hx
-      obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hx
-      exact hnew _ (Pos.le_refl _) s (List.mem_of_mem_take hs)) hf).access b hv
+    have h₄ := (freed _ (Pos.le_refl _) hf).access b hv
     rw [h₄]
     exact (sa₃ hc b (Pos.lt_le_trans hv hle)).trans (by rw [ha₂, h₁])
   · have none : ∀ o k p, ¬ Mem.perm m₄ b o k p := by
@@ -519,33 +572,17 @@ theorem runFun_local (hφ : LocalOracle φ calm) {f : C.fundef} (hn : nested f.f
     cases h : PMap.get b m₄.mem_access o k with
     | none => rfl
     | some p => exact absurd (by unfold Mem.perm; rw [h]; exact .perm_refl p) (none o k p)
-  · let G : Block → Int → Prop := fun b o => F b o ∨ ¬ Pos.lt b m.nextblock
-    have hG : Agree G m m' := hs.mono fun b o hv h => h.resolve_right fun h => h hv
-    have hE : ∀ s ∈ E, ∀ o, G s.2.1 o := fun s hs _ => .inr (hnew _ (Pos.le_refl _) s hs)
-    obtain ⟨g₁, e₁⟩ := ag₁ G m' hG
-    obtain ⟨m₂', e₂, g₂⟩ := (bindParams_local (W := fun _ _ => False) f.fd_params hb).2 (fun b o h => by
-        by_cases hv : Pos.lt b m.nextblock
-        · exact .inl (hF b o (.inl (Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inl h), hv⟩))))
-        · exact .inr hv) hE _ g₁
-    obtain ⟨m₃', e₃, g₃⟩ := ag₃ G m₂' g₂ (fun b o h => by
-        by_cases hv : Pos.lt b m.nextblock
-        · exact .inl (hF b o (h.imp (fun h => Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inr h), hv⟩))
-            fun h => Writes.settle.mpr (Writes.before.mpr ⟨Writes.append.mpr (.inr h), hv⟩)))
-        · exact .inr hv)
-    obtain ⟨o', ho', hx'⟩ := Option.bind_eq_some_iff.mp e₃
-    obtain ⟨m₄', e₄, g₄⟩ := free_list_same g₃ hf fun x hx o => by
-      obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hx
-      exact hE s (List.mem_of_mem_take hs) o
-    refine ⟨m₄', ?_, g₄.mono fun b o _ h => .inl h⟩
-    unfold runFun
-    refine Option.bind_eq_some_iff.mpr ⟨_, hh, Option.bind_eq_some_iff.mpr ⟨_, hR,
-      Option.bind_eq_some_iff.mpr ⟨_, hds, Option.bind_eq_some_iff.mpr ⟨_, his, ?_⟩⟩⟩⟩
-    simp only [List.append_nil, e₁, hs.next]
-    refine Option.bind_eq_some_iff.mpr ⟨_, e₂, Option.bind_eq_some_iff.mpr ⟨_, ho',
-      Option.bind_eq_some_iff.mpr ⟨_, hx', ?_⟩⟩⟩
-    dsimp only
-    rw [hd]
-    exact Option.bind_eq_some_iff.mpr ⟨_, e₄, rfl⟩
+  · obtain ⟨m₄', e, g⟩ := near F _ m' hs.near hF fun _ _ _ _ h => h.elim
+    exact ⟨m₄', e, g.to_agree⟩
+  · have hfX : Free X c lo hi := (Free.append.mp ((Free.before hv).mp (Free.settle.mp hfr))).2
+    have k₁ : Still m m₂ c lo hi := (early _ (Pos.le_refl _)).still hv fun _ _ _ h => h
+    have k₂ : Still m₃ m₄ c lo hi := (freed _ (Pos.le_refl _) hf).still hv fun _ _ _ h => h
+    rcases mv₃ c lo hi (Pos.lt_le_trans hv hle) hfX with c₃ | ⟨k, q⟩
+    · exact .inl ((k₁.counted c₃).still k₂)
+    · refine .inr ⟨(k₁.trans k).trans k₂, fun o h₁ h₂ hw => ?_⟩
+      rcases Writes.append.mp (Writes.before.mp (Writes.settle.mp hw)).1 with hw | hw
+      · exact absurd hw (paramReads_writes _ _)
+      · exact absurd (q o h₁ h₂ hw) Writes.nil
 
 /-- The functions that a unit has after the passes. -/
 def Plain (code : Block → Option C.fundef) : Prop :=
