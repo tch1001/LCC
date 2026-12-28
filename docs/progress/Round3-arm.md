@@ -52,21 +52,30 @@ if the address is in a volatile global variable, and an ordinary load or
 store otherwise. The machine had no words for these builtins, so every
 program with a `volatile` object was refused. Now:
 
-* `A32.builtinWords` (`Machine/Lower.lean`, line 184) gives one load or store
+* `A32.builtinWords` (`Machine/Lower.lean`, line 197) gives one load or store
   instruction for an access of 8, 16 or 32 bits or of a `float` or `double`,
-  at a register or a register plus a constant. Accesses of 64-bit integers
-  have no words yet (two instructions; see "Next").
-* `A32.volatile_step` (`Machine/Volatile.lean`, line 134), a semantic proof:
+  at a register or a register plus a constant, and two instructions for a
+  64-bit integer (`longLoad`, line 164): the low word at the lower address,
+  and of two loads the one last whose result is the base register. A
+  volatile `_Bool` has no words.
+* `A32.volatile_step` (`Machine/Volatile.lean`, line 419), a semantic proof:
   if no global variable of the program is volatile (`Calm`), a step of
-  `EF_vload` or `EF_vstore` in expanded assembly has no event and is the step
-  of that one machine instruction.
+  `EF_vload` or `EF_vstore` in expanded assembly has no event and is the run
+  of these machine instructions. For 64-bit integers it uses `long_load`
+  (line 229) and `long_store` (line 351). They do not split the access in
+  the memory model of CompCert: `MemRel.loadL` (line 153) reads the two
+  words from the eight bytes that stand for the value in the memory of the
+  machine, and `MemRel.storeL` (line 293) with `write_halves` (line 344)
+  shows that two stores of a word write the eight bytes of the value. Between
+  the two stores the machine is in a state that corresponds to no state of
+  the assembly program; the run is one step of the simulation.
 * The loader checks the premise: `A32.quiet` (`Machine/Loader.lean`, line 86)
   demands that the code has no builtin or that no global variable is
   volatile. `Loaded.calm` carries it to `A32.simulation`
   (`Machine/Program.lean`, line 259). So a program that was accepted before
   is accepted now, with the same theorem.
-* `machine_forward` and `machine_backward` (`Program.lean`, lines 337 and
-  382) have one new premise, `Ordinary cfg ext`: the external functions give
+* `machine_forward` and `machine_backward` (`Program.lean`, lines 338 and
+  383) have one new premise, `Ordinary cfg ext`: the external functions give
   `EF_vload` and `EF_vstore` the meaning of `Events.vload` and `vstore`. It
   holds for `Events.external_call cfg calls` with any `calls`
   (`Ordinary.of`), so the theorems about files have no new premise.

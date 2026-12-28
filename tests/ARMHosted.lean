@@ -174,6 +174,12 @@ def settledTalk (cfg : Config) (text given : String) : Except String (Option (Li
 
 /-- info: 'LCC.ARM.A32.Elf.started_exists' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Elf.started_exists
+/-- info: 'LCC.ARM.A32.Elf.started_room' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Elf.started_room
+/-- info: 'LCC.ARM.Pipeline.hosted_startable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Pipeline.hosted_startable
+/-- info: 'LCC.ARM.Pipeline.Units.hosted_startable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Pipeline.Units.hosted_startable
 /-- info: 'LCC.ARM.A32.volatile_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms volatile_step
 /-- info: 'LCC.ARM.A32.long_load' depends on axioms: [propext, Classical.choice, Quot.sound] -/

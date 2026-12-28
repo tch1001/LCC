@@ -269,11 +269,12 @@ theorem started_launch (h : write r = some f) (started : Started f size s) :
     the integration lane of round 3, moved here from its audit. -/
 
 /-- The parts of the file are at different places in memory, with room for
-    `N` bytes of stack above them in the lower half of the address space. -/
+    `N` bytes of stack above them below the highest aligned address. No
+    state is `Started` for a file whose stack does not fit like this. -/
 def startable (f : ByteArray) (N : Nat) : Bool :=
   (parse f).any fun e => decide (e.segments.Pairwise fun a b =>
       a.address + a.size ≤ b.address ∨ b.address + b.size ≤ a.address) &&
-    e.segments.all fun g => decide (g.address + g.size + N ≤ 2 ^ 31)
+    e.segments.all fun g => decide (g.address + g.size + N ≤ 2 ^ 32 - 8)
 
 theorem segment_unique {f : ByteArray} {l : List Segment} {g : Segment} {x : Nat} {v : BitVec 8}
     (apart : l.Pairwise fun (a b : Segment) => a.address + a.size ≤ b.address ∨ b.address + b.size ≤ a.address)
@@ -301,17 +302,28 @@ theorem segment_unique {f : ByteArray} {l : List Segment} {g : Segment} {x : Nat
       exact ih hg
 
 /-- `Started` is not empty: there is a first state for every file with
-    separate segments that end `N` bytes below 2 GiB. -/
+    separate segments that end `N` bytes below the highest aligned address. -/
 theorem started_exists {f : ByteArray} {N : Nat} (h : startable f N) : ∃ s, Started f N s := by
   obtain ⟨e, he, h⟩ := (Option.any_eq_true ..).mp h
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-  let s : MState := ⟨fun _ => BitVec.ofNat 32 (2 ^ 31), BitVec.ofNat 32 e.entry, fun _ => 0,
+  let s : MState := ⟨fun _ => BitVec.ofNat 32 (2 ^ 32 - 8), BitVec.ofNat 32 e.entry, fun _ => 0,
     ⟨false, false, false, false⟩, ⟨false, false, false, false⟩,
     fun x => (e.segments.findSome? (·.byte f x.toNat)).getD 0⟩
   refine ⟨s, ⟨e, he, rfl, fun g hg => ⟨h.2 g hg, fun x v hv => ?_⟩⟩,
-    show (BitVec.ofNat 32 (2 ^ 31)).toNat % 8 = 0 by decide⟩
+    show (BitVec.ofNat 32 (2 ^ 32 - 8)).toNat % 8 = 0 by decide⟩
   change (e.segments.findSome? (·.byte f x.toNat)).getD 0 = v
   rw [segment_unique h.1 hg hv]
   rfl
+
+/-- The bound of `startable` is needed: a file that a process can start with
+    `N` bytes of stack has room for them below the highest aligned address. -/
+theorem started_room {f : ByteArray} {N : Nat} {s : MState} (h : Started f N s) :
+    ∃ e, parse f = some e ∧ ∀ g ∈ e.segments, g.address + g.size + N ≤ 2 ^ 32 - 8 := by
+  obtain ⟨e, he, -, hg⟩ := h.loaded
+  refine ⟨e, he, fun g hg' => ?_⟩
+  have := (hg g hg').1
+  have al := h.aligned
+  have lt := (s.x 13).isLt
+  omega
 
 end LCC.ARM.A32.Elf

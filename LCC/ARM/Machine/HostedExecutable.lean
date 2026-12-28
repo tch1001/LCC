@@ -99,7 +99,7 @@ omit [Caller]
 /-- The ELF file of a complete program that needs `size` bytes of stack and
     may call `putchar` and `getchar`. With `check`, that is enough for the
     program. -/
-def hostedExecutable (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except String ByteArray :=
+def hostedFile (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except String ByteArray :=
   if o.cfg.thumb then .error "executables are for ARM state, not Thumb"
   else (code o size check s).bind fun p => (@placeHosted A32.Elf.caller o.cfg A32.Elf.codeStart size p).bind fun r =>
     match A32.Elf.write r with
@@ -108,9 +108,9 @@ def hostedExecutable (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg
 
 variable {f : ByteArray}
 
-theorem hostedExecutable_ok {check : Bool} (h : hostedExecutable o size check s = .ok f) :
+theorem hostedFile_ok {check : Bool} (h : hostedFile o size check s = .ok f) :
     ∃ p r, code o size check s = .ok p ∧ @placeHosted A32.Elf.caller o.cfg A32.Elf.codeStart size p = .ok r ∧ A32.Elf.write r = some f := by
-  unfold hostedExecutable at h
+  unfold hostedFile at h
   split at h <;> try contradiction
   cases hp : code o size check s with
   | error => rw [hp] at h; cases h
@@ -124,6 +124,34 @@ theorem hostedExecutable_ok {check : Bool} (h : hostedExecutable o size check s 
       change (match A32.Elf.write r with | some f => _ | none => _) = _ at h
       split at h <;> cases h
       exact ⟨p,r,rfl,hr,by assumption⟩
+
+/-- The file of `hostedFile`, if a process with `size` bytes of stack can
+    start from it: `Elf.Started` holds for some state. A file for which no
+    such state exists is not written, since the theorems below would say
+    nothing about it. -/
+def hostedExecutable (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except String ByteArray :=
+  (hostedFile o size check s).bind fun f =>
+    if A32.Elf.startable f size then .ok f else .error "the address space has no room for this stack above the program"
+
+theorem hostedExecutable_file {check : Bool} (h : hostedExecutable o size check s = .ok f) :
+    hostedFile o size check s = .ok f ∧ A32.Elf.startable f size = true := by
+  unfold hostedExecutable at h
+  cases hf : hostedFile o size check s with
+  | error e => rw [hf] at h; cases h
+  | ok f' =>
+    rw [hf] at h
+    change (if _ then _ else _) = _ at h
+    split at h <;> cases h
+    exact ⟨rfl, by assumption⟩
+
+theorem hostedExecutable_ok {check : Bool} (h : hostedExecutable o size check s = .ok f) :
+    ∃ p r, code o size check s = .ok p ∧ @placeHosted A32.Elf.caller o.cfg A32.Elf.codeStart size p = .ok r ∧ A32.Elf.write r = some f :=
+  hostedFile_ok (hostedExecutable_file h).1
+
+/-- The premise `Started` of the theorems below can be met for every file
+    that is written. -/
+theorem hosted_startable {check : Bool} (h : hostedExecutable o size check s = .ok f) : ∃ start, A32.Elf.Started f size start :=
+  A32.Elf.started_exists (hostedExecutable_file h).2
 
 /-- A Linux process that executes the file `f`, from its first state on, and
     may write to its standard output and read from its standard input. -/
@@ -234,7 +262,7 @@ where any : NList (@ExpandedC.Program ⟨cfg⟩) → Bool
   | .ncons p l => @Pipeline.unsettled ⟨cfg⟩ p || any l
 
 /-- The ELF file of the linked program, which may call `putchar` and `getchar`. -/
-def hostedExecutable (o : Options) (size : Nat) (s : Units o.cfg) : Except String ByteArray :=
+def hostedFile (o : Options) (size : Nat) (s : Units o.cfg) : Except String ByteArray :=
   if o.cfg.thumb then .error "executables are for ARM state, not Thumb"
   else if s.linked.isNone then .error "the files do not link"
   else (s.build o size).bind fun p => (@placeHosted A32.Elf.caller o.cfg A32.Elf.codeStart size p).bind fun r =>
@@ -242,10 +270,10 @@ def hostedExecutable (o : Options) (size : Nat) (s : Units o.cfg) : Except Strin
     | some f => .ok f
     | none => .error "the executable file is not as expected"
 
-theorem hostedExecutable_ok (h : hostedExecutable o size s = .ok f) :
+theorem hostedFile_ok (h : hostedFile o size s = .ok f) :
     ∃ c p r, s.linked = some c ∧ (oracles o s fun oracle => ExpandedC.buildUnits oracle size) = .ok p ∧
       @placeHosted A32.Elf.caller o.cfg A32.Elf.codeStart size p = .ok r ∧ A32.Elf.write r = some f := by
-  unfold hostedExecutable at h
+  unfold hostedFile at h
   split at h <;> try contradiction
   split at h <;> try contradiction
   rename_i some_
@@ -265,6 +293,32 @@ theorem hostedExecutable_ok (h : hostedExecutable o size s = .ok f) :
       unfold build at hp
       split at hp <;> cases hp
       assumption
+
+/-- The file of `hostedFile`, if a process with `size` bytes of stack can
+    start from it. -/
+def hostedExecutable (o : Options) (size : Nat) (s : Units o.cfg) : Except String ByteArray :=
+  (hostedFile o size s).bind fun f =>
+    if A32.Elf.startable f size then .ok f else .error "the address space has no room for this stack above the program"
+
+theorem hostedExecutable_file (h : hostedExecutable o size s = .ok f) :
+    hostedFile o size s = .ok f ∧ A32.Elf.startable f size = true := by
+  unfold hostedExecutable at h
+  cases hf : hostedFile o size s with
+  | error e => rw [hf] at h; cases h
+  | ok f' =>
+    rw [hf] at h
+    change (if _ then _ else _) = _ at h
+    split at h <;> cases h
+    exact ⟨rfl, by assumption⟩
+
+theorem hostedExecutable_ok (h : hostedExecutable o size s = .ok f) :
+    ∃ c p r, s.linked = some c ∧ (oracles o s fun oracle => ExpandedC.buildUnits oracle size) = .ok p ∧
+      @placeHosted A32.Elf.caller o.cfg A32.Elf.codeStart size p = .ok r ∧ A32.Elf.write r = some f :=
+  hostedFile_ok (hostedExecutable_file h).1
+
+/-- The premise `Started` can be met for every file that is written. -/
+theorem hosted_startable (h : hostedExecutable o size s = .ok f) : ∃ start, A32.Elf.Started f size start :=
+  A32.Elf.started_exists (hostedExecutable_file h).2
 
 /-- Every behaviour of a process that runs the executable is one that C allows
     for the linked program, with the low byte of the result as its exit
