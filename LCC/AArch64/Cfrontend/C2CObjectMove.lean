@@ -764,18 +764,6 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) {calm : Calm} (hX' 
           | val_inject_undef => constructor
           | _ => cases hv'; constructor
 
-/-! ## Calls that update slots
-
-Two facts about a typed call and the slots that it only updates. They are
-all that the order proof takes from the typed semantics about updates. On
-this branch the logs have no updates, and both hold for that reason. The
-second one, `call_bumped`, is in `C2CObjectRerun`. -/
-
-/-- A call moves the integers in the slots that it only updates. -/
-theorem call_shifts {calm : Calm} (hX : X.Local calm) (hp : Flat code)
-    (hc : callWith X N Λ code n b t vs m = some (v, L₁, Z)) : Shifts m L₁ Z :=
-  (local_past (callWith_local hX hp n b t vs) hc).shifts fun _ => Upd.never
-
 end
 
 end LCC.AArch64.Cfrontend.C2CProof.Objects

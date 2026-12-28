@@ -445,7 +445,7 @@ order in which they seemed useful:
 3. Volatile globals, whose reads and writes are events with values from outside, and definitions with
    variable arguments: they need a typed semantics first.
 
-## 2026-12-29 · Two operands that update the same integer (second agent of the lane; tips 0cedd75, 4bcc9bf, 5015943, fc0bed9)
+## 2026-12-29 · Two operands that update the same integer (second agent of the lane; tips 0cedd75, 4bcc9bf, 5015943, fc0bed9, 8b7d556, 71baf50)
 
 **Central limit, as before.** Every theorem of this lane has the premise that the typed program has a
 result (`value … = some …` for an expression, a typed run for a unit). A typed result exists only if
@@ -455,15 +455,15 @@ without a typed result.
 **State in one paragraph.** The order proof (typed value ⇒ every evaluation order of `Csem` reaches this
 value) now has *slots*: ranges of bytes that hold an integer and that two operands may both update,
 as in `f() + g()` where both functions do `count++;`. The proof is complete on this branch up to two
-facts about typed calls, `call_shifts` (`LCC/Cfrontend/C2CObjectMove.lean:769`) and `call_reruns`
-(`LCC/Cfrontend/C2CObjectRerun.lean:266`). On this branch (typed e0ab996) the logs have no update entries,
+facts about typed calls, `call_shifts` and `call_bytes` (`LCC/Cfrontend/C2CObjectRerun.lean:372`, `:379`).
+On this branch (typed e0ab996) the logs have no update entries,
 so the set of slots is empty, both facts hold for that reason (`Upd.never`, `C2CObjectUpdate.lean:36`), and
 **the theorems about programs say exactly what they said before**: no statement of `C2CObjectStmt.lean`
 and later, and none in `LCC/Driver/Integration`, has changed. `tests/c` 37 is not covered yet. Root
 build: 3033 jobs.
 
-**This branch does not build with typed 45fd79e or bc2a7d8, and I did not merge them.** Reasons and the
-way out are under "What is missing" below.
+**This branch does not build with typed 45fd79e, bc2a7d8 or 9ff3ce9, and I did not merge them.** Reasons
+and the way out are under "What is missing" below.
 
 ### What is proved (semantic proofs, no validation, no test)
 
@@ -494,17 +494,24 @@ way out are under "What is missing" below.
    this site. `Carried.exists` and `Carried.rebase` (`C2CObjectSlot.lean:244`, `:276`) give the cells after
    the call for every such caller.
 
-6. `C2CObjectRerun.lean` (5015943, fc0bed9): the call when the caller has other integers in the slots that
-   the call only updates. `shiftAll` (`:28`) is the memory with these integers (`shiftAll_on`, `:52`).
-   `Reruns` (`:121`) is the one fact about the typed run that is needed: from that memory the call gives
-   the same value and log, and its memory differs from the old result by the same amounts in these
-   slots and nowhere else at a byte that exists. `call_rerun` (`:139`) derives from `Reruns` all that
-   `site_arena` uses: it builds the world of the caller with the integers on both sides (`cover` for the
-   other side, the injection by `Renaming.inject`). `call_bumped` (`:300`) is `call_rerun` with
-   `call_reruns` (`:266`), which proves `Reruns` on this branch from the locality of the typed
-   semantics. So `Reruns` is not an empty condition: it holds where there are no updates.
-   `On.of_bytes`, `On.of_ints` (`:82`, `:102`) turn typed's statements about the bytes of a range before
-   and after an update into moved slots.
+6. `C2CObjectRerun.lean` (5015943 to 71baf50): the call when the caller has other integers in the slots
+   that the call only updates. `shiftAll` (`:36`) is the memory with these integers (`shiftAll_on`, `:60`).
+   `Reruns` (`:150`) is the one fact about the typed run that is needed: from that memory the call
+   gives the same value and log, and its memory differs from the old result by the same amounts in
+   these slots and nowhere else, at the bytes that exist after the run. `call_rerun` (`:238`) derives
+   from `Reruns` all that `site_arena` uses: it builds the world of the caller with the integers on
+   both sides (`cover` for the other side, the injection by `Renaming.inject`) and compares the cells
+   after the call. `RerunsBytes` (`:169`) is the same fact in the form in which typed states such
+   things, by the bytes of the integers in a set of slots before and after both runs;
+   `Reruns.of_bytes` (`:187`) derives `Reruns` from it, given that a slot which the log only updates
+   has the bytes of an integer before the run. `Shifts.of_bytes` (`:123`) does the same for the other
+   fact (a call moves the integers in the slots that it only updates): it asks, for a slot that
+   the log updates and touches in no other way, for an offset that is not negative, unchanged
+   permissions, and the bytes of an integer before and after. `On.of_bytes`, `On.of_ints` (`:90`, `:110`)
+   turn bytes into moved slots. On this branch `call_shifts` (`:372`) and `call_bytes` (`:379`) give the
+   two arguments for the reason that there are no updates (`call_bytes` from the locality of the
+   typed semantics, so `RerunsBytes` is not an empty condition); `call_reruns` (`:419`) is
+   `Reruns.of_bytes` with it, and `call_bumped` (`:429`) is `call_rerun` with that.
 
 Premises of `expr_runs`, in words: the context of the typed run is related to the program's
 (`Active`), the unit's functions fulfil `Calls` (induction hypothesis for the calls), the converted
@@ -520,29 +527,54 @@ range. Typed bc2a7d8 (pushed 2026-12-29 00:55) adds what the order proof needs f
 and `After.near` (a run from a memory where such integers are moved gives the same value and log,
 and leaves them moved alike). Three steps remain in this lane:
 
-1. `C2CObjectUpdate.lean`: `Upd Z r := .bytes .update r.b r.lo (r.lo + r.n) ∈ Z`, `Sets` := a write that
-   is not an update; then `writes_cases`, `Upd.writes`, `Sets.span`, the `append`/`settle` lemmas, `Upd.list`,
-   `apart_touch`, `apart_slots` from `Access.clash` (typed's `apart_writes`, `apart_free`). `Upd.never` goes.
-2. `call_shifts` from `After.updated` (with `Counted.adds` of typed's `ObjectUpdate.lean` and `On.of_ints`).
-3. `call_reruns`, that is `Reruns` for a call, from `After.near`: `Reruns` gives the memory with the
-   caller's integers; make typed's `Near F P` for it with `F` everything and `P` the slots with their
-   amounts, and turn the bytes after both runs into `On` with `On.of_ints`. The rest of the old step 3
-   (the world for the run, the cells after it) is done in `call_rerun` and does not change.
+1. `C2CObjectUpdate.lean`, the definitions (checked on paper against `Access.clash` of typed 9ff3ce9, not
+   built): `Upd Z r := 0 < r.n ∧ .bytes .update r.b r.lo (r.lo + r.n) ∈ Z`; `Sets Z b o :=` an entry of kind
+   `write` or `pending` of block `b` whose range has `o`. Then `writes_cases` (the slot of an update entry
+   `lo … hi` is `⟨b, lo, (hi - lo).toNat⟩`), `Upd.writes`, `Sets.span`, the `append`/`settle` lemmas, `Upd.list` (a
+   `filterMap` over the log), `apart_touch` (two entries with a common byte clash unless both are reads
+   or both are the update of the same range) and `apart_slots` (two updates with a common byte do not
+   clash only if the ranges are equal). `Upd.never` goes; `Only` and its lemmas stay as they are.
+2. `call_shifts`: the last argument of `Shifts.of_bytes`, from `After.updated`. Typed's `Counted` has the
+   three parts in this form (`0 ≤ lo`, the same permissions on the range, and with `Counted.before` and
+   `Counted.adds` the bytes before and after).
+3. `call_bytes`, that is `RerunsBytes` for a call: typed proved the form I asked for on the board during
+   this session, `After.reruns` (`LCC/Cparser/ObjectUpdate.lean:215` at typed ebdb9c4; I read its statement
+   on typed's board, not the proof, and did not build against it). Instantiate its `P b lo hi d` with
+   the slots of `RerunsBytes` (`b = r.b`, `lo = r.lo`, `hi = r.lo + r.n`, for `0 < r.n`) and translate `getN`
+   to `bytes` with `getN_bytes`. And in `call_reruns` the second argument of `Reruns.of_bytes`: a slot that
+   the log only updates has the bytes of an integer before the run (typed's `After.updated` with
+   `Counted.before`). The rest of the old step 3 (the memory with the caller's integers, the world
+   for the run, the cells after it) is proved in `call_rerun` and `Reruns.of_bytes` and does not change.
 
-**Blocker found by typed, confirmed here.** Facts 2 and 3 are false for bc2a7d8 as stated: a `long`
-whose eight bytes are fragments of one `Vlong` can be loaded, so `g++;` runs and logs an update, but
+**Open point for steps 2 and 3, found by reading typed 9ff3ce9 (not built): entries with an empty range.**
+The order proof describes what an operand touches by bytes (`Reads`, `Writes` at an offset) and derives
+"the log touches this slot only by the update" from that (`Ups.only`, `C2CObjectReach.lean:270`, used in
+`C2CObjectValue.lean` and in `call_rerun`). Typed's `After.updated` and `After.near` ask for `Free Z b lo hi`,
+which is stated with `Access.clash`, and `clash` compares only `lo < hi'` and `lo' < hi`. An entry
+`.bytes k b l l` with `lo < l < hi` (from `span` with size 0, if an object of size 0 can be accessed)
+clashes with the update of `lo … hi` and touches no byte. So the bytewise condition does not give `Free`
+unless such entries cannot occur or do not clash. Asked on the board (entry of 01:53): typed makes
+`clash` false for an empty range, or proves that logs of runs have none. Otherwise this lane has to
+carry `Free` through the descriptions (`Clean`, `Near`, the site), which is a larger change.
+
+**Blocker found by typed, confirmed here; removed by typed at 9ff3ce9 (01:23), not merged here.** Facts 2
+and 3 are false for bc2a7d8 as stated: a `long` whose eight bytes are fragments of one `Vlong` can be loaded, so `g++;` runs and logs an update, but
 `bump` sees no integer bytes there. Restricting the facts to ranges that hold bytes is not enough:
 of two calls that update such a range, the first would see an ordinary write and the second a
 slot, and `Apart` fails although the value is the same in both orders. Typed's remedy (c) (no
 update entry when the bytes before are not integer bytes; this only removes values) makes both
-facts true. It is planned in lane typed after this session. I also need from typed: the bytes of
-an updated range before the run are `inj_bytes bs`.
+facts true. Typed did this in 9ff3ce9 during this session (an update entry only where the bytes
+before are those of an integer; `Counted.before` gives these bytes). I read its board entry, not
+its proofs, and did not build against it.
 
 I did **not** turn the two facts into premises of the theorems. With bc2a7d8 a premise about all
 memories would be false, and the theorems would hold for no reason.
 
-So the answer to "does c2c build with typed's tip": **no**. c2c 4bcc9bf builds with typed e0ab996.
-After typed's (c): steps 1 to 3, estimated 2 to 3 hours, then `git merge round3/typed`.
+So the answer to "does c2c build with typed's tip": **no**. c2c builds with typed e0ab996. The merge
+of typed (ebdb9c4 is its tip at 01:56) needs steps 1 to 3 (estimated 2 hours) and a rebuild of the whole typed tower
+(`ObjectSemantics.lean` changed); typed's board also says that lane elab has to mirror the new test
+in `discard` on its side, and c2c's driver files import elab's. I did not start a merge that could
+not be finished and pushed before 02:50.
 
 ### Counterexamples that stay (no typed value, rightly or by the method)
 
@@ -558,8 +590,8 @@ After typed's (c): steps 1 to 3, estimated 2 to 3 hours, then `git merge round3/
 | Command | Result |
 |---|---|
 | `lean-job lake build LCC` | Build completed successfully (3033 jobs) |
-| `lean-job lake env lean tests/C2CObjectSlot.lean` | no error; 30 `#print axioms`, all within `propext`, `Classical.choice`, `Quot.sound` |
-| `LEAN_JOB=lean-job tests/integration/check-wide.sh` (at 4bcc9bf, 01:09) | exit 0: 55 programs with a typed result, each agrees with the native run of LCC (and of GCC where GCC compiles the flags); the 22 refused ones are exactly the list in the script; 7 not run (slow) |
+| `lean-job lake env lean tests/C2CObjectSlot.lean` | no error; 33 `#print axioms`, all within `propext`, `Classical.choice`, `Quot.sound` |
+| `LEAN_JOB=lean-job tests/integration/check-wide.sh` (at 4bcc9bf, 01:09, and again at 71baf50, 01:59, same output) | exit 0: 55 programs with a typed result, each agrees with the native run of LCC (and of GCC where GCC compiles the flags); the 22 refused ones are exactly the list in the script; 7 not run (slow) |
 | `RESULTS=<output of check-wide> LEAN_JOB=lean-job tests/integration/coverage.sh` | exit 0; the table at the end |
 
 ### What failed or was not done
@@ -581,7 +613,8 @@ After typed's (c): steps 1 to 3, estimated 2 to 3 hours, then `git merge round3/
 
 ### Next steps
 
-1. After typed's (c): steps 1 to 3 above, merge, then tests in `tests/` that 37 has its one result in
+1. Settle the open point about empty ranges with typed. Merge typed (ebdb9c4 or later) with steps 1 to
+   3 above, then tests in `tests/` that 37 has its one result in
    every order and that `f() - f()` and 69 have none.
 2. The conversion gaps of goal 2.
 3. A bound on the stack for programs that recurse (08, 28, 60, 37): it needs a bound on the depth, which

@@ -488,6 +488,26 @@ theorem linux_program (h : transf_c_executable syms size p check = .ok f) :
   ⟨G, free, fun _ le => executable_starts h le, fun _ _ _ _ _ _ _ page al started above aside hb =>
     linux_process h free page al started above aside hb⟩
 
+/-- **There is such a process**, for each size of pages and each stack that
+    fits below `2 ^ 46`: it has a behavior, and that is one of the two cases.
+    So `linux_program` is not about nothing. Here the process has no other
+    mappings, and its stack ends at the first stack pointer. -/
+theorem linux_program_exists (h : transf_c_executable syms size p check = .ok f) (page : PageSize P) (al : N % 16 = 0)
+    (symbols : Senv.T) :
+    ∃ G, margin syms p = some G ∧ (N + G + P ≤ 2 ^ 46 → ∃ s b b', Elf.Started f (N + G + P) s ∧
+      ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b ∧
+      ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s
+        (fun u => Overflows f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N s.sp.toNat s.sp .empty) u) b b') := by
+  obtain ⟨G, free⟩ := executable_margin h
+  refine ⟨G, free, fun le => ?_⟩
+  obtain ⟨s, started⟩ := executable_starts h le
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s
+  have runs : ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b :=
+    .program_runs (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s _ rfl hb
+  obtain ⟨b', source, cut⟩ := linux_process h free page al started (Nat.le_refl _) Aside.empty runs
+  exact ⟨s, b, b', started, runs, source, cut⟩
+
 /-- **The same for a program that calls `malloc` and `free`**: or the process
     ends in `malloc`, when the arena is full. -/
 theorem linux_heap_program (h : transf_c_heap syms size p check = .ok f) :
@@ -501,6 +521,22 @@ theorem linux_heap_program (h : transf_c_heap syms size p check = .ok f) :
   let ⟨G, free⟩ := heap_margin h
   ⟨G, free, fun _ le => heap_starts h le, fun _ _ _ _ _ _ _ page al started above aside hb =>
     linux_heap_process h free page al started above aside hb⟩
+
+theorem linux_heap_program_exists (h : transf_c_heap syms size p check = .ok f) (page : PageSize P) (al : N % 16 = 0)
+    (symbols : Senv.T) :
+    ∃ G, margin syms p = some G ∧ (N + G + P ≤ 2 ^ 46 → ∃ s b b', Elf.Started f (N + G + P) s ∧
+      ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b ∧
+      ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s
+        (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N s.sp.toNat s.sp .empty) u) b b') := by
+  obtain ⟨G, free⟩ := heap_margin h
+  refine ⟨G, free, fun le => ?_⟩
+  obtain ⟨s, started⟩ := heap_starts h le
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s
+  have runs : ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b :=
+    .program_runs (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s _ rfl hb
+  obtain ⟨b', source, cut⟩ := linux_heap_process h free page al started (Nat.le_refl _) Aside.empty runs
+  exact ⟨s, b, b', started, runs, source, cut⟩
 
 /-- The same for units that are compiled one by one and linked: `p` is their
     link in the sense of CompCert. -/
@@ -527,6 +563,112 @@ theorem linux_units_heap_program (h : transf_c_units_heap syms size ps check = .
   let ⟨G, free⟩ := units_heap_margin h linked
   ⟨G, free, fun _ le => units_heap_starts h linked le, fun _ _ _ _ _ _ _ page al started above aside hb =>
     linux_units_heap_process h linked free page al started above aside hb⟩
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+/-- The process has at least the rights of the file with `N` bytes of stack,
+    whatever else is mapped. -/
+theorem linux_le (ok : Elf.checkPages f = true) (page : PageSize P) (started : Elf.Started f (N + P) s) (above : s.sp.toNat ≤ top) :
+    (Elf.zones f N s.sp).Le (Elf.linux P f N top s.sp other) :=
+  have le := (pages_rights (G := 0) ok page started above).le
+  ⟨fun x h => .inl (le.readable x h), fun x h => .inl (le.writable x h), fun x h => .inl (le.executable x h)⟩
+
+/-- **A program with a static bound for its stack**, in a process that has
+    the `N` bytes which the compiler computed: all that the process does is a
+    behavior of the C program, with fewer undefined behaviors. There is no
+    early end. -/
+theorem linux_bounded (h : transf_c_executable syms N p true = .ok f) (page : PageSize P) (started : Elf.Started f (N + P) s)
+    (above : s.sp.toNat ≤ top) (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ behavior_improves b' b :=
+  linux_correct h (fun no => by cases no) (started_less started (Nat.le_add_right ..)) (linux_le (executable_pages h) page started above) hb
+
+/-- And exactly one of its behaviors, if the program has no undefined
+    behavior. -/
+theorem linux_bounded_defined (h : transf_c_executable syms N p true = .ok f) (page : PageSize P) (started : Elf.Started f (N + P) s)
+    (above : s.sp.toNat ≤ top) (safe : Complements.Satisfies (Csem.semantics p) not_wrong)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) : ProgramBehaves (ending (Csem.semantics p)) b :=
+  linux_defined h (fun no => by cases no) (started_less started (Nat.le_add_right ..)) (linux_le (executable_pages h) page started above)
+    safe hb
+
+/-- The same for a program of several files. -/
+theorem linux_units_bounded (h : transf_c_units syms N ps true = .ok f) (linked : link_list ps = some p) (page : PageSize P)
+    (started : Elf.Started f (N + P) s) (above : s.sp.toNat ≤ top)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ behavior_improves b' b := by
+  obtain ⟨b₁, h₁, -, lift⟩ := Cut.more_rights (Bad := fun _ => False) (linux_le (other := other) (top := top) (units_pages h linked) page started above)
+    (fun _ h => h.elim) hb
+  obtain ⟨symbols', refines⟩ := units_refines h linked (fun no => by cases no) (started_less started (Nat.le_add_right ..))
+  obtain ⟨b', source, improves⟩ := refines.preservation b₁ (running_symbols h₁)
+  exact ⟨b', source, (lift (.inl improves)).elim id fun ⟨_, _, _, _, _, no, _⟩ => no.elim⟩
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+/-- When `malloc` has no memory, its store through the null pointer is an
+    access that the process may not make, whatever else is mapped, if nothing
+    is mapped at address 0. -/
+theorem linux_full (ok : Elf.checkPages f = true) (page : PageSize P) (started : Elf.Started f (N + P) s) (above : s.sp.toNat ≤ top)
+    (null : ¬ other.writable 0) (full : HeapFull (Elf.zones f N s.sp) u) : HeapFull (Elf.linux P f N top s.sp other) u := by
+  refine ⟨fun allowed => ?_, full.next, full.null⟩
+  have := allowed.safe _ full.next ⟨true, u.x 4 + 0, 8⟩ List.mem_cons_self 0 (show 0 < 8 by decide)
+  rw [full.null] at this
+  exact this.elim (pages_rights (G := 0) ok page started above).null null
+
+/-- **A program with `malloc` and a static bound for its stack**, in a
+    process that has the `N` bytes which the compiler computed and nothing
+    mapped at address 0: all that the process does is a behavior of the C
+    program, with fewer undefined behaviors, or the beginning of one up to a
+    call of `malloc` for which the arena has no room. There the next
+    instruction is the store of `malloc` through the null pointer, and the
+    process may not execute it. The stack does not overflow. -/
+theorem linux_heap_bounded (h : transf_c_heap syms N p true = .ok f) (page : PageSize P) (started : Elf.Started f (N + P) s)
+    (above : s.sp.toNat ≤ top) (null : ¬ other.writable 0)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N top s.sp other) symbols s (HeapFull (Elf.linux P f N top s.sp other)) b b' := by
+  have full := fun u => linux_full (u := u) (heap_pages h) page started above null
+  obtain ⟨b₁, h₁, -, lift⟩ := Cut.more_rights (Bad := HeapFull (Elf.zones f N s.sp))
+    (linux_le (other := other) (top := top) (heap_pages h) page started above) (fun u bad => .access (full u bad).fault) hb
+  obtain ⟨b', source, cut⟩ := executable_heap h (fun no => by cases no) (started_less started (Nat.le_add_right ..)) symbols h₁
+  exact ⟨b', source, (lift cut).imp fun u bad => full u bad.1⟩
+
+/-- The same for a program of several files. -/
+theorem linux_units_heap_bounded (h : transf_c_units_heap syms N ps true = .ok f) (linked : link_list ps = some p) (page : PageSize P)
+    (started : Elf.Started f (N + P) s) (above : s.sp.toNat ≤ top) (null : ¬ other.writable 0)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N top s.sp other) symbols s (HeapFull (Elf.linux P f N top s.sp other)) b b' := by
+  have full := fun u => linux_full (u := u) (units_heap_pages h linked) page started above null
+  obtain ⟨b₁, h₁, -, lift⟩ := Cut.more_rights (Bad := HeapFull (Elf.zones f N s.sp))
+    (linux_le (other := other) (top := top) (units_heap_pages h linked) page started above) (fun u bad => .access (full u bad).fault) hb
+  obtain ⟨b', source, cut⟩ := units_heap h linked (fun no => by cases no) (started_less started (Nat.le_add_right ..)) symbols h₁
+  exact ⟨b', source, (lift cut).imp fun u bad => full u bad.1⟩
+
+/-- **There is such a process**, if the stack that the compiler computed and
+    one page fit below `2 ^ 46`: it has a behavior, and that is a behavior of
+    the C program, up to undefined behavior. -/
+theorem linux_bounded_exists (h : transf_c_executable syms N p true = .ok f) (page : PageSize P) (le : N + P ≤ 2 ^ 46)
+    (symbols : Senv.T) :
+    ∃ s b b', Elf.Started f (N + P) s ∧ ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b ∧
+      ProgramBehaves (ending (Csem.semantics p)) b' ∧ behavior_improves b' b := by
+  obtain ⟨s, started⟩ := executable_starts h le
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s
+  have runs : ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b :=
+    .program_runs (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s _ rfl hb
+  obtain ⟨b', source, improves⟩ := linux_bounded h page started (Nat.le_refl _) runs
+  exact ⟨s, b, b', started, runs, source, improves⟩
+
+/-- The same with `malloc`. -/
+theorem linux_heap_bounded_exists (h : transf_c_heap syms N p true = .ok f) (page : PageSize P) (le : N + P ≤ 2 ^ 46)
+    (symbols : Senv.T) :
+    ∃ s b b', Elf.Started f (N + P) s ∧ ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b ∧
+      ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s (HeapFull (Elf.linux P f N s.sp.toNat s.sp .empty)) b b' := by
+  obtain ⟨s, started⟩ := heap_starts h le
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s
+  have runs : ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b :=
+    .program_runs (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s _ rfl hb
+  obtain ⟨b', source, cut⟩ := linux_heap_bounded h page started (Nat.le_refl _) id runs
+  exact ⟨s, b, b', started, runs, source, cut⟩
 
 /-- **At any time**, what the process has done is the beginning of what the
     program does, if the program has no undefined behavior: also for programs

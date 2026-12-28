@@ -29,16 +29,19 @@ which the kernel hands it over. Checked for every program and kernel:
   (aarch64-elf.py) and ends with the same status, with the usual stack limit
   and with a limit of the bytes in NAME.stack and 64 KiB; with the smaller
   stack limits of $STACKS it does the same, or the beginning of it and is
-  killed by SIGSEGV;
+  killed by SIGSEGV, and then the address of the fault is one of the bytes of
+  the margin below the stack, or 0 (`Overflows`, `HeapFull`);
 * with $MODEL=1, for the stack limits of $STACKS: the Lean model of the
   process theorems (.lake/build/bin/aarch64-process, tests/AArch64Process.lean)
   runs the same file with the number of bytes that the kernel leaves below
   the first SP: down to the end of [stack] less the limit, or to the start
   of [stack] in the first state if that is lower. It must write exactly
   the bytes that the process wrote on Linux and end in the same way: with the
-  same status, or with a fault where Linux sent SIGSEGV. The model stops
-  after $MODEL_LIMIT steps (default 3,000,000); then its output must be the
-  beginning of that on Linux.
+  same status, or with a fault at the instruction where Linux sent SIGSEGV.
+  The model stops
+  after $MODEL_LIMIT steps (default 3,000,000), or after $MODEL_EARLY steps
+  (default 50,000,000) for a process that a signal ended; then its output
+  must be the beginning of that on Linux.
 
 With $REPLAY=1 the kernels are not booted again: the checks run on the output
 of the last boot, which is in WORK_DIR.
@@ -167,6 +170,8 @@ def runs(text):
             current["mem"] = rest
         elif word == "out":
             current["out"] += bytes.fromhex(rest)
+        elif word == "signal":
+            current["signal"] = [int(v, 16) if k else int(v) for k, v in enumerate(rest.split())]
         elif word == "timeout":
             current["timeout"] = True
         elif word == "end":
@@ -240,34 +245,38 @@ def check_start(image, record, page, limit, margin, problems, facts):
 
 def model(work, runs):
     """The Lean model of the process with the stack that Linux gave. `runs` has
-    (name, bytes of stack, output on Linux, wait status on Linux)."""
+    (name, bytes of stack, output on Linux, wait status on Linux, program
+    counter at the signal if there was one)."""
     run = os.environ.get("RUN", str(ROOT / ".lake/build/bin/aarch64-process"))
     steps = os.environ.get("MODEL_LIMIT", "3000000")
+    early = os.environ.get("MODEL_EARLY", "50000000")
 
     def one(item):
-        name, n, _, _ = item
+        name, n, _, status, _ = item
         given = work / f"{name}.in"
-        r = subprocess.run([run, str(work / f"{name}.elf"), str(n), str(given if given.exists() else "/dev/null"), steps],
-                           capture_output=True)
+        r = subprocess.run([run, str(work / f"{name}.elf"), str(n), str(given if given.exists() else "/dev/null"),
+                            early if status & 0x7F else steps], capture_output=True)
         return r.stdout, (r.stderr.decode(errors="replace").strip().splitlines() or ["no verdict"])[-1]
 
     with ThreadPoolExecutor(int(os.environ.get("JOBS", "8"))) as pool:
         results = list(pool.map(one, runs))
     same = faults = begun = 0
     differ = []
-    for (name, n, out, status), (written, verdict) in zip(runs, results):
+    for (name, n, out, status, pc), (written, verdict) in zip(runs, results):
         words = verdict.split()
         if verdict.startswith("exit ") and status & 0x7F == 0 and (written, int(words[1]) & 0xFF) == (out, status >> 8):
             same += 1
-        elif verdict.startswith("fault ") and status & 0x7F == 11 and written == out:
+        elif (verdict.startswith("fault ") and status & 0x7F == 11 and written == out
+              and (pc is None or int(words[2].rstrip(":")) == pc)):
+            # The same bytes, and the same instruction if the runner said where the signal came.
             faults += 1
         elif verdict.startswith("limit ") and out.startswith(written):
             begun += 1
         else:
             k = next((i for i, (a, b) in enumerate(zip(out, written)) if a != b), min(len(out), len(written)))
             differ.append(f"{name} with {n} bytes of stack: the model: {verdict}, {len(written)} bytes, "
-                          f"{written[max(k - 30, 0):k + 40]!r}; Linux: status {status:#x}, {len(out)} bytes, "
-                          f"{out[max(k - 30, 0):k + 40]!r}")
+                          f"{written[max(k - 30, 0):k + 40]!r}; Linux: status {status:#x}"
+                          f"{'' if pc is None else f' at pc {pc}'}, {len(out)} bytes, {out[max(k - 30, 0):k + 40]!r}")
     return same, faults, begun, differ
 
 
@@ -331,7 +340,7 @@ def main():
                 log.write_text(text)
             info, records = runs(text)
             page = int(info.get("page", "4096"))
-            same = short = wrong = calls = hidden = refused = 0
+            same = short = wrong = calls = hidden = refused = where = 0
             facts, small = [], []
             for name, stack, margin, enough in plan:
                 record, problems = records.get((name, stack)), []
@@ -342,8 +351,18 @@ def main():
                     refused += 1
                 else:
                     n = check_start(images[name], record, page, stack or DEFAULT_STACK, margin, problems, facts)
+                    hit = record.get("signal")
                     if n is not None and not enough and not record.get("timeout"):
-                        small.append((name, n, bytes(record["out"]), record["status"]))
+                        small.append((name, n, bytes(record["out"]), record["status"], hit[1] if hit else None))
+                    if n is not None and hit and record["status"] & 0x7F == 11:
+                        # The theorems say where a process without memory stops: at an access to one
+                        # of the `margin` bytes below its stack, or at address 0 in `malloc`.
+                        lowest = record["regs"][31] - n
+                        if hit[0] != 11 or not (hit[2] == 0 or lowest - margin <= hit[2] < lowest):
+                            problems.append(f"signal {hit[0]} at pc {hit[1]:#x} for the address {hit[2]:#x}, which is not in "
+                                            f"the {margin} bytes below the stack (they end at {lowest:#x}) and not 0")
+                        else:
+                            where += 1
                     # System calls: only the three of the model, and only X0 changes.
                     count, other, changed, *first = record.get("calls", ["0", "1", "0", "0", "0", "0", "0", "0"])
                     calls += int(count)
@@ -386,6 +405,9 @@ def main():
                   f"registers but X0 are as before (X7 is not visible)" if not wrong else f"  {calls} system calls")
             if hidden:
                 print(f"  bits of PSTATE that system calls changed and the model does not have: {hidden:#x}")
+            if where:
+                print(f"  {where} processes that SIGSEGV ended: each fault is an access to one of the bytes of the margin "
+                      f"below the stack, or to address 0")
             if small and os.environ.get("MODEL"):
                 equal, faults, begun, differ = model(work, small)
                 for line in differ:

@@ -12,10 +12,18 @@
   world of the caller with the integers copied to the other side is again
   a world.
 
+  `RerunsBytes` is the same fact in the form in which the typed semantics
+  can state it, by the bytes of the integers (`Reruns.of_bytes`).
+
+  `Shifts.of_bytes` does the same for the other fact about a call, that it
+  moves the integers in the slots that it only updates (`call_shifts`).
+
   On this branch the logs have no updates. Then the other memory has the
-  same cells, and `Reruns` follows from the locality of the typed semantics
-  (`call_reruns`). `call_bumped` is `call_rerun` with it. With updates in
-  the logs only `call_reruns` needs a new proof.
+  same cells, and `RerunsBytes` follows from the locality of the typed
+  semantics (`call_bytes`). `call_bumped` is `call_rerun` with it. With
+  updates in the logs only `call_bytes` needs a new proof, and
+  `call_reruns` the fact that a slot which a log only updates has the bytes
+  of an integer before the run.
 -/
 import LCC.AArch64.Cfrontend.C2CObjectMove
 
@@ -114,6 +122,27 @@ theorem On.of_ints {r : Slot} {σ τ : Cells} {x d : Int}
     rw [hτ, encode_int_congr (n := r.n) (x := decode_int (encode_int r.n x) + d) (y := x + d)
       (by rw [decode_encode_int, Int.emod_add_emod])])
 
+/-- `Shifts` from the bytes, the form in which the typed semantics states
+    what a run does to a range that its log only updates: the range starts
+    at an offset that is not negative, keeps its permissions, and has the
+    bytes of an integer before and after the run. -/
+theorem Shifts.of_bytes {m m₁ : Mem} {Z : Log} (past : Past m m₁ Z)
+    (H : ∀ r, valid_block m r.b → Only Z r → Upd Z r → 0 ≤ r.lo ∧
+      (∀ o, r.lo ≤ o → o < r.lo + r.n → PMap.get r.b m₁.mem_access o = PMap.get r.b m.mem_access o) ∧
+      ∃ bs e, proj_bytes (bytes r.n r.lo (contents m r.b)) = some bs ∧
+        bytes r.n r.lo (contents m₁ r.b) = inj_bytes (encode_int r.n (decode_int bs + e))) :
+    Shifts m m₁ Z := by
+  intro r hv ho
+  by_cases hu : Upd Z r
+  · obtain ⟨h0, ha, bs, e, hbs, hb⟩ := H r hv ho hu
+    refine ⟨e, On.of_bytes (σ := view m) (τ := view m₁) hbs (fun o h₁ h₂ => ⟨ha o h₁ h₂, ?_⟩) hb⟩
+    have hm : 0 < margin := size_chunk_pos _
+    change (if o = -margin then PMap.get r.b m₁.mem_access else fun _ _ => none) =
+      (if o = -margin then PMap.get r.b m.mem_access else fun _ _ => none)
+    rw [if_neg (by omega), if_neg (by omega)]
+  · exact ⟨0, fun b o hb => by
+      rw [bump_zero]; exact hb.1 ▸ past.same r.b o hv (ho.still hu (hb.1 ▸ hb))⟩
+
 /-! ## The call from the other memory -/
 
 /-- The fact about a typed computation `c` with the run `c m = (v, L₁, Z)`
@@ -134,6 +163,76 @@ def Reruns (c : Mem → Option (Val × Mem × Log)) (m L₁ : Mem) (v : Val) (Z 
       (∀ r, Ups m Z r → ∀ b o, r.has b o → Mem.perm L₁ b o .Max .Nonempty →
         contents L b o = (bump r (amt r) (view L₁) b o).val) ∧
       ∀ b o, ¬ covers (Ups m Z) b o → Mem.perm L₁ b o .Max .Nonempty → contents L b o = contents L₁ b o
+
+/-- `Reruns` in the form in which the typed semantics can state it: a set
+    `P` of slots with amounts, each slot in a block of `m`, updated by the
+    log and touched by nothing else in it, with the bytes of an integer in
+    `m`; and a memory `U` that differs from `m` by the contents of these
+    slots, which hold the integers moved by the amounts. The run from `U`
+    gives the same value and log, and its memory differs from `L₁` by the
+    same amounts: every slot of `P` has the bytes of an integer after both
+    runs. -/
+def RerunsBytes (c : Mem → Option (Val × Mem × Log)) (m L₁ : Mem) (v : Val) (Z : Log) : Prop :=
+  ∀ (P : Slot → Int → Prop) (U : Mem),
+    (∀ r d, P r d → valid_block m r.b ∧ Upd Z r ∧ Only Z r ∧
+      ∃ bs, proj_bytes (bytes r.n r.lo (contents m r.b)) = some bs) →
+    U.nextblock = m.nextblock → (∀ b, PMap.get b U.mem_access = PMap.get b m.mem_access) →
+    (∀ b o, (∀ r d, P r d → ¬ r.has b o) → contents U b o = contents m b o) →
+    (∀ r d bs, P r d → proj_bytes (bytes r.n r.lo (contents m r.b)) = some bs →
+      bytes r.n r.lo (contents U r.b) = inj_bytes (encode_int r.n (decode_int bs + d))) →
+    ∃ L, c U = some (v, L, Z) ∧ L.nextblock = L₁.nextblock ∧
+      (∀ b, PMap.get b L.mem_access = PMap.get b L₁.mem_access) ∧
+      (∀ b o, (∀ r d, P r d → ¬ r.has b o) → Mem.perm L₁ b o .Max .Nonempty →
+        contents L b o = contents L₁ b o) ∧
+      ∀ r d bs, P r d → proj_bytes (bytes r.n r.lo (contents m r.b)) = some bs →
+        ∃ e, bytes r.n r.lo (contents L₁ r.b) = inj_bytes (encode_int r.n (decode_int bs + e)) ∧
+          bytes r.n r.lo (contents L r.b) = inj_bytes (encode_int r.n (decode_int bs + e + d))
+
+/-- `Reruns` from the bytes form, if a slot that the log only updates has
+    the bytes of an integer before the run. -/
+theorem Reruns.of_bytes {c : Mem → Option (Val × Mem × Log)} {m L₁ : Mem} {v : Val} {Z : Log}
+    (H : RerunsBytes c m L₁ v Z)
+    (solid : ∀ r, Ups m Z r → Only Z r → ∃ bs, proj_bytes (bytes r.n r.lo (contents m r.b)) = some bs) :
+    Reruns c m L₁ v Z := by
+  intro amt U hamt hUn hUa hUs hUo
+  have only : ∀ {r}, Ups m Z r → amt r ≠ 0 → Only Z r := fun hr h0 => (hamt _ hr).resolve_left h0
+  let P : Slot → Int → Prop := fun r d => Ups m Z r ∧ amt r ≠ 0 ∧ d = amt r
+  -- a byte outside of the slots with another integer
+  have out : ∀ {b o}, (∀ r d, P r d → ¬ r.has b o) → view U b o = view m b o := by
+    intro b o h
+    by_cases hcov : covers (Ups m Z) b o
+    · obtain ⟨r, hr, hx⟩ := hcov
+      have h0 : amt r = 0 := Classical.byContradiction fun h0 => h r (amt r) ⟨hr, h0, rfl⟩ hx
+      have := hUs r hr b o hx
+      rwa [h0, bump_zero] at this
+    · exact hUo b o hcov
+  obtain ⟨L, hL, hLn, hLa, hLo, hLs⟩ := H P U
+    (fun r d hP => ⟨hP.1.1, hP.1.2, only hP.1 hP.2.1, solid r hP.1 (only hP.1 hP.2.1)⟩) hUn
+    (fun b => by rw [hUa]) (fun b o h => congrArg Cell.val (out h))
+    (fun r d bs hP hbs => by
+      obtain ⟨hr, _, hd⟩ := hP
+      subst hd
+      have := (hUs r hr).listed
+      rw [bump_bytes (σ := view m) hbs (amt r)] at this
+      exact this)
+  refine ⟨L, hL, hLn, hLa, fun r hr b o hx hp => ?_,
+    fun b o hcov hp => hLo b o (fun r d hP hx => hcov ⟨r, hP.1, hx⟩) hp⟩
+  by_cases h0 : amt r = 0
+  · rw [h0, bump_zero]
+    refine hLo b o (fun q d hP hxq => ?_) hp
+    have e : r = q := (only hP.1 hP.2.1).2 r hr.2 ⟨b, o, hxq, hx⟩
+    exact hP.2.1 (e ▸ h0)
+  · obtain ⟨bs, hbs⟩ := solid r hr (only hr h0)
+    obtain ⟨e, h₁, h₂⟩ := hLs r (amt r) bs ⟨hr, h0, rfl⟩ hbs
+    have on : On r (view L) (bump r (amt r) (view L₁)) :=
+      On.of_ints (σ := view L₁) (τ := view L) (x := decode_int bs + e) (d := amt r) h₁
+        (fun o _ _ => ⟨by
+          change PMap.get r.b L.mem_access o = PMap.get r.b L₁.mem_access o
+          rw [hLa], by
+          change (if o = -margin then PMap.get r.b L.mem_access else fun _ _ => none) =
+            (if o = -margin then PMap.get r.b L₁.mem_access else fun _ _ => none)
+          rw [hLa]⟩) h₂
+    exact congrArg Cell.val (on b o hx)
 
 section
 variable {X : Model} {N : Names} {Λ : Layout} {code : Block → Option Callee} {n : Nat}
@@ -267,17 +366,39 @@ theorem call_rerun {σ' : Cells} (hu : w ≤ u)
     · rw [C.same c i hw hcov]
       exact ⟨same.1, same.2, fun hp => (hLo c i hcov (alive hp)).symm⟩
 
-/-- `Reruns` on this branch, where the logs have no updates: the other
-    memory has the same cells, and the typed semantics is local. -/
-theorem call_reruns {calm : Calm} {m : Mem} (hX : X.Local calm) (hp : Flat code)
+/-! ## The two facts about a typed call
+
+They are all that the order proof takes from the typed semantics about
+updates: `call_shifts` and `call_bytes`. On this branch the logs have no
+updates, and both hold for that reason. -/
+
+/-- A call moves the integers in the slots that it only updates. With
+    updates in the logs, the last argument is the fact to take from the
+    typed semantics. -/
+theorem call_shifts {calm : Calm} {m : Mem} (hX : X.Local calm) (hp : Flat code)
+    (hc : callWith X N Λ code n b t vs m = some (v, L₁, Z)) : Shifts m L₁ Z :=
+  Shifts.of_bytes (local_past (callWith_local hX hp n b t vs) hc) fun _ _ _ hu => absurd hu Upd.never
+
+/-- `RerunsBytes` on this branch, where the logs have no updates: the other
+    memory has the same cells, and the typed semantics is local. With updates
+    in the logs this is the fact to take from the typed semantics. -/
+theorem call_bytes {calm : Calm} {m : Mem} (hX : X.Local calm) (hp : Flat code)
     (hc : callWith X N Λ code n b t vs m = some (v, L₁, Z)) :
-    Reruns (callWith X N Λ code n b t vs) m L₁ v Z := by
-  intro amt U _ hUn hUa _ hUo
-  have same : ∀ c i, view U c i = view m c i := fun c i => hUo c i fun ⟨_, hr, _⟩ => Upd.never hr.2
+    RerunsBytes (callWith X N Λ code n b t vs) m L₁ v Z := by
+  intro P U hP hUn hUa hUo _
+  have empty : ∀ r d, ¬ P r d := fun r d h => Upd.never (hP r d h).2.1
+  have same : ∀ c i, view U c i = view m c i := fun c i => by
+    apply Cell.ext
+    · exact hUo c i fun r d h => absurd h (empty r d)
+    · change PMap.get c U.mem_access i = PMap.get c m.mem_access i
+      rw [hUa c]
+    · change (if i = -margin then PMap.get c U.mem_access else fun _ _ => none) =
+        (if i = -margin then PMap.get c m.mem_access else fun _ _ => none)
+      rw [hUa c]
   have hl : Cparser.CSemantics.Objects.Local (callWith X N Λ code n b t vs) calm :=
     callWith_local hX hp n b t vs
   have agree : Mem.Agree (Touches Z) m U :=
-    ⟨hUn, fun c o _ => by rw [hUa], fun c _ => by rw [hUa], fun c o _ _ => congrArg Cell.val (same c o)⟩
+    ⟨hUn, fun c o _ => by rw [hUa c], fun c _ => hUa c, fun c o _ _ => congrArg Cell.val (same c o)⟩
   obtain ⟨L, hL, ha⟩ := hl.fresh hc agree fun _ _ h => h
   have p₁ : Past m L₁ Z := local_past hl hc
   have p₂ : Past U L Z := local_past hl hL
@@ -285,7 +406,7 @@ theorem call_reruns {calm : Calm} {m : Mem} (hX : X.Local calm) (hp : Flat code)
     intro c hc; unfold Mem.valid_block; rw [hUn]; exact hc
   have cell : ∀ c o, valid_block m c → ¬ Writes Z c o → view L c o = view L₁ c o := fun c o hv hw =>
     (p₂.same c o (validU hv) hw).trans ((same c o).trans (p₁.same c o hv hw).symm)
-  refine ⟨L, hL, ha.next, fun c => ?_, fun r hr => absurd hr.2 Upd.never, fun c o _ hperm => ?_⟩
+  refine ⟨L, hL, ha.next, fun c => ?_, fun c o _ hperm => ?_, fun r d _ h => absurd h (empty r d)⟩
   · funext o
     by_cases hv : valid_block m c
     · by_cases hw : Writes Z c o
@@ -297,6 +418,14 @@ theorem call_reruns {calm : Calm} {m : Mem} (hX : X.Local calm) (hp : Flat code)
       · exact ha.contents c o hperm (.inl (.inr hw))
       · exact congrArg Cell.val (cell c o hv hw)
     · exact ha.contents c o hperm (.inr hv)
+
+/-- `Reruns` for a call. The second argument says that a slot that the log
+    only updates has the bytes of an integer before the run; on this branch
+    there is no such slot. -/
+theorem call_reruns {calm : Calm} {m : Mem} (hX : X.Local calm) (hp : Flat code)
+    (hc : callWith X N Λ code n b t vs m = some (v, L₁, Z)) :
+    Reruns (callWith X N Λ code n b t vs) m L₁ v Z :=
+  Reruns.of_bytes (call_bytes hX hp hc) fun _ hr _ => absurd hr.2 Upd.never
 
 /-- The call when the caller has other integers in the slots that the call
     only updates: the typed run from a memory with these integers gives the
