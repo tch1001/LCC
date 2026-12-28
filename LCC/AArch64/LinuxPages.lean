@@ -643,6 +643,33 @@ theorem linux_units_heap_bounded (h : transf_c_units_heap syms N ps true = .ok f
   obtain ⟨b', source, cut⟩ := units_heap h linked (fun no => by cases no) (started_less started (Nat.le_add_right ..)) symbols h₁
   exact ⟨b', source, (lift cut).imp fun u bad => full u bad.1⟩
 
+/-- **There is such a process**, if the stack that the compiler computed and
+    one page fit below `2 ^ 46`: it has a behavior, and that is a behavior of
+    the C program, up to undefined behavior. -/
+theorem linux_bounded_exists (h : transf_c_executable syms N p true = .ok f) (page : PageSize P) (le : N + P ≤ 2 ^ 46)
+    (symbols : Senv.T) :
+    ∃ s b b', Elf.Started f (N + P) s ∧ ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b ∧
+      ProgramBehaves (ending (Csem.semantics p)) b' ∧ behavior_improves b' b := by
+  obtain ⟨s, started⟩ := executable_starts h le
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s
+  have runs : ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b :=
+    .program_runs (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s _ rfl hb
+  obtain ⟨b', source, improves⟩ := linux_bounded h page started (Nat.le_refl _) runs
+  exact ⟨s, b, b', started, runs, source, improves⟩
+
+/-- The same with `malloc`. -/
+theorem linux_heap_bounded_exists (h : transf_c_heap syms N p true = .ok f) (page : PageSize P) (le : N + P ≤ 2 ^ 46)
+    (symbols : Senv.T) :
+    ∃ s b b', Elf.Started f (N + P) s ∧ ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b ∧
+      ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s (HeapFull (Elf.linux P f N s.sp.toNat s.sp .empty)) b b' := by
+  obtain ⟨s, started⟩ := heap_starts h le
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s
+  have runs : ProgramBehaves (running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) b :=
+    .program_runs (L := running (Elf.linux P f N s.sp.toNat s.sp .empty) symbols s) s _ rfl hb
+  obtain ⟨b', source, cut⟩ := linux_heap_bounded h page started (Nat.le_refl _) id runs
+  exact ⟨s, b, b', started, runs, source, cut⟩
+
 /-- **At any time**, what the process has done is the beginning of what the
     program does, if the program has no undefined behavior: also for programs
     that never end, and for each size of the stack. -/

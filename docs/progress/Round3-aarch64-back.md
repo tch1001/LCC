@@ -185,7 +185,8 @@ with CompCert's passes from C:
   second case: all that the process does is a behavior of the C program, up to undefined behavior (`linux_units_bounded` for linked
   units). `linux_heap_bounded` and `linux_units_heap_bounded` (29 December): the same with `malloc`, where the only early end is the
   store at address 0 in `malloc` when the arena is full, if nothing else is mapped writable at address 0 (`linux_full`); the stack does
-  not overflow, and no margin and no free room below the stack is asked for. `linux_program_exists`: for each
+  not overflow, and no margin and no free room below the stack is asked for. `linux_bounded_exists` and `linux_heap_bounded_exists`:
+  there is such a process when the bound and one page fit below `2 ^ 46`. `linux_program_exists`: for each
   size of pages and each stack that fits, there is such a process, it has a behavior, and that is one of the two cases; so the
   theorems are not about nothing (`linux_heap_program_exists` with a heap).
 - `Integration/AnyStack.lean`: the file does not depend on the number of bytes of stack that the compiler was told (`translateAny_stack`),
@@ -201,7 +202,7 @@ with CompCert's passes from C:
   just below its stack. `Integration/SourceHeapOverflow.lean`: `translateHeapAny_correct`, the same for texts that call `malloc` and `free`.
 
 `tests/AArch64Machine.lean` prints the axioms of these theorems (`propext`, `Classical.choice`, `Quot.sound`) and compares
-single encodings with LLVM's. On 29 December: 110 theorems, 104 with these three axioms, 6 with `propext` and `Quot.sound` only, no
+single encodings with LLVM's. On 29 December: 112 theorems, 106 with these three axioms, 6 with `propext` and `Quot.sound` only, no
 other axiom.
 
 ### Limits
@@ -462,7 +463,7 @@ are not trusted.
 | `Executable.linux_bounded`, `linux_bounded_defined`, `linux_units_bounded` (`LinuxPages.lean`) | CompCert C, one or several units | the first row for a process with pages of 4, 16 or 64 KiB and the other mappings of the kernel, whatever they are | the compiler found a static bound (`check = true`), and the process has that many bytes of stack |
 | `Executable.linux_heap_bounded`, `linux_units_heap_bounded` (`LinuxPages.lean`) | CompCert C with `malloc` and `free`, one or several units | the same, or the beginning of such a behavior up to the store at address 0 in `malloc` when the arena is full, which ends the process | a static bound as in the row above, and no other mapping is writable at address 0 |
 | `Executable.linux_process`, `linux_units_process`, `linux_heap_process`, `linux_units_heap_process`, and `linux_process_run`, `linux_heap_process_run` for any time (`LinuxPages.lean`) | CompCert C, one or several units, with or without `malloc` | the second and third row for a process with pages of 4, 16 or 64 KiB, a stack of any `N` bytes (a multiple of 16) and the other mappings of the kernel | none. The model of Linux appears as: the first state is `Elf.Started` with `N + G` bytes and one page between the file and SP, and the other mappings are `Aside` |
-| `Elf.starts`, `Executable.executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts`, `linux_program_exists` (`LinuxPages.lean`) | | such a first state exists, for each file that the compiler writes and each stack of at most `2 ^ 46` bytes; the process from it has a behavior, which is as the rows above say | none |
+| `Elf.starts`, `Executable.executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts`, `linux_program_exists`, `linux_heap_program_exists`, `linux_bounded_exists`, `linux_heap_bounded_exists` (`LinuxPages.lean`) | | such a first state exists, for each file that the compiler writes and each stack of at most `2 ^ 46` bytes; the process from it has a behavior, which is as the rows above say | none |
 | `Executable.executable_margin`, `heap_margin`, `units_margin`, `units_heap_margin` (`LinuxPages.lean`) | | the margin `G` of the rows above exists for each program that is compiled | none |
 | **`Executable.linux_program`, `linux_heap_program`**, and `linux_units_program`, `linux_units_heap_program` (`LinuxPages.lean`) | CompCert C, with or without `malloc`, one or several units | the three rows above in one statement | the compiler wrote the file (and for several units: they link in the sense of CompCert); nothing else |
 | `Source.translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` (lane `aarch64-front`, `Integration/`) | the raw text | the process writes the bytes of the text and ends with its status; for any stack: or the first of these bytes and then the early end above | the text has an execution that writes these bytes and ends, and the kernel writes every byte |
