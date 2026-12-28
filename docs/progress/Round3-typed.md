@@ -406,11 +406,11 @@ has two.
   for two calls that count in the same variable. `After.seen` (`:60`): what
   one run changes, seen from the other log, is only the integers that both
   update. `Mem.Near.symm` (`:21`), `apart_symm` (`:44`).
-  `After.either_end` (`:119`) adds the memories at the end of the two
+  `After.either_end` (`:120`) adds the memories at the end of the two
   orders: they have the same contents at every byte with a permission
   outside of the ranges that both logs update, and each such range in a
   block that was there at the start has the same bytes.
-  For calls: `calls_either` (`tests/ObjectCount.lean:132`) is
+  For calls: `calls_either` (`tests/ObjectCount.lean:131`) is
   `After.either_end` with `callWith` for both operands (from
   `callWith_local`): two calls of functions of a unit without nested blocks,
   with a local model of the library, that make no new block and have no
@@ -484,7 +484,8 @@ Premises, in plain words:
   two logs has no update. Without it the round 2 statement is false: two
   calls that both do `g++;` have logs without a conflict, and the second one
   leaves another number in `g` when it runs first. The memories then differ
-  in `g` by the amount of the first call, which is what clause 8 says.
+  in `g` by the amount of the first call, which is what clause 8 says, and
+  what `After.either` states for both logs with updates.
 * `discard_local` and `After.fused` of an earlier state of this branch are
   gone for the same reason: the *value* of `x++` is not the same in a moved
   memory. Only the statement, which drops the value, is local.
@@ -582,8 +583,8 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
   clause, the shape of tests/c/69). All pass.
 * `lake env lean tests/ObjectLocal.lean`, `ObjectSemantics`, `ObjectTemp`,
   `ObjectAtoms`, `ObjectBits`, `ObjectBuiltin`, `ObjectHeap`, `ObjectLink`,
-  `ObjectDriverProof`: no error, axioms as above (29 December 01:22, the
-  tree of 9ff3ce9).
+  `ObjectDriverProof`: exit status 0 each, no error, 65 axiom lines in all,
+  none outside the three axioms (29 December 02:06, the tree of 6623926).
 * `tests/object-programs.sh` on the 84 programs of `tests/c` (LIMIT 60,
   JOBS 3, native runner from the tree of 9ff3ce9): exit status 0, no
   program with a value that differs from `ccomp`'s executable. 56 have the
