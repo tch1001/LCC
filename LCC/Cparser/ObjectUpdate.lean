@@ -168,4 +168,44 @@ theorem After.shifted {α : Type} {calm : Calm} {c : Mem → Option (Out α)} (h
   · rw [show decode_int bs + (y - decode_int bs) + d = y + d by omega]
     exact n₁.bytes ⟨rfl, rfl, rfl, rfl⟩ hy hy'
 
+/-- The same for a family of ranges: `P b lo hi d` says that the integer of `[lo, hi)` in block `b`
+    is moved by `d` in `m'`. The log only updates the ranges of `P`, or does not touch them. The
+    run from `m'` has the same result and log; the memories after the runs have the same blocks
+    and permissions and the same contents outside of the ranges, and a range that the log updates
+    has the bytes of an integer `y` after the first run and of `y + d` after the second. -/
+theorem After.moved {α : Type} {calm : Calm} {c : Mem → Option (Out α)} (hc : Local c calm) {m m₁ : Mem}
+    {a : α} {L : Log} (h : c m = some (a, m₁, L)) {P : Block → Int → Int → Int → Prop}
+    (hP : ∀ b lo hi d, P b lo hi d → Free L b lo hi)
+    {m' : Mem} (hn : m'.nextblock = m.nextblock)
+    (ha : ∀ c, PMap.get c m'.mem_access = PMap.get c m.mem_access)
+    (ho : ∀ c o, ¬ Mem.Within P c o →
+      ZMap.get o (PMap.get c m'.mem_contents) = ZMap.get o (PMap.get c m.mem_contents))
+    (hb : ∀ b lo hi d, P b lo hi d → 0 ≤ lo ∧ ∃ x, Holds m b lo hi x ∧
+      getN (hi - lo).toNat lo (PMap.get b m'.mem_contents) =
+        inj_bytes (encode_int (hi - lo).toNat (x + d))) :
+    ∃ m₁', c m' = some (a, m₁', L) ∧ m₁'.nextblock = m₁.nextblock ∧
+      (∀ c, PMap.get c m₁'.mem_access = PMap.get c m₁.mem_access) ∧
+      (∀ c o, Mem.perm m₁ c o .Max .Nonempty → ¬ Mem.Within P c o →
+        ZMap.get o (PMap.get c m₁'.mem_contents) = ZMap.get o (PMap.get c m₁.mem_contents)) ∧
+      ∀ b lo hi d, P b lo hi d → .bytes .update b lo hi ∈ L → valid_block m b → lo < hi →
+        ∃ y, getN (hi - lo).toNat lo (PMap.get b m₁.mem_contents) =
+            inj_bytes (encode_int (hi - lo).toNat y) ∧
+          getN (hi - lo).toNat lo (PMap.get b m₁'.mem_contents) =
+            inj_bytes (encode_int (hi - lo).toNat (y + d)) := by
+  have near : Near (fun _ _ => True) P m m' :=
+    { next := hn
+      byte := fun c o _ => by rw [ha]
+      block := fun c _ => ha c
+      contents := fun c o _ _ hw => ho c o hw
+      moved := fun b lo hi d hp => by
+        obtain ⟨h0, x, hx, hbx⟩ := hb b lo hi d hp
+        exact ⟨h0, fun o _ _ => by rw [ha], x, hx, (hx.put (fun o _ _ => by rw [ha]) hbx).holds⟩ }
+  obtain ⟨m₁', h', n₁⟩ := After.near hc h near (fun _ _ _ => trivial) hP
+  refine ⟨m₁', h', n₁.next, fun c => n₁.block c trivial, fun c o hp hw => n₁.contents c o hp trivial hw, ?_⟩
+  intro b lo hi d hp hu hv hlt
+  obtain ⟨-, -, x, y, hx, hy⟩ := After.updated hc h hu (hP _ _ _ _ hp) hv hlt
+  have hv' : valid_block m' b := by unfold valid_block; rw [hn]; exact hv
+  obtain ⟨-, -, x', y', -, hy'⟩ := After.updated hc h' hu (hP _ _ _ _ hp) hv' hlt
+  exact ⟨y, hy.bytes, n₁.bytes hp hy hy'⟩
+
 end LCC.Cparser.CSemantics.Objects

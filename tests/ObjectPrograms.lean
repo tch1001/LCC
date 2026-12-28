@@ -33,6 +33,8 @@ def main : List String → IO UInt32
             if Temp.validate p t.result.program then "accepted"
             else if Temp.validate p t.result.program {} true then "late"
             else "refused"
+      -- The result of the check is known before the run; a run that is stopped leaves it here.
+      IO.FS.writeFile (output ++ ".check") check
       let value ← match Temp.runLinked model 1000000000 p with
         | none => pure "none"
         | some (r, t) => do

@@ -25,6 +25,7 @@ open Driver.FrontendHook
 #print axioms runFun_local
 #print axioms callWith_local
 #print axioms After.shifted
+#print axioms After.moved
 #print axioms Mem.Near.one
 #print axioms Mem.Near.bytes
 #print axioms Mem.Holds.put

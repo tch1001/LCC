@@ -30,7 +30,8 @@ one() {
   fi
   status=0
   timeout 10 "$base/program" > "$base/expected" 2> /dev/null < /dev/null || status=$?
-  result="$(ulimit -v 16000000; timeout "$LIMIT" "$work/object-programs" "$base/program.i" "$base/output" 2> /dev/null)" || result="- timeout"
+  result="$(ulimit -v 16000000; timeout "$LIMIT" "$work/object-programs" "$base/program.i" "$base/output" 2> /dev/null)" ||
+    result="$(cat "$base/output.check" 2> /dev/null || echo -) timeout"
   case "$result" in
     *' none') echo "$name $result no-value" ;;
     *' timeout') echo "$name $result stopped" ;;
