@@ -762,38 +762,13 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) {calm : Calm} (hX' 
 
 Two facts about a typed call and the slots that it only updates. They are
 all that the order proof takes from the typed semantics about updates. On
-this branch the logs have no updates, and both hold for that reason. -/
+this branch the logs have no updates, and both hold for that reason. The
+second one, `call_bumped`, is in `C2CObjectRerun`. -/
 
 /-- A call moves the integers in the slots that it only updates. -/
 theorem call_shifts {calm : Calm} (hX : X.Local calm) (hp : Flat code)
     (hc : callWith X N Λ code n b t vs m = some (v, L₁, Z)) : Shifts m L₁ Z :=
   (local_past (callWith_local hX hp n b t vs) hc).shifts fun _ => Upd.never
-
-/-- The call when the caller has other integers in the slots that the call
-    only updates: the typed run from a memory with these integers gives the
-    same value and log, and leaves the integers moved alike. The cells after
-    it are compared as far as a memory shows them: the permissions, and the
-    contents that can be read. -/
-theorem call_bumped {calm : Calm} (_hX : X.Local calm) (_hp : Flat code) {σ' : Cells} (hu : w ≤ u)
-    (hc : callWith X N Λ code n b t vs u.left = some (v, L₁, Z))
-    (hσ : ∀ c i, valid_block u.left c → Reads Z c i ∨ Sets Z c i → σ c i = view u.left c i)
-    (_hn : ∀ r, Ups u.left Z r → ∃ d, On r σ (bump r d (view u.left)) ∧
-      (d = 0 ∨ Clean (Rd u.left L₁ Z) (Ups u.left Z) r))
-    (C : Carried (view u.left) (view L₁) σ σ' (Rd u.left L₁ Z) (Wr u.left L₁ Z) (Ups u.left Z)) :
-    ∃ (u' : World) (L : Mem), u'.map = u.map ∧ w ≤ u' ∧
-      callWith X N Λ code n b t vs u'.left = some (v, L, Z) ∧
-      (∀ c i, valid_block u'.left c → Touches Z c i → σ c i = view u'.left c i) ∧
-      (∀ c, valid_block u'.left c ↔ valid_block u.left c) ∧ (∀ c, valid_block L c ↔ valid_block L₁ c) ∧
-      ∀ c i, Wr u.left L₁ Z c i → (σ' c i).perm = (view L c i).perm ∧ (σ' c i).all = (view L c i).all ∧
-        ((view L c i).may .Cur .Readable → (σ' c i).val = (view L c i).val) := by
-  refine ⟨u, L₁, rfl, hu, hc, fun c i hv ht => ?_, fun _ => Iff.rfl, fun _ => Iff.rfl, fun c i hw => ?_⟩
-  · rcases ht with ht | ht
-    · exact hσ c i hv (.inl ht)
-    · rcases writes_cases ht with ht | ⟨r, hr, _⟩
-      · exact hσ c i hv (.inr ht)
-      · exact absurd hr Upd.never
-  · rw [C.same c i hw fun ⟨r, hr, _⟩ => Upd.never hr.2]
-    exact ⟨rfl, rfl, fun _ => rfl⟩
 
 end
 

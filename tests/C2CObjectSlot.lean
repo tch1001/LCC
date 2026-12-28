@@ -140,3 +140,5 @@ open LCC.Cfrontend.C2CProof.Objects in
 #print axioms On.of_ints
 open LCC.Cfrontend.C2CProof.Objects in
 #print axioms call_rerun
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms call_reruns

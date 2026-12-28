@@ -4,7 +4,7 @@
   any evaluation order, reaches the related value in a memory that is
   related to the typed one.
 -/
-import LCC.Cfrontend.C2CObjectMove
+import LCC.Cfrontend.C2CObjectRerun
 import LCC.Cfrontend.C2CObjectDen
 import LCC.Cfrontend.C2CObjectResult
 import LCC.Cparser.ObjectBuiltin

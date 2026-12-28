@@ -10,8 +10,10 @@
   world of the caller with the integers copied to the other side is again
   a world.
 
-  On this branch the logs have no updates, `call_bumped` holds for that
-  reason, and nothing uses this file yet.
+  On this branch the logs have no updates. Then the other memory has the
+  same cells, and `Reruns` follows from the locality of the typed semantics
+  (`call_reruns`). `call_bumped` is `call_rerun` with it. With updates in
+  the logs only `call_reruns` needs a new proof.
 -/
 import LCC.Cfrontend.C2CObjectMove
 
@@ -113,7 +115,9 @@ theorem On.of_ints {r : Slot} {σ τ : Cells} {x d : Int}
     other integers in slots that the log `Z` updates, and by another integer
     only where the log does nothing else with the slot, the computation gives
     the same value and log, and its memory differs from `L₁` by the same
-    amounts in these slots, and nowhere else at a byte that exists. -/
+    amounts in these slots, and nowhere else. The contents are compared at
+    the bytes that exist after the run: the typed semantics says nothing
+    about the others. -/
 def Reruns (c : Mem → Option (Val × Mem × Log)) (m L₁ : Mem) (v : Val) (Z : Log) : Prop :=
   ∀ (amt : Slot → Int) (U : Mem), (∀ r, Ups m Z r → amt r = 0 ∨ Only Z r) →
     U.nextblock = m.nextblock → U.mem_access = m.mem_access →
@@ -121,7 +125,8 @@ def Reruns (c : Mem → Option (Val × Mem × Log)) (m L₁ : Mem) (v : Val) (Z 
     (∀ b o, ¬ covers (Ups m Z) b o → view U b o = view m b o) →
     ∃ L, c U = some (v, L, Z) ∧ L.nextblock = L₁.nextblock ∧
       (∀ b, PMap.get b L.mem_access = PMap.get b L₁.mem_access) ∧
-      (∀ r, Ups m Z r → On r (view L) (bump r (amt r) (view L₁))) ∧
+      (∀ r, Ups m Z r → ∀ b o, r.has b o → Mem.perm L₁ b o .Max .Nonempty →
+        contents L b o = (bump r (amt r) (view L₁) b o).val) ∧
       ∀ b o, ¬ covers (Ups m Z) b o → Mem.perm L₁ b o .Max .Nonempty → contents L b o = contents L₁ b o
 
 section
@@ -235,23 +240,76 @@ theorem call_rerun {σ' : Cells} (hu : w ≤ u)
         · exact .inr ht
         · exact absurd ⟨r, ⟨hx.1 ▸ validU.mp hv, hr⟩, hx⟩ hcov
   · intro c i hw
-    by_cases hcov : covers (Ups u.left Z) c i
-    · obtain ⟨r, hr, hx⟩ := hcov
-      rw [C.moved r (amt r) hr (hamt r hr).1 (hamt r hr).2 c i hx, ← hLs r hr c i hx]
-      exact ⟨rfl, rfl, fun _ => rfl⟩
-    · rw [C.same c i hw hcov]
-      refine ⟨?_, ?_, fun hp => ?_⟩
+    have same : (view L₁ c i).perm = (view L c i).perm ∧ (view L₁ c i).all = (view L c i).all := by
+      constructor
       · change PMap.get c L₁.mem_access i = PMap.get c L.mem_access i
         rw [hLa c]
       · change (if i = -margin then PMap.get c L₁.mem_access else fun _ _ => none) =
           (if i = -margin then PMap.get c L.mem_access else fun _ _ => none)
         rw [hLa c]
-      · have hp' : Mem.perm L₁ c i .Cur .Readable := by
-          change Mem.perm_order' (PMap.get c L.mem_access i .Cur) .Readable at hp
-          rw [hLa c] at hp
-          exact hp
-        exact (hLo c i hcov
-          (Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ hp' (by constructor)))).symm
+    have alive : (view L c i).may .Cur .Readable → Mem.perm L₁ c i .Max .Nonempty := fun hp => by
+      have hp' : Mem.perm L₁ c i .Cur .Readable := by
+        change Mem.perm_order' (PMap.get c L.mem_access i .Cur) .Readable at hp
+        rw [hLa c] at hp
+        exact hp
+      exact Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ hp' (by constructor))
+    by_cases hcov : covers (Ups u.left Z) c i
+    · obtain ⟨r, hr, hx⟩ := hcov
+      rw [C.moved r (amt r) hr (hamt r hr).1 (hamt r hr).2 c i hx]
+      have hb := bump_perm r (amt r) (view L₁) c i
+      exact ⟨hb.1.trans same.1, hb.2.trans same.2, fun hp => (hLs r hr c i hx (alive hp)).symm⟩
+    · rw [C.same c i hw hcov]
+      exact ⟨same.1, same.2, fun hp => (hLo c i hcov (alive hp)).symm⟩
+
+/-- `Reruns` on this branch, where the logs have no updates: the other
+    memory has the same cells, and the typed semantics is local. -/
+theorem call_reruns {calm : Calm} {m : Mem} (hX : X.Local calm) (hp : Flat code)
+    (hc : callWith X N Λ code n b t vs m = some (v, L₁, Z)) :
+    Reruns (callWith X N Λ code n b t vs) m L₁ v Z := by
+  intro amt U _ hUn hUa _ hUo
+  have same : ∀ c i, view U c i = view m c i := fun c i => hUo c i fun ⟨_, hr, _⟩ => Upd.never hr.2
+  have hl : Cparser.CSemantics.Objects.Local (callWith X N Λ code n b t vs) calm :=
+    callWith_local hX hp n b t vs
+  have agree : Mem.Agree (Touches Z) m U :=
+    ⟨hUn, fun c o _ => by rw [hUa], fun c _ => by rw [hUa], fun c o _ _ => congrArg Cell.val (same c o)⟩
+  obtain ⟨L, hL, ha⟩ := hl.fresh hc agree fun _ _ h => h
+  have p₁ : Past m L₁ Z := local_past hl hc
+  have p₂ : Past U L Z := local_past hl hL
+  have validU : ∀ {c}, valid_block m c → valid_block U c := by
+    intro c hc; unfold Mem.valid_block; rw [hUn]; exact hc
+  have cell : ∀ c o, valid_block m c → ¬ Writes Z c o → view L c o = view L₁ c o := fun c o hv hw =>
+    (p₂.same c o (validU hv) hw).trans ((same c o).trans (p₁.same c o hv hw).symm)
+  refine ⟨L, hL, ha.next, fun c => ?_, fun r hr => absurd hr.2 Upd.never, fun c o _ hperm => ?_⟩
+  · funext o
+    by_cases hv : valid_block m c
+    · by_cases hw : Writes Z c o
+      · exact ha.byte c o (.inl (.inr hw))
+      · exact congrArg Cell.perm (cell c o hv hw)
+    · exact ha.byte c o (.inr hv)
+  · by_cases hv : valid_block m c
+    · by_cases hw : Writes Z c o
+      · exact ha.contents c o hperm (.inl (.inr hw))
+      · exact congrArg Cell.val (cell c o hv hw)
+    · exact ha.contents c o hperm (.inr hv)
+
+/-- The call when the caller has other integers in the slots that the call
+    only updates: the typed run from a memory with these integers gives the
+    same value and log, and leaves the integers moved alike. The cells after
+    it are compared as far as a memory shows them: the permissions, and the
+    contents that can be read. -/
+theorem call_bumped {calm : Calm} (hX : X.Local calm) (hp : Flat code) {σ' : Cells} (hu : w ≤ u)
+    (hc : callWith X N Λ code n b t vs u.left = some (v, L₁, Z))
+    (hσ : ∀ c i, valid_block u.left c → Reads Z c i ∨ Sets Z c i → σ c i = view u.left c i)
+    (hn : ∀ r, Ups u.left Z r → ∃ d, On r σ (bump r d (view u.left)) ∧
+      (d = 0 ∨ Clean (Rd u.left L₁ Z) (Ups u.left Z) r))
+    (C : Carried (view u.left) (view L₁) σ σ' (Rd u.left L₁ Z) (Wr u.left L₁ Z) (Ups u.left Z)) :
+    ∃ (u' : World) (L : Mem), u'.map = u.map ∧ w ≤ u' ∧
+      callWith X N Λ code n b t vs u'.left = some (v, L, Z) ∧
+      (∀ c i, valid_block u'.left c → Touches Z c i → σ c i = view u'.left c i) ∧
+      (∀ c, valid_block u'.left c ↔ valid_block u.left c) ∧ (∀ c, valid_block L c ↔ valid_block L₁ c) ∧
+      ∀ c i, Wr u.left L₁ Z c i → (σ' c i).perm = (view L c i).perm ∧ (σ' c i).all = (view L c i).all ∧
+        ((view L c i).may .Cur .Readable → (σ' c i).val = (view L c i).val) :=
+  call_rerun hu (call_reruns hX hp hc) hσ hn C
 
 end
 
