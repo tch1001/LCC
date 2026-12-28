@@ -149,15 +149,21 @@ Lane typed changed its semantics (`round3/typed` 45fd79e): in a statement `x++;`
 variable of type `int` or `long` the read and the write are one *update*, and two updates of one variable in
 unsequenced calls do not clash. So `f() + g()` has a value when both only count in a global. Of `tests/c`
 this reaches 37; 60 and 69 stay without a value for other reasons (typed's board entry of 24 December, 16:30).
-The Cabs side is done on the local branch `round3/elab-count` (tip 20686eb, which
-has `round3/typed` 45fd79e merged): `designates`, `counts`, `discard` in `ElabObjectSemantics.lean`,
+The Cabs side is done on the local branch `round3/elab-count` (tip 9280778, which
+has `round3/typed` ebdb9c4 merged): `designates`, `counts`, `discard` in `ElabObjectSemantics.lean`,
 `TypedExpr.counts` in `ElabObjectExprProof.lean` (the elaborated expression counts exactly when the source
 expression does), and `validate_behave`, `validate_iff` build unchanged. Seven tests in
 `tests/ElabObjectProof.lean` there (`count-twice.c` 23, …, four without a value).
-It is **not** on `round3/elab`: with 45fd79e the module `LCC/Cfrontend/C2CObjectReach.lean` of lane c2c does
+On 29 December typed changed `discard` once more (9ff3ce9): the read and the write become one update only if
+the variable had the bytes of an integer before the statement (`solid`). Commit 9280778 of the count branch has
+the same test in the Cabs-side `discard` and in `Mode.discard` (`ObjectMode.lean`); no proof needed a change.
+Checked there: `lake build LCC.Cparser.ElabObjectComplete` (106 jobs, status 0) and
+`tests/ElabObjectProof.lean` (status 0, the seven count tests as before). The root was not built on that branch
+this time.
+It is **not** on `round3/elab`: with 45fd79e and later the module `LCC/Cfrontend/C2CObjectReach.lean` of lane c2c does
 not build (its order proof must allow two updates of one cell), and with it nothing from the text to the Asm.
-On the count branch the root build fails in that module only; the modules that import it are not built. When lane c2c has taken
-45fd79e: `git merge round3/c2c round3/elab-count` here, build the root, run the tests.
+On the count branch at 20686eb the root build failed in that module only; the modules that import it were not built. When lane c2c has taken
+typed's updates: `git merge round3/c2c round3/elab-count` here, build the root, run the tests.
 
 ## Refusals by class
 
@@ -288,9 +294,33 @@ system headers, so the declarations that reach the compiler differ from those gc
   for the named form and for `__VA_ARGS__` in all of them; the preprocessor accepts 88, all equal to gcc, and
   refuses 212 (85 of them are errors for gcc too).
 
+## Checks run on 29 December
+
+At the tip after the merge of `round3/machine` 6f2f63a (d53649b):
+
+- `lake build LCC`: 3035 jobs, status 0. `tools/check-proof-boundary.sh --scan-only` passes (157 local modules).
+- `lake env lean tests/integration/TextCorpus.lean`: status 0; 39 lines of `#print axioms`, each
+  `[propext, Classical.choice, Quot.sound]`.
+- `tests/integration/check-text.sh` with the tool compiled at this commit: 24 images (12 texts, PIE and no-PIE)
+  are accepted and agree with their native runs; the image of another text is refused. Status 0.
+
+Before that merge, which changed `Loader.lean` only (at 25ba38a or the commits just before it):
+
+- `tests/ElabObjectProof.lean`, `tests/ElabObjectResults.lean`, `tests/integration/ObjectInput.lean`,
+  `tests/integration/ObjectString.lean`, `tests/Preprocess.lean`, `tests/PreprocessMacros.lean`,
+  `tests/PreprocessGcc.lean`: status 0. `tests/preprocess-checked.sh`: status 0.
+- `tests/elab-objects.sh 100 11`: 73 of the 84 programs inside the fragment, 100 random units agree with gcc in
+  each of the two modes.
+- `tests/elab-csmith.sh 900 919` (Csmith with `--no-bitfields`): 19 equal to gcc, 1 does not end, status 0.
+- `tests/preprocess-named.py 300 1`: 88 texts equal to gcc, 212 refused (85 of them by gcc too), none wrong.
+
+Nothing is failing on `round3/elab`. Not run today: the long coverage of GCC torture with values (the numbers
+under "Values of the accepted texts" are of 24 December), and machine's own tests.
+
 ## Next step
 
-Merge `round3/c2c` once it builds with typed's updates, then `round3/elab-count`, and count the values again
+Merge `round3/c2c` once it builds with typed's updates, then `round3/elab-count` (9280778, which already has
+typed ebdb9c4), and count the values again
 (37 should get one where two calls count in one variable). For the exit status at the level of the machine, ask
 lane machine for an `Exited` case in `Starts` (see `Answers.until`).
 
