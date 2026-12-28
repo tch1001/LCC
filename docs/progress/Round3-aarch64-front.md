@@ -318,6 +318,14 @@ integration lane, and not changed here.
   declarators has been recognized ...`). The first line, with the position,
   is the same. 195 of the 225 refused programs with other messages.
 
+One difference is in what is accepted (found with `-fall` on the same
+programs, GCC's `pr70602.c`): with `-fpacked-structs`, a bit field in a
+packed structure is refused by CompCert (`bit fields in packed structs are
+not supported`, `cparser/PackedStructs.ml`) and compiled by LCC without a
+message, as an ordinary bit field. The Lean port of the pass returns the
+field unchanged where the OCaml code reports its three errors. Shared code
+again, the same in `lcc` for x86-64; on the board for the integration lane.
+
 `Val.sign_ext` and `zero_ext` with a width of 0 or less give 0 in LCC. So they
 do in CompCert 3.17: `Zsign_ext` in `lib/Zbits.v` ends in
 `if Z.odd x && zlt 0 n then -1 else 0`. An earlier version of this note said
@@ -426,6 +434,12 @@ All of them compile C or RTL programs and run or compare the results.
   `Builtins0.v` have special cases; a fifth of them call an inline function
   with constant arguments. They go through the two comparisons, of the
   assembly and of the intermediate programs.
+* `tests/aarch64-corpus.sh FILE.c ...`: the measures of the coverage table
+  at the end for any set of files: the comparison above for both systems,
+  the theorem of `ExpandedCompiler` that covers each program, and the raw
+  text with the library `more.h` in front through
+  `tests/aarch64-executable.sh`, whose files run in the emulator against a
+  native build by gcc with wrapping signed arithmetic.
 * `tests/aarch64-dumps.sh linux|macos`: the intermediate programs against
   upstream on the same files: the 15 files that `-dparse -dc -dclight
   -dcminor -drtl -dltl -dmach` write for a program.
@@ -478,6 +492,8 @@ The other rows are the first agent's:
 | instruction selection, 300 generated files (12000 functions, 3500 calls of the 25 builtin functions with a semantics) | assembly identical, also with `-O0`, `-Os`, `-Obranchless` and 4 other sets of options; all 15 files of the intermediate programs identical | assembly and intermediate programs identical |
 | intermediate programs, the same 301 files | RTL, LTL, Mach: all files of the 297 accepted programs identical. Front end: 209 programs agree up to line breaks, 85 also differ by the two known defects of the shared printers (81 names of structures, 7 cases of a `switch`), 3 by upstream's single-precision initializers, none otherwise | the same numbers |
 | GCC's `gcc.c-torture/execute`, 1679 files (GCC at 9bf2a58, January 2026), run on 2026-12-29 | 839 accepted by both: assembly identical for all. 839 rejected by both, 225 of them with other messages. 1 accepted by upstream only (a byte that is not UTF-8) | 838 accepted by both: 837 identical, 1 corrected prologue. 840 rejected by both, 225 with other messages. The same 1 |
+| the same files, intermediate programs | RTL, LTL, Mach identical for all 839; the front-end files agree up to line breaks for 754, 83 also differ by the two known defects of the shared printers, 2 by upstream's single-precision initializers | the same for the 838 (753, 83, 2) |
+| the same files with `-fall`, and with `-fall -O0` and `-fall -Os` | 960 accepted by both each time: assembly identical for all. 1 more accepted by LCC only (a bit field in a packed structure) | run not finished at this commit |
 | Csmith, 440 programs for Linux, 400 for macOS | all identical | 93 identical, 307 with the corrected prologue |
 | Csmith, intermediate programs, seeds 1 to 200 (`DUMPS=1`) | all 15 files of each program identical | the same |
 | emulator, 91 programs | all agree with a reference | all agree with a reference |
@@ -501,6 +517,7 @@ program. Counted again on 2026-12-24, after lane aarch64-back's last builtins:
 | tests/c, 84 | 70 | 10 | 4, `__builtin_va_start` |
 | CompCert's test/c, compression, raytracer, spass, 101 | 24 | 77 | 0 |
 | CompCert's test/regression and tests/aarch64-upstream/c, 116 | 77 | 28 | 4, `__builtin_va_start`; 7 need options that the test program does not take |
+| GCC's `gcc.c-torture/execute`, the 839 of 1679 files that compile (2026-12-29) | 786 | 18 | 35, `__builtin_va_start` |
 
 A unit without `main` has no bound, which is most of SPASS. No builtin without
 a semantics is left in these programs but `va_start`; the earlier version of
@@ -517,7 +534,14 @@ ran in the emulator, with the C library of the tests and the proved `malloc`:
 | CompCert's test/c and test/regression | 69 of 105 | 68 agree with CompCert for x86-64; `NaNs` prints the sign of default NaNs, in which the processors differ |
 | c-testsuite, 220 programs | 187 | all agree with gcc |
 | GCC's `gcc.c-torture/execute`, 1702 files | 736 | 727 agree with gcc, 1 with CompCert; 7 are undefined in C and do what CompCert for x86-64 does; `980709-1` needs a better `pow` than that of the test library |
+| the same on 2026-12-29 with `tests/aarch64-corpus.sh`: 1679 files (GCC at 9bf2a58), 1671 with a `main`, after lane elab's extensions of 24 December | 754: 739 with a static stack bound, 15 for any stack | 751 agree with gcc, built with wrapping signed arithmetic as CompCert defines it (six programs test this), 1 with CompCert; `pr34099-2` reads variables without a value; `980709-1` as above |
 | Csmith, seeds 200-259 and 300-499 without 37 that do not end within a second or two | 223 of 223 | all agree with gcc |
+
+The 916 refusals of the torture programs: 526 that the compiler's front end
+does not accept either (GCC's builtins and extensions), 210 by the grammar of
+the source semantics, 134 by the check of Elab, 30 by the preprocessor's, 6
+by C2C's, 4 by the C-to-C passes', and 6 that call a function for which the
+test library has no code. One file has a byte that is not UTF-8.
 
 With stacks of 4 and 64 KB no program without a static bound differs from the
 theorem: it gives the same result, or the beginning of the output and a fault.
