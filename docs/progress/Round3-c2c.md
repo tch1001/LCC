@@ -434,7 +434,8 @@ variable arguments, and packed structures.
 LCC and GCC. The script names the programs that are refused and the seven that it leaves out because their
 evaluation takes too long.
 
-Open, in the order in which they seem useful:
+Open when the first agent of this lane stopped (the section of 2026-12-29 below has the state now), in the
+order in which they seemed useful:
 
 1. Two calls in one expression that count in the same global (`tests/c` 37, 60, 69). The result is unique in CompCert C
    because additions commute. The log of the typed semantics would need such updates as a third kind of
@@ -443,3 +444,188 @@ Open, in the order in which they seem useful:
    `__builtin_sel`: cases of the conversion check.
 3. Volatile globals, whose reads and writes are events with values from outside, and definitions with
    variable arguments: they need a typed semantics first.
+
+## 2026-12-29 · Two operands that update the same integer (second agent of the lane; tips 0cedd75, 4bcc9bf, 5015943, fc0bed9)
+
+**Central limit, as before.** Every theorem of this lane has the premise that the typed program has a
+result (`value … = some …` for an expression, a typed run for a unit). A typed result exists only if
+operands without an order have logs without a conflict. Nothing here proves anything about a program
+without a typed result.
+
+**State in one paragraph.** The order proof (typed value ⇒ every evaluation order of `Csem` reaches this
+value) now has *slots*: ranges of bytes that hold an integer and that two operands may both update,
+as in `f() + g()` where both functions do `count++;`. The proof is complete on this branch up to two
+facts about typed calls, `call_shifts` (`LCC/Cfrontend/C2CObjectMove.lean:769`) and `call_reruns`
+(`LCC/Cfrontend/C2CObjectRerun.lean:266`). On this branch (typed e0ab996) the logs have no update entries,
+so the set of slots is empty, both facts hold for that reason (`Upd.never`, `C2CObjectUpdate.lean:36`), and
+**the theorems about programs say exactly what they said before**: no statement of `C2CObjectStmt.lean`
+and later, and none in `LCC/Driver/Integration`, has changed. `tests/c` 37 is not covered yet. Root
+build: 3033 jobs.
+
+**This branch does not build with typed 45fd79e or bc2a7d8, and I did not merge them.** Reasons and the
+way out are under "What is missing" below.
+
+### What is proved (semantic proofs, no validation, no test)
+
+1. `LCC/Cfrontend/C2CObjectCells.lean`, `C2CObjectSlot.lean` (0cedd75). `Slot` is a block, an offset and a length.
+   `bump r d σ` moves the integer in the slot by `d` (cells that hold no integer bytes stay as they
+   are). `bump_add`: two moves are one, so they commute. `Apart X W R Y V Q T U`: neither side modifies
+   a byte that the other touches, *except* in slots that both update as a whole (`Compat`), and not
+   both emit events. `Fact`, `Near`, `Carried`, `Joins` say how an evaluation acts on cells that differ
+   from the described ones by moves of its slots. `Joins.unseq` (`C2CObjectSlot.lean:575`): two evaluations
+   in sequence whose descriptions are apart are also the unordered pair.
+2. `C2CObjectExpr.lean`, `C2CObjectContext.lean`, `C2CObjectOrder.lean` (0cedd75). `Den` (what an expression
+   denotes on cells) carries the slots it updates. `Den.context` (`C2CObjectContext.lean:160`) and
+   `Den.runs` (`C2CObjectOrder.lean:634`): every reduction sequence of `Csem`, in any order, reaches the
+   value and the cells of the description. This is the theorem that gives all evaluation orders;
+   its premises are a site that is `Local` (calls depend only on what they touch, up to moves of
+   slots) and an `Arena` (a described call is executed by the program).
+3. `C2CObjectUpdate.lean` (4bcc9bf): the only place that looks into the logs for updates. `Upd Z r` (the
+   log updates the slot as a whole), `Sets Z b o` (another write), `Only Z r`, `apart_touch`, `apart_slots`.
+   Both definitions are irreducible, so no other file depends on how they are defined.
+4. `C2CObjectReach.lean` (4bcc9bf): `Reach.both` (`:279`): two typed evaluations with `apart` logs denote the
+   unordered pair, with the slots of both logs. The second operand may not know the blocks that the
+   first one creates (`Unseen`); the proof of that is `unseen_of` (`C2CObjectMove.lean:216`), which gives
+   the other side of the simulation the integers of the shared slots (`cover`, `C2CObjectPoke.lean`).
+5. `C2CObjectValue.lean` (4bcc9bf): the site of a full expression (`site`, `:115`). A call has a typed run
+   from a memory; the caller's cells agree with it on what the run reads or writes otherwise, and
+   in a slot that the run only updates the caller may have the integer moved by any amount.
+   `site_local` (`:129`), `site_serves` (`:183`), `site_arena` (`:278`) and `expr_runs` (`:318`) are proved for
+   this site. `Carried.exists` and `Carried.rebase` (`C2CObjectSlot.lean:244`, `:276`) give the cells after
+   the call for every such caller.
+
+6. `C2CObjectRerun.lean` (5015943, fc0bed9): the call when the caller has other integers in the slots that
+   the call only updates. `shiftAll` (`:28`) is the memory with these integers (`shiftAll_on`, `:52`).
+   `Reruns` (`:121`) is the one fact about the typed run that is needed: from that memory the call gives
+   the same value and log, and its memory differs from the old result by the same amounts in these
+   slots and nowhere else at a byte that exists. `call_rerun` (`:139`) derives from `Reruns` all that
+   `site_arena` uses: it builds the world of the caller with the integers on both sides (`cover` for the
+   other side, the injection by `Renaming.inject`). `call_bumped` (`:300`) is `call_rerun` with
+   `call_reruns` (`:266`), which proves `Reruns` on this branch from the locality of the typed
+   semantics. So `Reruns` is not an empty condition: it holds where there are no updates.
+   `On.of_bytes`, `On.of_ints` (`:82`, `:102`) turn typed's statements about the bytes of a range before
+   and after an update into moved slots.
+
+Premises of `expr_runs`, in words: the context of the typed run is related to the program's
+(`Active`), the unit's functions fulfil `Calls` (induction hypothesis for the calls), the converted
+expression is the result of C2C on the typed one, and **the typed evaluation of the expression has
+a value**. Conclusion: every execution of the converted expression in `Csem` reaches a state with
+the related value and a related memory, after the events of the typed log.
+
+### What is missing for typed's updates, exactly
+
+Typed 45fd79e adds `.update` entries to the logs, and `apart` lets two operands update the same
+range. Typed bc2a7d8 (pushed 2026-12-29 00:55) adds what the order proof needs from the semantics:
+`After.updated` (a range that a log only updates is an integer before and a stored integer after)
+and `After.near` (a run from a memory where such integers are moved gives the same value and log,
+and leaves them moved alike). Three steps remain in this lane:
+
+1. `C2CObjectUpdate.lean`: `Upd Z r := .bytes .update r.b r.lo (r.lo + r.n) ∈ Z`, `Sets` := a write that
+   is not an update; then `writes_cases`, `Upd.writes`, `Sets.span`, the `append`/`settle` lemmas, `Upd.list`,
+   `apart_touch`, `apart_slots` from `Access.clash` (typed's `apart_writes`, `apart_free`). `Upd.never` goes.
+2. `call_shifts` from `After.updated` (with `Counted.adds` of typed's `ObjectUpdate.lean` and `On.of_ints`).
+3. `call_reruns`, that is `Reruns` for a call, from `After.near`: `Reruns` gives the memory with the
+   caller's integers; make typed's `Near F P` for it with `F` everything and `P` the slots with their
+   amounts, and turn the bytes after both runs into `On` with `On.of_ints`. The rest of the old step 3
+   (the world for the run, the cells after it) is done in `call_rerun` and does not change.
+
+**Blocker found by typed, confirmed here.** Facts 2 and 3 are false for bc2a7d8 as stated: a `long`
+whose eight bytes are fragments of one `Vlong` can be loaded, so `g++;` runs and logs an update, but
+`bump` sees no integer bytes there. Restricting the facts to ranges that hold bytes is not enough:
+of two calls that update such a range, the first would see an ordinary write and the second a
+slot, and `Apart` fails although the value is the same in both orders. Typed's remedy (c) (no
+update entry when the bytes before are not integer bytes; this only removes values) makes both
+facts true. It is planned in lane typed after this session. I also need from typed: the bytes of
+an updated range before the run are `inj_bytes bs`.
+
+I did **not** turn the two facts into premises of the theorems. With bc2a7d8 a premise about all
+memories would be false, and the theorems would hold for no reason.
+
+So the answer to "does c2c build with typed's tip": **no**. c2c 4bcc9bf builds with typed e0ab996.
+After typed's (c): steps 1 to 3, estimated 2 to 3 hours, then `git merge round3/typed`.
+
+### Counterexamples that stay (no typed value, rightly or by the method)
+
+- `tests/c/69`: `(mark(0) && mark(9)) + (mark(4) || mark(8))` has two behaviours in CompCert C (typed
+  ran `ccomp -interp -all`). No value in any design.
+- `f() - f()` with `return ++g;`: each operand has another value in the other order. No value.
+- `tests/c/60`: `memo_fib(n - 1) + memo_fib(n - 2)`: the second call reads what the first one writes.
+  All orders agree, but no kind of access shows it. Stays without a typed value.
+- Only `tests/c/37` of the three is reached by updates.
+
+### Commands and results (2026-12-29)
+
+| Command | Result |
+|---|---|
+| `lean-job lake build LCC` | Build completed successfully (3033 jobs) |
+| `lean-job lake env lean tests/C2CObjectSlot.lean` | no error; 30 `#print axioms`, all within `propext`, `Classical.choice`, `Quot.sound` |
+| `LEAN_JOB=lean-job tests/integration/check-wide.sh` (at 4bcc9bf, 01:09) | exit 0: 55 programs with a typed result, each agrees with the native run of LCC (and of GCC where GCC compiles the flags); the 22 refused ones are exactly the list in the script; 7 not run (slow) |
+| `RESULTS=<output of check-wide> LEAN_JOB=lean-job tests/integration/coverage.sh` | exit 0; the table at the end |
+
+### What failed or was not done
+
+- Goal 1 (37 in every order) is not reached: see the blocker.
+- Goal 2: nothing proved. One finding: the index into a wide string literal (`20010325-1`) is not a
+  gap of the conversion check alone. The typed semantics has no object for a wide literal (`literals`
+  and `bytes` in `LCC/Cparser/ObjectProgram.lean` know `CStr` only), so such a program has no typed result
+  either. On this side one line is missing (`tableOf.literal` in `C2CObjectProgram.lean` for `CWStr`, from
+  `st.wstringTable`); the proofs take the table as given. Volatile members of unions,
+  `__builtin_memcpy_aligned` and `__builtin_sel` were not started.
+- Goal 3 (volatile globals, definitions with variable arguments; typed expects these to end as "no
+  single value in CompCert C") was not started.
+- Goal 4: the record per program is the table at the end. No program of `tests/c` is accepted by a run
+  alone any more: the two that `compileWideExpanded` accepts and the static check refuses (08, 28,
+  recursion) also pass `compileCodeRaw`, which needs no run and gives "the result, or out of stack".
+  The static route itself was not extended: 08, 28, 60 and 37 recurse, so they have no static bound
+  on the stack; 67 uses `clz`, `ctz` and `bswap`, which have no semantics in CompCert's Asm.
+
+### Next steps
+
+1. After typed's (c): steps 1 to 3 above, merge, then tests in `tests/` that 37 has its one result in
+   every order and that `f() - f()` and 69 have none.
+2. The conversion gaps of goal 2.
+3. A bound on the stack for programs that recurse (08, 28, 60, 37): it needs a bound on the depth, which
+   no static check here can give; a proof per program or a premise are the options.
+
+## Upstream findings
+
+None by the second agent of this lane. (The case of typed's entry of 2026-12-29, a `long` read
+from fragments of a `Vlong`, is CompCert's `decode_val` as designed, not a defect.)
+
+## Coverage of the 84 programs of `tests/c` (from `tests/integration/coverage.sh`)
+
+The script classifies each program by the strongest check of this lane that accepts it, without a
+typed run. The last column is from `tests/integration/check-wide.sh`, which makes the typed run.
+**A typed result is a premise of every theorem counted here**: where the column says "none" or "run not
+made", the theorem applies to the program only under a premise that is not known to hold.
+
+| Class | Theorem | Programs | Typed result found by a run | none | run not made (slow) |
+|---|---|---|---|---|---|
+| `static` | `compileStaticRaw_behaviors` (`ObjectStatic.lean:225`): the expanded Asm program has exactly the typed behaviour, premise a bound on the stack that the check computes | 65 | 51 | 7 (19, 50, 54, 57, 62, 69, 72) | 7 (38, 39, 41, 44, 45, 46, 47) |
+| `heap` | `compileStaticHeap_behaviors` (`ObjectHeap.lean:87`): the same with `malloc` and `free` | 1 (49) | 1 | | |
+| `stack+run` | `compileCodeRaw_behaviors` (`ObjectStatic.lean:239`): the typed behaviour, or the program runs out of stack; `compileWideExpanded_behaviors` (`ObjectWide.lean:243`) also accepts them, with a run of the machine | 2 (08, 28) | 2 | | |
+| `stack` | `compileCodeRaw_behaviors` only | 1 (60) | | 1 | |
+| `heap-stack` | `compileCodeHeap_behaviors` (`ObjectHeap.lean:98`) only | 1 (37) | | 1 | |
+| `run` | `compileWideExpanded_behaviors` alone | 0 | | | |
+| `asm` | `compileWide_behaviors` (`ObjectWide.lean:143`): CompCert's Asm before the expansion | 1 (67) | 1 | | |
+| refused by the typed passes | none | 10 (22, 51, 58, 61, 63, 65, 66, 75, 76, 80) | | | |
+| refused by the conversion check | none | 3 (64, 68, 82) | | | |
+| | | 84 | 55 | 9 | 7 |
+
+In the words of the brief:
+
+- **The strongest end-to-end theorem** (typed program to expanded Asm, for all runs, with the stack
+  bound; `static` and `heap`) covers 66 programs. For 52 of them a typed result is known from a run
+  (and agrees with the native runs of LCC and GCC), for 7 the typed semantics has no result, for 7
+  the typed run was not made.
+- **Accepted only with a run of the machine**: 0. Accepted without the stack bound ("the result, or
+  out of stack"): 4 (08, 28, 60, 37; two of them have a typed result). Up to the Asm before the
+  expansion only: 1 (67).
+- **Refused**: 13. By the typed passes 10: definitions with variable arguments (22, 51, 65, 75, 76),
+  volatile globals (61, 63, 80), a switch without structure (58), packed structures (66). By the
+  conversion check 3: arguments for a function without a prototype (64, no behaviour in CompCert C),
+  `__builtin_memcpy_aligned` and `__builtin_sel` (68, 82).
+- **No typed result** (9, the premise fails): the first store to a bit-field of a new object (19, 54), a
+  function of the library that calls back (50), a float too large for `int` (57), `%p` (62), an
+  address as a number (72), two calls in one expression that update the same global (37, 60, 69).
+  The reasons are those listed in `check-wide.sh`.
