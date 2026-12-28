@@ -527,19 +527,24 @@ range. Typed bc2a7d8 (pushed 2026-12-29 00:55) adds what the order proof needs f
 and `After.near` (a run from a memory where such integers are moved gives the same value and log,
 and leaves them moved alike). Three steps remain in this lane:
 
-1. `C2CObjectUpdate.lean`: `Upd Z r := .bytes .update r.b r.lo (r.lo + r.n) ∈ Z`, `Sets` := a write that
-   is not an update; then `writes_cases`, `Upd.writes`, `Sets.span`, the `append`/`settle` lemmas, `Upd.list`,
-   `apart_touch`, `apart_slots` from `Access.clash` (typed's `apart_writes`, `apart_free`). `Upd.never` goes.
+1. `C2CObjectUpdate.lean`, the definitions (checked on paper against `Access.clash` of typed 9ff3ce9, not
+   built): `Upd Z r := 0 < r.n ∧ .bytes .update r.b r.lo (r.lo + r.n) ∈ Z`; `Sets Z b o :=` an entry of kind
+   `write` or `pending` of block `b` whose range has `o`. Then `writes_cases` (the slot of an update entry
+   `lo … hi` is `⟨b, lo, (hi - lo).toNat⟩`), `Upd.writes`, `Sets.span`, the `append`/`settle` lemmas, `Upd.list` (a
+   `filterMap` over the log), `apart_touch` (two entries with a common byte clash unless both are reads
+   or both are the update of the same range) and `apart_slots` (two updates with a common byte do not
+   clash only if the ranges are equal). `Upd.never` goes; `Only` and its lemmas stay as they are.
 2. `call_shifts`: the last argument of `Shifts.of_bytes`, from `After.updated`. Typed's `Counted` has the
    three parts in this form (`0 ≤ lo`, the same permissions on the range, and with `Counted.before` and
    `Counted.adds` the bytes before and after).
-3. `call_bytes`, that is `RerunsBytes` for a call, from `After.near` (or from a form of typed's
-   `After.shifted` for a set of ranges, which typed is considering; the request with the exact
-   statement is on the board, entry of 01:32): translate `getN` to `bytes` with `getN_bytes`. And in
-   `call_reruns` the second argument of `Reruns.of_bytes`: a slot that the log only updates has the
-   bytes of an integer before the run (typed's `After.updated` with `Counted.before`). The rest of the
-   old step 3 (the memory with the caller's integers, the world for the run, the cells after it) is
-   proved in `call_rerun` and `Reruns.of_bytes` and does not change.
+3. `call_bytes`, that is `RerunsBytes` for a call: typed proved the form I asked for on the board during
+   this session, `After.reruns` (`LCC/Cparser/ObjectUpdate.lean:215` at typed ebdb9c4; I read its statement
+   on typed's board, not the proof, and did not build against it). Instantiate its `P b lo hi d` with
+   the slots of `RerunsBytes` (`b = r.b`, `lo = r.lo`, `hi = r.lo + r.n`, for `0 < r.n`) and translate `getN`
+   to `bytes` with `getN_bytes`. And in `call_reruns` the second argument of `Reruns.of_bytes`: a slot that
+   the log only updates has the bytes of an integer before the run (typed's `After.updated` with
+   `Counted.before`). The rest of the old step 3 (the memory with the caller's integers, the world
+   for the run, the cells after it) is proved in `call_rerun` and `Reruns.of_bytes` and does not change.
 
 **Open point for steps 2 and 3, found by reading typed 9ff3ce9 (not built): entries with an empty range.**
 The order proof describes what an operand touches by bytes (`Reads`, `Writes` at an offset) and derives
@@ -548,7 +553,7 @@ The order proof describes what an operand touches by bytes (`Reads`, `Writes` at
 which is stated with `Access.clash`, and `clash` compares only `lo < hi'` and `lo' < hi`. An entry
 `.bytes k b l l` with `lo < l < hi` (from `span` with size 0, if an object of size 0 can be accessed)
 clashes with the update of `lo … hi` and touches no byte. So the bytewise condition does not give `Free`
-unless such entries cannot occur or do not clash. Asked on the board (entry of 01:55): typed makes
+unless such entries cannot occur or do not clash. Asked on the board (entry of 01:53): typed makes
 `clash` false for an empty range, or proves that logs of runs have none. Otherwise this lane has to
 carry `Free` through the descriptions (`Clean`, `Near`, the site), which is a larger change.
 
@@ -566,7 +571,7 @@ I did **not** turn the two facts into premises of the theorems. With bc2a7d8 a p
 memories would be false, and the theorems would hold for no reason.
 
 So the answer to "does c2c build with typed's tip": **no**. c2c builds with typed e0ab996. The merge
-of typed 9ff3ce9 needs steps 1 to 3 (estimated 2 to 3 hours) and a rebuild of the whole typed tower
+of typed (ebdb9c4 is its tip at 01:56) needs steps 1 to 3 (estimated 2 hours) and a rebuild of the whole typed tower
 (`ObjectSemantics.lean` changed); typed's board also says that lane elab has to mirror the new test
 in `discard` on its side, and c2c's driver files import elab's. I did not start a merge that could
 not be finished and pushed before 02:50.
@@ -586,7 +591,7 @@ not be finished and pushed before 02:50.
 |---|---|
 | `lean-job lake build LCC` | Build completed successfully (3033 jobs) |
 | `lean-job lake env lean tests/C2CObjectSlot.lean` | no error; 33 `#print axioms`, all within `propext`, `Classical.choice`, `Quot.sound` |
-| `LEAN_JOB=lean-job tests/integration/check-wide.sh` (at 4bcc9bf, 01:09) | exit 0: 55 programs with a typed result, each agrees with the native run of LCC (and of GCC where GCC compiles the flags); the 22 refused ones are exactly the list in the script; 7 not run (slow) |
+| `LEAN_JOB=lean-job tests/integration/check-wide.sh` (at 4bcc9bf, 01:09, and again at 71baf50, 01:59, same output) | exit 0: 55 programs with a typed result, each agrees with the native run of LCC (and of GCC where GCC compiles the flags); the 22 refused ones are exactly the list in the script; 7 not run (slow) |
 | `RESULTS=<output of check-wide> LEAN_JOB=lean-job tests/integration/coverage.sh` | exit 0; the table at the end |
 
 ### What failed or was not done
@@ -608,7 +613,8 @@ not be finished and pushed before 02:50.
 
 ### Next steps
 
-1. Merge typed (9ff3ce9 or later) with steps 1 to 3 above, then tests in `tests/` that 37 has its one result in
+1. Settle the open point about empty ranges with typed. Merge typed (ebdb9c4 or later) with steps 1 to
+   3 above, then tests in `tests/` that 37 has its one result in
    every order and that `f() - f()` and 69 have none.
 2. The conversion gaps of goal 2.
 3. A bound on the stack for programs that recurse (08, 28, 60, 37): it needs a bound on the depth, which
