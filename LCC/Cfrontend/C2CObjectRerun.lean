@@ -1,0 +1,258 @@
+/-
+  A call from a memory in which other integers stand in the slots that the
+  call only updates. The order proof needs it where two operands update the
+  same slot: the second one starts from the integer that the first leaves.
+
+  `shiftAll` is that memory. `Reruns` is the one fact about the typed
+  semantics that remains: the run from that memory gives the same value and
+  log, and leaves the integers moved alike. `call_rerun` derives from it
+  what `site_arena` uses about a call (the statement of `call_bumped`): the
+  world of the caller with the integers copied to the other side is again
+  a world.
+
+  On this branch the logs have no updates, `call_bumped` holds for that
+  reason, and nothing uses this file yet.
+-/
+import LCC.Cfrontend.C2CObjectMove
+
+namespace LCC.Cfrontend.C2CProof.Objects
+open Cparser
+open Cparser.CSemantics.Objects hiding Local World Room join events_append
+open Mem (valid_block perm Renaming)
+
+/-! ## The integers of several slots moved -/
+
+/-- The memory with the integer of each slot `r` of `l` moved by `amt r`. -/
+def shiftAll (amt : Slot → Int) : List Slot → Mem → Mem
+  | [], m => m
+  | r :: l, m => shiftAll amt l (shift r (amt r) m)
+
+variable {amt : Slot → Int}
+
+theorem shiftAll_access : ∀ (l : List Slot) (m : Mem), (shiftAll amt l m).mem_access = m.mem_access
+  | [], _ => rfl
+  | r :: l, m => by rw [shiftAll, shiftAll_access l, shift_access]
+
+theorem shiftAll_next : ∀ (l : List Slot) (m : Mem), (shiftAll amt l m).nextblock = m.nextblock
+  | [], _ => rfl
+  | r :: l, m => by rw [shiftAll, shiftAll_next l, shift_next]
+
+/-- Outside of the slots nothing changes. -/
+theorem shiftAll_out {b : Block} {o : Int} : ∀ (l : List Slot) (m : Mem), (∀ r ∈ l, ¬ r.has b o) →
+    view (shiftAll amt l m) b o = view m b o
+  | [], _, _ => rfl
+  | r :: l, m, h => by
+    rw [shiftAll, shiftAll_out l _ fun q hq => h q (List.mem_cons_of_mem _ hq), view_shift,
+      bump_out (h r (List.mem_cons_self ..))]
+
+/-- A slot that is listed once and shares no byte with another one has its
+    integer moved. -/
+theorem shiftAll_on {r : Slot} (l : List Slot) : ∀ (m : Mem), r ∈ l → l.Nodup →
+    (∀ q ∈ l, Meets r q → q = r) → On r (view (shiftAll amt l m)) (bump r (amt r) (view m)) := by
+  induction l with
+  | nil => intro m hr; cases hr
+  | cons q l ih =>
+    intro m hr hd hm
+    rw [shiftAll]
+    by_cases e : r = q
+    · subst e
+      have hn : r ∉ l := (List.nodup_cons.mp hd).1
+      intro b o hb
+      have out : ∀ q ∈ l, ¬ q.has b o := fun q hq hq' => by
+        have e : q = r := hm q (List.mem_cons_of_mem _ hq) ⟨b, o, hb, hq'⟩
+        exact hn (e ▸ hq)
+      rw [shiftAll_out l _ out, view_shift]
+    · have hr' : r ∈ l := (List.mem_cons.mp hr).resolve_left e
+      have h := ih (shift q (amt q) m) hr' (List.nodup_cons.mp hd).2 fun q' hq' =>
+        hm q' (List.mem_cons_of_mem _ hq')
+      rw [view_shift] at h
+      have step : On r (bump q (amt q) (view m)) (view m) := fun b o hb =>
+        bump_out (fun hq => e (hm q (List.mem_cons_self ..) ⟨b, o, hb, hq⟩).symm) _ _
+      exact h.trans (step.shift _)
+
+/-! ## Slots from their bytes
+
+The typed semantics states what an update does to a range by the bytes of
+the integers before and after it. These two lemmas give the form of the
+order proof. -/
+
+/-- The integer of a slot after a move, from the bytes on both sides. -/
+theorem On.of_bytes {r : Slot} {σ τ : Cells} {bs : List Byte} {d : Int}
+    (hp : proj_bytes (bytes r.n r.lo (data σ r.b)) = some bs)
+    (ha : ∀ o, r.lo ≤ o → o < r.lo + r.n →
+      (τ r.b o).perm = (σ r.b o).perm ∧ (τ r.b o).all = (σ r.b o).all)
+    (hb : bytes r.n r.lo (data τ r.b) = inj_bytes (encode_int r.n (decode_int bs + d))) :
+    On r τ (bump r d σ) := by
+  rintro b o ⟨rfl, h₁, h₂⟩
+  rw [bump_of hp]
+  have hlen : (inj_bytes (encode_int r.n (decode_int bs + d))).length = r.n := by rw [← hb, bytes_length]
+  apply Cell.ext
+  · show (τ r.b o).val = (put σ r.b r.lo _ r.b o).val
+    unfold put
+    rw [if_pos ⟨rfl, h₁, by rw [hlen]; exact h₂⟩, ← hb]
+    show _ = (bytes r.n r.lo (data τ r.b)).getD (o - r.lo).toNat .Undef
+    rw [bytes_getD _ _ _ _ (by omega)]
+    simp only [data]; congr 2; omega
+  · rw [(put_perm ..).1]; exact (ha o h₁ h₂).1
+  · rw [(put_perm ..).2]; exact (ha o h₁ h₂).2
+
+/-- The same from the two integers. -/
+theorem On.of_ints {r : Slot} {σ τ : Cells} {x d : Int}
+    (hσ : bytes r.n r.lo (data σ r.b) = inj_bytes (encode_int r.n x))
+    (ha : ∀ o, r.lo ≤ o → o < r.lo + r.n →
+      (τ r.b o).perm = (σ r.b o).perm ∧ (τ r.b o).all = (σ r.b o).all)
+    (hτ : bytes r.n r.lo (data τ r.b) = inj_bytes (encode_int r.n (x + d))) : On r τ (bump r d σ) :=
+  On.of_bytes (bs := encode_int r.n x) (by rw [hσ]; exact proj_inj_bytes _) ha (by
+    rw [hτ, encode_int_congr (n := r.n) (x := decode_int (encode_int r.n x) + d) (y := x + d)
+      (by rw [decode_encode_int, Int.emod_add_emod])])
+
+/-! ## The call from the other memory -/
+
+/-- The fact about a typed computation `c` with the run `c m = (v, L₁, Z)`
+    that `call_rerun` takes: from a memory `U` that differs from `m` only by
+    other integers in slots that the log `Z` updates, and by another integer
+    only where the log does nothing else with the slot, the computation gives
+    the same value and log, and its memory differs from `L₁` by the same
+    amounts in these slots, and nowhere else at a byte that exists. -/
+def Reruns (c : Mem → Option (Val × Mem × Log)) (m L₁ : Mem) (v : Val) (Z : Log) : Prop :=
+  ∀ (amt : Slot → Int) (U : Mem), (∀ r, Ups m Z r → amt r = 0 ∨ Only Z r) →
+    U.nextblock = m.nextblock → U.mem_access = m.mem_access →
+    (∀ r, Ups m Z r → On r (view U) (bump r (amt r) (view m))) →
+    (∀ b o, ¬ covers (Ups m Z) b o → view U b o = view m b o) →
+    ∃ L, c U = some (v, L, Z) ∧ L.nextblock = L₁.nextblock ∧
+      (∀ b, PMap.get b L.mem_access = PMap.get b L₁.mem_access) ∧
+      (∀ r, Ups m Z r → On r (view L) (bump r (amt r) (view L₁))) ∧
+      ∀ b o, ¬ covers (Ups m Z) b o → Mem.perm L₁ b o .Max .Nonempty → contents L b o = contents L₁ b o
+
+section
+variable {X : Model} {N : Names} {Λ : Layout} {code : Block → Option Callee} {n : Nat}
+  {w u : World} {σ : Cells} {b : Block} {t : Ctypes.type} {vs : List Val} {v : Val} {L₁ : Mem} {Z : Log}
+
+/-- The statement of `call_bumped` from `Reruns`: the caller has other
+    integers in the slots that the call only updates. The world for the run
+    is the one of the caller with these integers on both sides. -/
+theorem call_rerun {σ' : Cells} (hu : w ≤ u)
+    (hR : Reruns (callWith X N Λ code n b t vs) u.left L₁ v Z)
+    (hσ : ∀ c i, valid_block u.left c → Reads Z c i ∨ Sets Z c i → σ c i = view u.left c i)
+    (hn : ∀ r, Ups u.left Z r → ∃ d, On r σ (bump r d (view u.left)) ∧
+      (d = 0 ∨ Clean (Rd u.left L₁ Z) (Ups u.left Z) r))
+    (C : Carried (view u.left) (view L₁) σ σ' (Rd u.left L₁ Z) (Wr u.left L₁ Z) (Ups u.left Z)) :
+    ∃ (u' : World) (L : Mem), u'.map = u.map ∧ w ≤ u' ∧
+      callWith X N Λ code n b t vs u'.left = some (v, L, Z) ∧
+      (∀ c i, valid_block u'.left c → Touches Z c i → σ c i = view u'.left c i) ∧
+      (∀ c, valid_block u'.left c ↔ valid_block u.left c) ∧ (∀ c, valid_block L c ↔ valid_block L₁ c) ∧
+      ∀ c i, Wr u.left L₁ Z c i → (σ' c i).perm = (view L c i).perm ∧ (σ' c i).all = (view L c i).all ∧
+        ((view L c i).may .Cur .Readable → (σ' c i).val = (view L c i).val) := by
+  classical
+  -- the amount for each slot
+  let amt : Slot → Int := fun r => if h : Ups u.left Z r then Classical.choose (hn r h) else 0
+  have hamt : ∀ r, Ups u.left Z r → On r σ (bump r (amt r) (view u.left)) ∧
+      (amt r = 0 ∨ Clean (Rd u.left L₁ Z) (Ups u.left Z) r) := by
+    intro r hr
+    have := Classical.choose_spec (hn r hr)
+    simp only [amt, dif_pos hr]
+    exact this
+  have clean : ∀ {r}, Ups u.left Z r → amt r ≠ 0 → Clean (Rd u.left L₁ Z) (Ups u.left Z) r :=
+    fun hr h0 => ((hamt _ hr).2).resolve_left h0
+  -- the slots with another integer, each once
+  obtain ⟨l₀, hl₀⟩ := Upd.list Z
+  let l := (l₀.filter fun r => decide (Ups u.left Z r ∧ amt r ≠ 0)).dedup
+  have hl : ∀ r, r ∈ l ↔ Ups u.left Z r ∧ amt r ≠ 0 := by
+    intro r
+    simp only [l, List.mem_dedup, List.mem_filter, decide_eq_true_eq]
+    exact ⟨fun h => h.2, fun h => ⟨hl₀ r h.1.2, h⟩⟩
+  have hnd : l.Nodup := List.nodup_dedup _
+  -- the memory of the caller
+  let U := shiftAll amt l u.left
+  have hUn : U.nextblock = u.left.nextblock := shiftAll_next ..
+  have hUa : U.mem_access = u.left.mem_access := shiftAll_access ..
+  have hUs : ∀ r, Ups u.left Z r → On r (view U) (bump r (amt r) (view u.left)) := by
+    intro r hr
+    by_cases h0 : amt r = 0
+    · rw [h0, bump_zero]
+      intro c i hc
+      exact shiftAll_out l _ fun q hq hq' => by
+        have hq₂ := (hl q).mp hq
+        have e : r = q := (clean hq₂.1 hq₂.2).2 r hr ⟨c, i, hq', hc⟩
+        exact hq₂.2 (e ▸ h0)
+    · exact shiftAll_on l _ ((hl r).mpr ⟨hr, h0⟩) hnd fun q hq hm => (clean hr h0).2 q ((hl q).mp hq).1 hm
+  have hUo : ∀ c i, ¬ covers (Ups u.left Z) c i → view U c i = view u.left c i := fun c i hn =>
+    shiftAll_out l _ fun q hq hq' => hn ⟨q, ((hl q).mp hq).1, hq'⟩
+  obtain ⟨L, hc', hLn, hLa, hLs, hLo⟩ := hR amt U
+    (fun r hr => (hamt r hr).2.imp_right fun hc => Ups.only hc hr.1) hUn hUa hUs hUo
+  -- the world with these integers on both sides
+  have permU : ∀ {c o k p}, Mem.perm U c o k p ↔ Mem.perm u.left c o k p := by
+    intro c o k p; unfold Mem.perm; rw [hUa]
+  have permR : ∀ {c o k p}, Mem.perm (cover u.map U l₀ u.right) c o k p ↔ Mem.perm u.right c o k p := by
+    intro c o k p; unfold Mem.perm; rw [cover_access]
+  have validR : ∀ {c}, valid_block u.right c → valid_block (cover u.map U l₀ u.right) c := by
+    intro c hc; unfold Mem.valid_block; rw [cover_next]; exact hc
+  have validU : ∀ {c}, valid_block U c ↔ valid_block u.left c := by
+    intro c; unfold Mem.valid_block; rw [hUn]
+  have inj : Mem.inject u.map U (cover u.map U l₀ u.right) := u.ren.inject
+    (fun c c' o k p hc h => permR.mpr (by simpa using Mem.perm_inject hc u.inj (permU.mp h)))
+    (fun c c' o hc h => by
+      change memval_inject _ (contents U c o) (contents (cover u.map U l₀ u.right) c' o)
+      by_cases hd : ∃ q ∈ l₀, q.has c o ∧ ∃ bs, proj_bytes (bytes q.n q.lo (contents U q.b)) = some bs
+      · obtain ⟨q, hq, ⟨rfl, h₁, h₂⟩, bs, hbs⟩ := hd
+        rw [cover_at u.ren.inj hc hbs h₁ h₂ l₀ _ hq]
+        obtain ⟨x, hx⟩ := slot_byte hbs h₁ h₂
+        rw [hx]; constructor
+      · have e : contents (cover u.map U l₀ u.right) c' o = contents u.right c' o :=
+          cover_keep l₀ _ (fun q hq δ bs hf hbs h₁ h₂ =>
+            absurd ⟨q, hq, ⟨u.ren.inj hc hf, h₁, h₂⟩, bs, hbs⟩ hd) rfl
+        have e₂ : contents U c o = contents u.left c o := by
+          by_cases hcov : covers (Ups u.left Z) c o
+          · obtain ⟨q, hq, hx⟩ := hcov
+            have hnone : proj_bytes (bytes q.n q.lo (data (view U) q.b)) = none := by
+              cases hbs : proj_bytes (bytes q.n q.lo (data (view U) q.b)) with
+              | none => rfl
+              | some bs => exact absurd ⟨q, hl₀ q hq.2, hx, bs, hbs⟩ hd
+            exact congrArg Cell.val ((hUs q hq).none hnone c o hx)
+          · exact congrArg Cell.val (hUo c o hcov)
+        rw [e, e₂]
+        simpa [contents] using u.inj.mi_inj.mi_memval _ _ _ _ hc (permU.mp h))
+    (fun c hc => u.inj.mi_freeblocks c (mt validU.mpr hc))
+    (fun c c' d h => validR (Mem.valid_block_inject_2 h u.inj))
+    (fun c c' o k p hc h => by
+      have := u.inj.mi_perm_inv _ _ _ _ _ _ hc (by simpa using permR.mp h)
+      exact this.imp permU.mpr (mt permU.mp))
+  let u' : World := ⟨u.map, U, cover u.map U l₀ u.right, u.ren, inj⟩
+  have hz : u ≤ u' := ⟨fun h => h, fun h k => by rw [h] at k; contradiction, fun h => validU.mpr h,
+    fun h => validR h, fun _ h => h.of_iff fun _ _ _ => permR⟩
+  refine ⟨u', L, rfl, World.le_trans hu hz, hc', ?_, fun c => validU,
+    fun c => by unfold Mem.valid_block; rw [hLn], ?_⟩
+  · intro c i hv ht
+    change σ c i = view U c i
+    by_cases hcov : covers (Ups u.left Z) c i
+    · obtain ⟨r, hr, hx⟩ := hcov
+      rw [(hamt r hr).1 c i hx, hUs r hr c i hx]
+    · rw [hUo c i hcov]
+      refine hσ c i (validU.mp hv) ?_
+      rcases ht with ht | ht
+      · exact .inl ht
+      · rcases writes_cases ht with ht | ⟨r, hr, hx⟩
+        · exact .inr ht
+        · exact absurd ⟨r, ⟨hx.1 ▸ validU.mp hv, hr⟩, hx⟩ hcov
+  · intro c i hw
+    by_cases hcov : covers (Ups u.left Z) c i
+    · obtain ⟨r, hr, hx⟩ := hcov
+      rw [C.moved r (amt r) hr (hamt r hr).1 (hamt r hr).2 c i hx, ← hLs r hr c i hx]
+      exact ⟨rfl, rfl, fun _ => rfl⟩
+    · rw [C.same c i hw hcov]
+      refine ⟨?_, ?_, fun hp => ?_⟩
+      · change PMap.get c L₁.mem_access i = PMap.get c L.mem_access i
+        rw [hLa c]
+      · change (if i = -margin then PMap.get c L₁.mem_access else fun _ _ => none) =
+          (if i = -margin then PMap.get c L.mem_access else fun _ _ => none)
+        rw [hLa c]
+      · have hp' : Mem.perm L₁ c i .Cur .Readable := by
+          change Mem.perm_order' (PMap.get c L.mem_access i .Cur) .Readable at hp
+          rw [hLa c] at hp
+          exact hp
+        exact (hLo c i hcov
+          (Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ hp' (by constructor)))).symm
+
+end
+
+end LCC.Cfrontend.C2CProof.Objects

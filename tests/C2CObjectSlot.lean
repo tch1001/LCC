@@ -1,4 +1,5 @@
 import LCC.Cfrontend.C2CObjectValue
+import LCC.Cfrontend.C2CObjectRerun
 
 /-!
   Checks for the order proof with slots: ranges of bytes that hold an
@@ -117,3 +118,25 @@ open LCC.Cfrontend.C2CProof.Objects in
 #print axioms site_serves
 open LCC.Cfrontend.C2CProof.Objects in
 #print axioms site_arena
+
+/-! The call from a memory with other integers (`C2CObjectRerun`). -/
+
+open LCC.Cfrontend.C2CProof.Objects in
+/-- Two slots that share no byte, each moved by its amount. -/
+example (r q : Slot) (amt : Slot → Int) (m : LCC.Mem) (hne : r ≠ q) (hm : ¬ Meets r q) :
+    On r (view (shiftAll amt [r, q] m)) (bump r (amt r) (view m)) :=
+  shiftAll_on [r, q] m (List.mem_cons_self ..) (by simp [hne]) fun x hx hrx => by
+    rcases List.mem_cons.mp hx with rfl | hx
+    · rfl
+    · cases List.mem_singleton.mp hx; exact absurd hrx hm
+
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms shiftAll_on
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms shiftAll_out
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms On.of_bytes
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms On.of_ints
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms call_rerun
