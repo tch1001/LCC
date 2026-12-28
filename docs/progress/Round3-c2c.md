@@ -648,6 +648,9 @@ made", the theorem applies to the program only under a premise that is not known
 | refused by the conversion check | none | 3 (64, 68, 82) | | | |
 | | | 84 | 55 | 9 | 7 |
 
+The 51 programs in `static` with a typed result: 01 to 07, 09 to 18, 20, 21, 23 to 27, 29 to 36, 40, 42, 43, 48,
+52, 53, 55, 56, 59, 70, 71, 73, 74, 77 to 79, 81, 83, 84. The script prints one line per program.
+
 In the words of the brief:
 
 - **The strongest end-to-end theorem** (typed program to expanded Asm, for all runs, with the stack
