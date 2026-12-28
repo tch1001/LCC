@@ -29,9 +29,9 @@ elaborating, this audit is out of date.
 | --- | --- | --- |
 | 1 | x86-64, raw text to expanded Asm: `Source.translateText_correct`, `translateRaw_correct`, `translateHeap_correct` | holds with caveats |
 | 2 | x86-64, raw text to the bytes of a linked image: `Source.translateImage_correct`, `translateImageRaw_correct`, the `_performs` forms | holds with caveats; overstated if read as a statement about the whole process |
-| 3 | AArch64, CompCert C to Asm and expanded Asm: `AArch64.Compiler.transf_c_program_correct`, `AArch64.ExpandedCompiler.*` | see entry 3 |
-| 4 | AArch64, raw text to a Linux process: `process_exact`, `process_linux`, `Source.compileExecutable_correct`, `translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` | see entry 4 |
-| 5 | ARM, CompCert C to a Linux process: `ARM.ExpandedC.build_backward`, `ARM.Pipeline.executable_correct`, `hosted_correct` | see entry 5 |
+| 3 | AArch64, CompCert C to Asm and expanded Asm: `AArch64.Compiler.transf_c_program_correct`, `AArch64.ExpandedCompiler.*` | holds as summarised |
+| 4 | AArch64, raw text to a Linux process: `process_exact`, `process_linux`, `Source.compileExecutable_correct`, `translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` | holds with caveats |
+| 5 | ARM, CompCert C to a Linux process: `ARM.ExpandedC.build_backward`, `ARM.Pipeline.executable_correct`, `hosted_correct` | holds with caveats |
 
 ## 1. x86-64: from the raw text to expanded Asm
 
@@ -299,3 +299,171 @@ their own (a static bound here, a run or a weaker conclusion in entry 4).
 **Verdict: holds as summarised.** The usual limits of a CompCert statement apply and are
 not hidden: it starts at CompCert C, it ends at a semantics of assembly with abstract
 memory, and a C program that goes wrong is not constrained.
+
+## 4. AArch64: from the raw text to a process on Linux
+
+`LCC.AArch64.Integration.process_exact` (`LCC/AArch64/Integration/Process.lean:328`),
+`process_linux` (`ProcessOverflow.lean:401`),
+`Source.compileExecutable_correct` and `translateExecutable_correct`
+(`SourceExecutable.lean:186`, `206`), `Source.translateAny_linux` and
+`translateHeapAny_linux` (`AnyStack.lean:201`, `212`).
+
+**Statement.** The compiler writes a static ELF file itself, without assembler, linker or C
+library; the file contains `bl main` and the system call that ends the process.
+
+- `compileExecutable_correct`: if `compileExecutable opts argv fuel N how env name source
+  candidate temps = some (c, f, bytes, status)`, then the text returns some `(r, t)` whose
+  outcome is "writes `bytes`, ends with `status`", and `Runs f N bytes status`
+  (`SourceExecutable.lean:164`): a start state of the file `f` exists, and for every start
+  state and all rights that include those of the file and `N` bytes of stack, the
+  behaviours of the process that are possible with a kernel that writes every byte are
+  exactly one: it writes `bytes`, one system call for each, and ends with `status`.
+- `translateExecutable_correct`: the same without evaluating the text; the premise is then
+  that the text returns.
+- `translateAny_linux`: for texts without a static bound on the stack. For every page size
+  and every `N`, if the file can be started with `N` bytes of stack, the margin `G` and a
+  page (`Elf.startable`, a computation on the file), then every process writes `bytes` and
+  ends with `status`, or writes the beginning of `bytes` and then faults below its stack.
+  `translateHeapAny_linux` adds `malloc` and `free`, whose code is part of the file; the
+  process may also end where the arena of one gigabyte is full.
+- `process_exact` and `process_linux` are the same statements one level lower, for an
+  expanded Asm program with exactly one behaviour.
+
+**The hypotheses and parameters.**
+
+| Hypothesis | What it is | Can it be met |
+| --- | --- | --- |
+| `[ABI]` | Linux or macOS conventions; the file is for Linux | data only |
+| `compileExecutable … = some …` | a computation: the checks of entry 1 on the text, the evaluation of the text, the compiler of entry 3, the loader, the ELF writer, and a parse of the finished file | yes, by running `aarch64-source` |
+| `how = .assumed → FitsStack …` | the stack premise of entry 3 | empty for `how = .bound` (a static bound) and `how = .run steps` (a run of the Mach program); `tests/Round3Audit.lean` has the closed form `LCC.Audit.AArch64.executable` with no premise but the computation |
+| `Elf.Started f N s` (inside `Runs`) | what the kernel has done when the process starts: the segments of the file are in memory, the program counter is the entry point, the stack pointer is a multiple of 16 with `N` bytes above every segment | `Runs.starts` is part of the conclusion (`Elf.started_exists`, `SourceExecutable.lean:49`); on the real files below `Elf.startable` evaluates to true |
+| `Returns …`, `outcome r t = some (bytes, status)` (the forms without a run) | as entry 1; the events must be calls of `putchar` and at most one final `exit` | yes, by `observe` |
+
+**A real program.** `tests/round3-audit.sh aarch64`:
+
+    13_globals_init.elf: a start state exists with 65552 bytes of stack
+    ok     13_globals_init.c: executable 65552, proved status 68; 1 executable files agree with gcc
+    08_recursion.elf: a start state exists with 8388608 bytes of stack
+    ok     08_recursion.c: executable 8388608, proved status 85; 1 executable files agree with gcc
+    ok     hello.c: executable 65568, proved status 0; 1 executable files agree with gcc
+
+`tests/c/13_globals_init.c` and `08_recursion.c` are unchanged files of the corpus; the file
+for the first is 587 bytes. The emulator is Unicorn with the lane's set-up of a process
+(`tests/aarch64-elf.py`), and the reference is a native build by gcc.
+
+For all 84 programs, run here on this tree (`tests/aarch64-coverage.sh`, then `LIBRARY=1
+MALLOC=1 tests/aarch64-executable.sh`): 61 are accepted from the raw text with a static
+bound, 10 more for any stack (`translateAny`, 2 of them with `malloc`), 9 only from
+CompCert C, 4 not at all. Of the 71 files from the raw text, 67 do in the emulator what the
+native program does, 2 what CompCert's x86-64 code does, and 2 (47, 57) convert numbers
+that do not fit and are not compared; none differs.
+
+**What the definitions are.**
+
+- The source: as entry 1, LCC's evaluator. For the corpus the text is not the program
+  alone: it is `#include "start.h"` and then the program, where `start.h`
+  (`tests/aarch64-elf/include`) is a small C library written in C on top of `putchar`. So
+  `printf` is compiled and proved with the program, which is stronger than entry 2, where
+  it is assumed; but the theorem is about the lane's `printf`, not that of a C library.
+- External functions are `putchar` and `exit` only, and `malloc`/`free` in the heap forms.
+- The process (`running`) is LCC's model: the decoder and `Machine.exec` for the
+  instructions that the compiler emits, memory with rights, and three system calls. It was
+  compared by the lane with Unicorn and with four Linux kernels in QEMU; here only the
+  Unicorn runs above were repeated.
+- "With a kernel that writes every byte" is in the statement (`possible_behavior writing`):
+  a behaviour in which `write` fails is not described. There is one system call for each
+  byte and no buffer, so the order of the bytes is that of the events.
+- `outcome` cuts the events at the first `exit`, but `Returns` still asks the evaluation to
+  end if `exit` returned. A text that calls `exit` and would not end after it has no case.
+- There is no checker that accepts a file from elsewhere, so there is no image to change:
+  the theorem is about the bytes that the compiler returns.
+
+**Verdict: holds with caveats.** As a statement about LCC's process model it holds as the
+lane summarises it, and no premise is left for programs with a static stack bound. The
+caveats for a reader of "from raw C text to a Linux process":
+
+1. the machine, the start of the process and the system calls are LCC's model, tested
+   against emulators, not hardware;
+2. programs that print do so through the lane's own C library in the text;
+3. only terminating texts, with the source semantics of entry 1;
+4. only `putchar`, `exit`, `malloc` and `free` from outside, and a kernel whose `write`
+   succeeds.
+
+## 5. ARM: from CompCert C to a process on Linux
+
+`LCC.ARM.ExpandedC.build_backward` (`LCC/ARM/ExpandedC.lean:70`),
+`LCC.ARM.Pipeline.executable_correct` (`LCC/ARM/Machine/Executable.lean:48`), and the
+theorem for the files that `lcc-arm -static` writes today, `LCC.ARM.Pipeline.hosted_correct`
+(`LCC/ARM/Machine/HostedExecutable.lean:140`).
+
+**Statement.**
+
+- `build_backward`: if `buildWith oracle size p = .ok tp`, there is a backward simulation
+  from the CompCert C semantics of `p` to the expanded ARM assembly `tp` with `size` bytes
+  of stack. It covers all configurations of the lane (ARMv6, v7-A, -R, -M, both byte
+  orders, both float conventions).
+- `executable_correct`: if `Pipeline.executable o size true s = .ok f` and `start` is a
+  state with `A32.Elf.Started f size start`, there is a backward simulation from the C
+  semantics of the program, with the low byte of the result as status, to the process that
+  executes `f` from `start`: every behaviour of the process is one of the C program, or
+  continues one in which the C program goes wrong.
+- `hosted_correct`: the same for `Pipeline.hostedExecutable`, whose programs may call
+  `putchar` and `getchar`; their code is in the file.
+
+**The hypotheses and parameters.**
+
+| Parameter | What it is | Instance |
+| --- | --- | --- |
+| `build_backward`: `[Upper.Conf]`, `[CompilerOptions]`, four oracle classes, `oracle : Linearize.Oracle`, `[Caller]` | configuration and untrusted parts, without laws | data only; `Caller.null`, `A32.Elf.caller` |
+| `[Expanded.Offsets]` | where return addresses point, with two laws | `Expanded.positions` (`LCC/ARM/Expanded.lean:259`), `A32.byteOffsets` (`LCC/ARM/Machine/Position.lean:75`) |
+| `[Upper.ExternalCalls]` | meaning of external functions, with CompCert's properties | `Upper.syscalls` (`LCC/ARM/Upper/Syscalls.lean:68`), `Upper.hosted` (`LCC/ARM/Upper/Services.lean:79`) |
+| `Agree calls`, `calls.Ok` | the two descriptions of external calls agree, and the second has the properties | proved for the system calls: `Upper.syscalls_agree` (`Syscalls.lean:84`), `Events.syscalls_ok` (`LCC/ARM/Events.lean:810`); `Pipeline.run_stack_syscalls` (`LCC/ARM/PipelineProof.lean:109`) is the form without these premises |
+| `executable … = .ok f` | a computation | yes; `executable_correct` and `hosted_correct` have no typeclass parameter |
+| `A32.Elf.Started f size start` | as on AArch64: segments in memory, entry point, stack pointer a multiple of 8 with `size` bytes above every segment | the lane had no proof that such a state exists. `tests/Round3Audit.lean` proves `LCC.ARM.A32.Elf.started_exists`: it exists for every file whose segments are apart and below 2 GiB (`startable`), and `startable` evaluates to true on the two files below |
+
+**A real program.** `tests/round3-audit.sh arm`, for `tests/c/13_globals_init.c` and
+`03_if_while.c`, unchanged, preprocessed by clang and compiled by `lcc-arm -static -target
+armv7a-eabihf -stack 65536`:
+
+    13_globals_init.elf: a start state exists with 65536 bytes of stack
+    ok     13_globals_init.c: the process ends with status 68, as the native program
+    ok     03_if_while.c: the process ends with status 83, as the native program
+
+`tests/arm-static.py` on the 84 programs for this target, run here: 28 pass with the stack
+checked, 2 pass with the stack assumed (their theorem is `hosted_runnable`, which has a
+premise about the stack), 44 are refused because they need `printf`, 5 because they need
+another library function, 5 because they define variadic functions. None fails.
+
+**What the definitions are.**
+
+- The source is a CompCert C program (`Pipeline.Source`). Preprocessing by clang, LCC's
+  parser and elaborator stand in front of the theorem and are not verified, as the lane
+  says. This is the starting point of CompCert's own theorem.
+- `lcc-arm -static` calls `hostedExecutable` (`ARMMain.lean`), not `executable`. The
+  function of `executable_correct` is evaluated only inside `tests/ARMMachine.lean`, on
+  programs written there. The two theorems have the same shape and the same premises.
+- The process is the lane's model of ARM state (`A32.advance`) with rights for each
+  address; a step that violates them does not exist, so a backward simulation says that a
+  safe program's process never takes one.
+- No file from elsewhere is accepted, so there is no image to change. The lane's test
+  changes bytes of a finished file and the writer's own check notices (`tests/ARMMachine.lean`).
+
+**Verdict: holds with caveats.**
+
+1. It starts at CompCert C; "from C" is true in the sense of CompCert, not from the text.
+2. The premise `Started` could not be shown to hold before; it can now.
+3. The headline `executable_correct` is not the theorem of the driver's files; that is
+   `hosted_correct`.
+4. Programs must be complete without a C library: 30 of the 84 programs.
+5. A32 words for little-endian ARM state only, in the lane's machine model.
+
+## Not reached
+
+- The lanes' statements below the headline ones were not audited one by one
+  (`translateWriterImage_*` for functions that write memory, the AArch64 heap forms beyond
+  their statements, `ARM.Pipeline.Units.*`).
+- The processor models were not compared with other tools here; the lanes' comparisons
+  (LLVM, GNU binutils, Unicorn, QEMU with four kernels) were not repeated except the runs
+  quoted above.
+- A wrong transcript of the preprocessor was not given to the checked preprocessor.
+- Mutation at random was done for four programs and one seed.
