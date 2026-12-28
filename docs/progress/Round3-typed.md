@@ -305,9 +305,15 @@ for `ObjectSemantics`, `ObjectDriverProof`, `ObjectLink`, `ObjectLocal`,
 
 Commits on `round3/typed`: 45fd79e (semantics and the simulations), bc2a7d8
 (locality), 4d26d03 (the same facts for bytes), e5af406 and 9ff3ce9 (an
-update only where the variable has the bytes of an integer), and the commit
-of this note (`After.moved`, the check result of a stopped run in the test
-script). Root build: 2501 jobs, passed.
+update only where the variable has the bytes of an integer), 0df9bb2 and the
+commit after it (`After.shiftedAll`, `After.reruns`, the check result of a
+stopped run in the test script, this note). Root build: 2501 jobs, passed.
+
+**0df9bb2 does not build at the root**: its new theorem had the name
+`After.moved`, which `ObjectMove.lean` of round 2 already has; the module
+built, the root import failed. I pushed it after the module build only. The
+next commit renames the theorem (`After.shiftedAll`) and builds at the root.
+Use the tip, not 0df9bb2.
 
 ### What changed in the semantics
 
@@ -382,8 +388,11 @@ has two.
   whose log only updates a range, started from a memory that differs only in
   the integer of that range (moved by `d`), has the same result and log, and
   its memory differs from the first run's only in that range, where the
-  integer is again moved by `d`. `After.moved` (`:176`) is the same for a
-  family of ranges, each with its own amount. `Mem.Near.one`, `Mem.Near.bytes`,
+  integer is again moved by `d`. `After.shiftedAll` (`:176`) is the same for
+  a family of ranges, each with its own amount; `After.reruns` (`:215`) is
+  that with the hypotheses and the conclusion in the form that lane c2c asked
+  for on its board at 01:32 (ranges that the log updates in old blocks, the
+  bytes `bs` of the first memory named). `Mem.Near.one`, `Mem.Near.bytes`,
   `Mem.Holds.put`, `Mem.Stored.bytes`, `Mem.Counted.adds`.
 
 Premises, in plain words:
@@ -394,13 +403,17 @@ Premises, in plain words:
 * `After.shifted`: the same, and before the run the range has the bytes of
   an integer; the other memory has the same blocks and permissions and the
   same contents outside of the range.
-* `After.moved`: the computation is local; every range of the family is
+* `After.shiftedAll`: the computation is local; every range of the family is
   free in the log (the log has no access that clashes with an update of it);
   the other memory has the same blocks and permissions, the same contents
   outside of the ranges, and in each range the bytes of an integer that the
   range holds in the first memory plus the amount of the range; ranges start
   at an offset that is not negative. The conclusion about the bytes at the
   end is for the ranges that the log updates, in blocks that existed before.
+  `After.reruns`: the computation is local; every range of the family is
+  updated by the log, free in it, in a block that existed before, and not
+  empty; the other memory as above, with the bytes of `decode_int bs + d`
+  where the first memory has the bytes `bs`.
 * `count_local` has one more premise than at bc2a7d8: the plain evaluation
   of the same expression is local (used where the range is not solid).
   `drop_local` supplies it from `value_local`.
@@ -444,7 +457,7 @@ Premises, in plain words:
   the order proof with slots against the typed tip of round 2 (e0ab996,
   where no log has an update) up to one fact about the typed run from a
   memory with other integers (`Reruns` in its `C2CObjectRerun.lean`);
-  `After.moved` is that fact in this lane's words. **Not done in either
+  `After.reruns` is that fact in this lane's words. **Not done in either
   lane as of this note:** c2c's proof taken to this branch, so the theorem
   "`f() + f()` with `g++;` has the typed value in every evaluation order"
   does not exist yet. What exists is the typed value, its preservation by
@@ -516,12 +529,14 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
 
 * `lake build LCC`: 2501 jobs, passed (29 December 01:20, the tree of
   9ff3ce9). After that only `ObjectUpdate.lean` got one more theorem
-  (`After.moved`); `lake build LCC.Cparser.ObjectUpdate` passed (01:31).
-  The root build was not run again after that.
-* `lake env lean tests/ObjectCount.lean`: at 9ff3ce9, 26 `#print axioms`
-  lines, all within `propext`, `Classical.choice`, `Quot.sound`. PENDING: the
-  line for `After.moved` was added after that; its run was still waiting for
-  a job slot when this was committed. 8 guards for units
+  (`After.moved`, see the remark on 0df9bb2 at the top of this section).
+  `lake build LCC` at the tip, with `After.shiftedAll` and `After.reruns`:
+  2501 jobs, passed (01:54).
+* `lake env lean tests/ObjectCount.lean` (01:54, at the tip): exit status
+  0; 28 `#print axioms` lines, all within `propext`, `Classical.choice`,
+  `Quot.sound`; 4 guards for the memory with the fragments of a `long` (it
+  loads as that `long` and is not `solid`; after a store with `Mint64` it
+  is). 8 guards for units
   that return a value in the source and after the driver (`f() + f()` with
   `g++;`, `long`, `--`, a loop), 13 guards for units without a value
   (`f() - f()` with `return ++g;`, `g++ + g++`, a read or an assignment of
@@ -550,14 +565,14 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
 1. Lane c2c takes its order proof to this branch (its steps: the lemmas of
    its `C2CObjectUpdate.lean` for `.update` entries from `apart_free` and
    `apart_writes`; `call_shifts` from `After.updated` and
-   `Mem.Counted.before`; `call_bumped`/`Reruns` from `After.moved`). Then
-   the integration lane can take this branch again. If c2c wants `After.moved`
-   in another form, change it here; it is 40 lines.
+   `Mem.Counted.before`; `call_bumped`/`Reruns` from `After.reruns`). Then
+   the integration lane can take this branch again. If c2c wants
+   `After.reruns` in another form, change it here; it is 40 lines.
 2. A theorem in this lane that needs no other lane: two local computations
    whose logs have no conflict give the same values in the other order, and
    memories that are equal (`Moves.swap` of `ObjectMoves.lean` is that for
    logs without updates; with updates it follows the same plan with
-   `After.moved` for the second computation).
+   `After.shiftedAll` for the second computation).
 3. `return ++g;` and `g++` in a `for` clause are not updates. They could be
    when the value is not used; `f() + f()` with `return ++g;` stays without
    a value in any case.

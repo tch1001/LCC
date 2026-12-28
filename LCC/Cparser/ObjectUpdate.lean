@@ -173,7 +173,7 @@ theorem After.shifted {α : Type} {calm : Calm} {c : Mem → Option (Out α)} (h
     run from `m'` has the same result and log; the memories after the runs have the same blocks
     and permissions and the same contents outside of the ranges, and a range that the log updates
     has the bytes of an integer `y` after the first run and of `y + d` after the second. -/
-theorem After.moved {α : Type} {calm : Calm} {c : Mem → Option (Out α)} (hc : Local c calm) {m m₁ : Mem}
+theorem After.shiftedAll {α : Type} {calm : Calm} {c : Mem → Option (Out α)} (hc : Local c calm) {m m₁ : Mem}
     {a : α} {L : Log} (h : c m = some (a, m₁, L)) {P : Block → Int → Int → Int → Prop}
     (hP : ∀ b lo hi d, P b lo hi d → Free L b lo hi)
     {m' : Mem} (hn : m'.nextblock = m.nextblock)
@@ -207,5 +207,45 @@ theorem After.moved {α : Type} {calm : Calm} {c : Mem → Option (Out α)} (hc 
   have hv' : valid_block m' b := by unfold valid_block; rw [hn]; exact hv
   obtain ⟨-, -, x', y', -, hy'⟩ := After.updated hc h' hu (hP _ _ _ _ hp) hv' hlt
   exact ⟨y, hy.bytes, n₁.bytes hp hy hy'⟩
+
+/-- `After.shiftedAll` for ranges that the log updates in blocks of `m`, with the bytes of the
+    first memory named: where the range has the bytes `bs` before the first run, the other memory
+    has those of `decode_int bs + d`, and after the runs the two memories have those of
+    `decode_int bs + e` and `decode_int bs + e + d` for some `e`. -/
+theorem After.reruns {α : Type} {calm : Calm} {c : Mem → Option (Out α)} (hc : Local c calm) {m m₁ : Mem}
+    {a : α} {L : Log} (h : c m = some (a, m₁, L)) {P : Block → Int → Int → Int → Prop}
+    (hP : ∀ b lo hi d, P b lo hi d →
+      .bytes .update b lo hi ∈ L ∧ Free L b lo hi ∧ valid_block m b ∧ lo < hi)
+    {m' : Mem} (hn : m'.nextblock = m.nextblock)
+    (ha : ∀ c, PMap.get c m'.mem_access = PMap.get c m.mem_access)
+    (ho : ∀ c o, ¬ Mem.Within P c o →
+      ZMap.get o (PMap.get c m'.mem_contents) = ZMap.get o (PMap.get c m.mem_contents))
+    (hb : ∀ b lo hi d bs, P b lo hi d →
+      proj_bytes (getN (hi - lo).toNat lo (PMap.get b m.mem_contents)) = some bs →
+      getN (hi - lo).toNat lo (PMap.get b m'.mem_contents) =
+        inj_bytes (encode_int (hi - lo).toNat (decode_int bs + d))) :
+    ∃ m₁', c m' = some (a, m₁', L) ∧ m₁'.nextblock = m₁.nextblock ∧
+      (∀ c, PMap.get c m₁'.mem_access = PMap.get c m₁.mem_access) ∧
+      (∀ c o, Mem.perm m₁ c o .Max .Nonempty → ¬ Mem.Within P c o →
+        ZMap.get o (PMap.get c m₁'.mem_contents) = ZMap.get o (PMap.get c m₁.mem_contents)) ∧
+      ∀ b lo hi d bs, P b lo hi d →
+        proj_bytes (getN (hi - lo).toNat lo (PMap.get b m.mem_contents)) = some bs →
+        ∃ e, getN (hi - lo).toNat lo (PMap.get b m₁.mem_contents) =
+            inj_bytes (encode_int (hi - lo).toNat (decode_int bs + e)) ∧
+          getN (hi - lo).toNat lo (PMap.get b m₁'.mem_contents) =
+            inj_bytes (encode_int (hi - lo).toNat (decode_int bs + e + d)) := by
+  obtain ⟨m₁', h', hn', ha', ho', hb'⟩ :=
+    After.shiftedAll hc h (fun b lo hi d hp => (hP b lo hi d hp).2.1) hn ha ho
+      (fun b lo hi d hp => by
+        obtain ⟨hu, hf, hv, hlt⟩ := hP b lo hi d hp
+        obtain ⟨h0, -, x, y, hx, -⟩ := After.updated hc h hu hf hv hlt
+        obtain ⟨bs, hbs⟩ := hx.bytes
+        exact ⟨h0, decode_int bs, hx.concrete hbs, hb b lo hi d bs hp hbs⟩)
+  refine ⟨m₁', h', hn', ha', ho', fun b lo hi d bs hp _ => ?_⟩
+  obtain ⟨hu, -, hv, hlt⟩ := hP b lo hi d hp
+  obtain ⟨y, hy, hy'⟩ := hb' b lo hi d hp hu hv hlt
+  refine ⟨y - decode_int bs, ?_, ?_⟩
+  · rw [show decode_int bs + (y - decode_int bs) = y by omega]; exact hy
+  · rw [show decode_int bs + (y - decode_int bs) + d = y + d by omega]; exact hy'
 
 end LCC.Cparser.CSemantics.Objects

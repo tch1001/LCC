@@ -25,7 +25,8 @@ open Driver.FrontendHook
 #print axioms runFun_local
 #print axioms callWith_local
 #print axioms After.shifted
-#print axioms After.moved
+#print axioms After.shiftedAll
+#print axioms After.reruns
 #print axioms Mem.Near.one
 #print axioms Mem.Near.bytes
 #print axioms Mem.Holds.put
@@ -101,5 +102,18 @@ def stuck (src : String) : Bool :=
 #guard stuck "int n; int f(int x){for(int i=0;i<x;n++){i++;} return x;} int main(void){return f(2)*f(3);}"
 -- The entries of the trace are written in the order of the calls (tests/c/69).
 #guard stuck "int t[4]; int k; int mark(int v){t[k++]=v; return v;} int main(void){return (mark(0)&&mark(9))+(mark(4)||mark(8));}"
+
+/-! The memory that made the first form of the rule false (and that the test `solid` is for): the
+    eight fragments of a `long`, as a store with `Many64` leaves them. The range loads as that
+    `long` with `Mint64`, and it has not the bytes of an integer. After a store with `Mint64` it has. -/
+
+def fragments (chunk : MemoryChunk) : Option (Mem × Block) :=
+  let (m, b) := Mem.alloc Mem.empty 0 8
+  (Mem.store chunk m b 0 (.Vlong (I64.repr 5))).map (·, b)
+
+#guard ((fragments .Many64).bind fun (m, b) => Mem.load .Mint64 m b 0) == some (.Vlong (I64.repr 5))
+#guard ((fragments .Many64).map fun (m, b) => solid m [.bytes .read b 0 8]) == some false
+#guard ((fragments .Mint64).bind fun (m, b) => Mem.load .Mint64 m b 0) == some (.Vlong (I64.repr 5))
+#guard ((fragments .Mint64).map fun (m, b) => solid m [.bytes .read b 0 8]) == some true
 
 end LCC.Cparser.CSemantics.Objects.CountTests
