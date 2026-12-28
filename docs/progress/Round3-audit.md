@@ -21,6 +21,15 @@ A verdict is one of: **holds as summarised**, **holds with caveats** (listed), *
 | One unchanged C file end to end for each target, and the cases in which an accepted program does something else | `tests/round3-audit.sh`, programs in `tests/audit/` | output quoted in the entries |
 | Changed copies of accepted x86-64 images | `tests/audit-mutants.sh`, `tests/audit-mutants.py` | table in entry 2 |
 
+`tests/round3-audit.sh` was run again on the fourth merge, with the checker compiled from
+that tree: the same results in every section (x86-64: 8 of 8 images accepted and running as
+the text; 10 of 10 changed texts refuse the old image; the start states exist), except that
+the octal line of entry 2 now agrees: 38 of the 42 lines of `tests/audit/formats.txt` print
+in the process what the model prints, 2 differ (`hh` and `h`), 2 have no value in the
+model. The script had two faults of its own that this run showed and that are corrected:
+its default work directory was under `/tmp`, which the processes it starts do not see, and
+it read the result of lane arm's runner in the form of 24 December.
+
 "Closed form" means: the theorem again, with every premise discharged that the library can
 discharge. What is left is what a user must still provide. If a closed form stops
 elaborating, this audit is out of date.

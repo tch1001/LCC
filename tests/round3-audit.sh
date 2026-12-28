@@ -16,7 +16,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 root=${COMPCERT_ROOT:-..}
 export RUNTIME=${RUNTIME:-$root/runtime} CCOMP=${CCOMP:-$root/ccomp}
 export CCOMP_INCLUDE="$RUNTIME/include"
-work=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/round3-audit.XXXXXX")}
+# Not under /tmp: the processes below run with an empty /tmp of their own.
+mkdir -p .lake
+work=${OUT:-$(mktemp -d "$PWD/.lake/round3-audit.XXXXXX")}
 [ -n "${OUT:-}" ] || trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"
 lcc=.lake/build/bin/lcc
@@ -87,14 +89,14 @@ for section in "$@"; do
       compare "$name.c${full:+, standard output without room}" "tests/audit/$name.c" "$dir/image" "$dir" "$expected" "$full"
     done
     # One call of printf in each program. Known to differ: `hh` and `h` with
-    # numbers that do not fit (the model follows CompCert's interpreter), and
-    # `%#.3o` (LCC's model prints one zero too many).
+    # numbers that do not fit (the model follows CompCert's interpreter).
+    # `%#.3o` differed until the model was corrected (one zero too many).
     n=0
     while IFS= read -r line; do
       n=$((n + 1)); dir=$work/library-format-$n; mkdir -p "$dir"
       printf '#include <stdio.h>\nint main(void) {\n  double z = 0.0;\n  %s\n  return 0;\n}\n' "$line" > "$dir/format$n.c"
       "$lcc" -stdlib "$RUNTIME" -no-pie "$dir/format$n.c" -o "$dir/image" 2> /dev/null
-      case $line in *'%hhd|%hhu'*|*'%hd|%hu'*|*'%#-10.3o'*) expected=differs ;; *) expected=same ;; esac
+      case $line in *'%hhd|%hhu'*|*'%hd|%hu'*) expected=differs ;; *) expected=same ;; esac
       compare "$line" "$dir/format$n.c" "$dir/image" "$dir" "$expected"
     done < tests/audit/formats.txt
     ;;
@@ -166,7 +168,8 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("arm_static", "tests/arm-static.py")
 static = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(static)
-print(static.Process(static.run.Target("armv7a-eabihf"), Path(sys.argv[1])).run(60))
+result = static.Process(static.run.Target("armv7a-eabihf"), Path(sys.argv[1])).run(60)
+print(result[1] if isinstance(result, tuple) else result)
 PY
 )
       if [ "$got" = "$want" ]; then echo "ok     $name.c: the process ends with status $got, as the native program"
