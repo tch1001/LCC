@@ -142,3 +142,7 @@ open LCC.Cfrontend.C2CProof.Objects in
 #print axioms call_rerun
 open LCC.Cfrontend.C2CProof.Objects in
 #print axioms call_reruns
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms Reruns.of_bytes
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms call_bytes
