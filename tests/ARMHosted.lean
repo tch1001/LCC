@@ -184,6 +184,43 @@ def linkSettled (cfg : Config) (texts : List String) : Except String (Option (Li
 /- A volatile variable that the program does not use is no obstacle. -/
 #guard prints "static volatile int unused = 1; int main(void) { return 3; }" "" "" 3
 
+/-! ## Builtins -/
+
+/- The builtins that have a meaning in CompCert C are instructions in the
+   file, and the process computes with them what C says. -/
+def builtins := "
+unsigned short s = 0x1234; unsigned u = 0x12345678; unsigned long long q = 0x0123456789abcdefULL;
+double d = -12.5; float f = -3.5f; double r = 81.0; int c = 3;
+struct block { char bytes[128]; } a, b;
+int main(void) {
+  int ok = 0;
+  if (__builtin_bswap16(s) == 0x3412) ok += 1;
+  if (__builtin_bswap32(u) == 0x78563412u) ok += 2;
+  if (__builtin_bswap64(q) == 0xefcdab8967452301ULL) ok += 4;
+  if (__builtin_fabs(d) == 12.5) ok += 8;
+  if (__builtin_fabsf(f) == 3.5f) ok += 16;
+  if (__builtin_fsqrt(r) == 9.0) ok += 32;
+  if (__builtin_sel(c, 11, 22) == 11 && __builtin_sel(c - 3, -9LL, 13LL) == 13LL) ok += 64;
+  b.bytes[100] = 5; b.bytes[119] = 7; b.bytes[120] = 9;
+  __builtin_memcpy_aligned(a.bytes, b.bytes, 120, 8);
+  if (a.bytes[100] == 5 && a.bytes[119] == 7 && a.bytes[120] == 0) ok += 128;
+  return ok;
+}"
+#guard prints builtins "" "" 255
+
+/- The builtins that CompCert gives no meaning are refused, and for that
+   reason: no words are written for an instruction that the theorem says
+   nothing about. -/
+def wordless (cfg : Config) (text : String) : Bool :=
+  match talk cfg text "" with
+  | .error e => e == "the program has instructions without machine code, or is too large"
+  | .ok _ => false
+#guard configs.all fun cfg =>
+  ["clz", "ctz", "clzl", "ctzl", "clzll", "ctzll"].all fun name =>
+    wordless cfg s!"unsigned long long g = 0x1234; int main(void) \{ return __builtin_{name}(g); }"
+#guard configs.all fun cfg => wordless cfg "int g = 3; int main(void) { __builtin_membar(); return g; }"
+#guard configs.all fun cfg => !wordless cfg "int g = 3; int main(void) { return g; }"
+
 /-! ## Axioms -/
 
 /-- info: 'LCC.ARM.A32.Elf.started_exists' depends on axioms: [propext, Quot.sound] -/
