@@ -8,12 +8,215 @@ both byte orders, and the soft-float and hard-float calling conventions.
 `lcc-arm` compiles preprocessed C files with it. Its object files are equal to
 those of CompCert 3.17, with one known difference (`__builtin_bswap16`).
 Executables can write and read bytes, and the calls are events of the process.
+Which theorem covers which output of the driver is in the first table below.
 
 Suspected defects of CompCert 3.17 are under [Upstream findings](#upstream-findings)
 near the end. Nothing was reported to anybody.
 
 The sections are in reverse order: the newest is first, and each describes the
 layer below the one before it.
+
+## 2026-12-29: volatile accesses, the theorem of each mode, plans for Thumb words and the front end
+
+### Which theorem covers which output of `lcc-arm`
+
+| what the driver is asked for | what it calls | theorem about the result |
+|---|---|---|
+| `lcc-arm FILE.i` (assembly text) | `Pipeline.run` | `ExpandedC.compile_backward` (`LCC/ARM/ExpandedC.lean`, line 60), or `build_backward` (line 70) with `-stack N`: from CompCert C to expanded assembly. The text that is printed, and the assembler and linker that read it, are outside. With `-fallback` and a warning the expansion is not verified either. |
+| `lcc-arm -static -stack N FILE.i -o F` | `Pipeline.hostedExecutable o N true` | `Pipeline.hosted_correct` (`LCC/ARM/Machine/HostedExecutable.lean`, line 141) and `hosted_safe` (line 163): from CompCert C to the process that Linux starts from `F`. |
+| `lcc-arm -static FILE.i -o F` without `-stack` | `Pipeline.hostedExecutable o 0x100000 false`, with a warning | `Pipeline.hosted_runnable` (line 151). Its premise `Runnable`, that 1 MiB of stack is enough, is not checked. |
+| `lcc-arm -static -stack N A.i B.i ... -o F` | `Pipeline.Units.hostedExecutable` | `Pipeline.Units.hosted_correct` (line 272) and `hosted_safe` (line 295), about the CompCert C program that the files link to. |
+| any of the three `-static` rows, with the warning about volatile variables | the same function on `s.settled` | the same theorem about another program: see "Volatile variables of a process" below. |
+
+`Pipeline.executable_correct` (`Machine/Executable.lean`, line 48) and
+`Pipeline.Units.executable_correct` (`Machine/Units.lean`, line 227) are about
+files without `putchar` and `getchar`. They are still proved, but since
+24 December the driver writes no such file: every file of `-static` is one of
+`hostedExecutable`, and its theorem is `hosted_correct`.
+`Pipeline.image_correct` (`Machine/Image.lean`, line 121) is about code at an
+address without a kernel; no mode of the driver uses it.
+
+The premise `Elf.Started` of all process theorems can be met:
+`Elf.started_exists` (`Machine/Elf.lean`, line 305, written by the integration
+lane and moved here) gives a first state for every file with
+`Elf.startable f N = true`, a computed check that the segments are apart and
+end at least `N` bytes below 2 GiB. `tests/ARMHosted.lean` checks it on a
+compiled file. It is not proved for every file that `hostedExecutable`
+returns.
+
+### Volatile accesses to memory
+
+CompCert compiles a read or a write through a volatile type to the builtin
+functions `EF_vload` and `EF_vstore`. In the semantics the access is an event
+if the address is in a volatile global variable, and an ordinary load or
+store otherwise. The machine had no words for these builtins, so every
+program with a `volatile` object was refused. Now:
+
+* `A32.builtinWords` (`Machine/Lower.lean`, line 184) gives one load or store
+  instruction for an access of 8, 16 or 32 bits or of a `float` or `double`,
+  at a register or a register plus a constant. Accesses of 64-bit integers
+  have no words yet (two instructions; see "Next").
+* `A32.volatile_step` (`Machine/Volatile.lean`, line 134), a semantic proof:
+  if no global variable of the program is volatile (`Calm`), a step of
+  `EF_vload` or `EF_vstore` in expanded assembly has no event and is the step
+  of that one machine instruction.
+* The loader checks the premise: `A32.quiet` (`Machine/Loader.lean`, line 86)
+  demands that the code has no builtin or that no global variable is
+  volatile. `Loaded.calm` carries it to `A32.simulation`
+  (`Machine/Program.lean`, line 259). So a program that was accepted before
+  is accepted now, with the same theorem.
+* `machine_forward` and `machine_backward` (`Program.lean`, lines 337 and
+  382) have one new premise, `Ordinary cfg ext`: the external functions give
+  `EF_vload` and `EF_vstore` the meaning of `Events.vload` and `vstore`. It
+  holds for `Events.external_call cfg calls` with any `calls`
+  (`Ordinary.of`), so the theorems about files have no new premise.
+
+A volatile object of a function, or one reached through a pointer into
+ordinary memory, is covered by this.
+
+### Volatile variables of a process
+
+A volatile global variable of CompCert C is a device: a read is an event with
+any value, a write is an event. A process on Linux has no device among its
+variables, and its events are requests to the kernel. So `hostedExecutable`
+refuses a program that accesses such a variable ("the program has a volatile
+global variable, and the machine has only memory"), and there is no theorem
+about it.
+
+`Pipeline.settle` (`Machine/HostedExecutable.lean`, line 182) is the program
+with the volatile flag cleared on every global variable. The types of the
+accesses keep their qualifier, so the compiler still makes `EF_vload` and
+`EF_vstore`, and in the semantics of the settled program these are loads and
+stores. Proved about it: `settle_same` (line 193, a program without volatile
+variables is unchanged) and `settle_settled` (line 210, the result has none).
+
+When `hostedExecutable` refuses a unit that has volatile global variables,
+`lcc-arm -static` compiles the settled unit and warns:
+
+    warning: FILE: the volatile global variables are ordinary memory in the
+    executable, and the theorem is about the program without the qualifier on them
+
+This is a choice of what the text means for a process, not a proof about the
+original program: `hosted_correct` then relates the process to
+`semantics s.settled.whole`. The same choice as lane aarch64-back makes for
+its processes. `tests/arm-static.py` and `tests/arm-coverage.py` count these
+programs apart. `Pipeline.image` does not do this: at an address without a
+kernel a volatile variable may be a device.
+
+### Goal 3: Thumb machine words for ARMv7-M (not started; plan and obstacles)
+
+The compiler above the machine words covers Thumb-2 (`-mthumb`, ARMv7-M
+included) up to expanded assembly, and `tests/arm-semantics.py` compares the
+semantics of those instructions with an emulator in Thumb state. The machine
+words (`LCC/ARM/Machine`, 12,400 lines) are A32 only, and `hostedExecutable`
+refuses Thumb. I did not start Thumb words: the parts below do not fit into
+the time that was left, and each of them is needed before a first theorem.
+
+1. *Words.* `Item.word` and `A32.exec` (`Encoding.lean`, `Exec.lean`) know
+   one 32-bit word with a condition field. Thumb-2 has 16- and 32-bit
+   encodings, its own immediate encoding (`ThumbExpandImm`), no register
+   shifted by a register in data processing, and a PC that reads as the
+   address plus 4, aligned for literal loads. A second encoder and decoder
+   are needed, with `tests/arm-words.py` extended to Thumb state first: that
+   test costs a day and tells whether the encoder is right before any proof
+   depends on it.
+2. *Conditions.* An A32 word carries its condition. In Thumb a conditional
+   instruction other than a branch stands in an IT block, so the machine
+   state gets the IT bits, or `it` with its instruction is one step of the
+   model. `Fits` and `Moves` (`Jumps.lean`) assume one item per condition.
+3. *Addresses of functions.* A function pointer has bit 0 set and `bx`/`blx`
+   clear it. `Layout`, `Here` and the relation between `Vptr` and addresses
+   (`Values.lean`) assume that the address of a function is the address of
+   its first word.
+4. *The library.* The start-up code, the stubs, the routine of `putchar` and
+   `getchar` (15 words) and the 15 runtime routines for division and 64-bit
+   arithmetic (`Runtime.lean`, `Division.lean`, `LongDivision.lean`,
+   `Copies.lean` and others, 2,500 lines with their proofs) are A32 words.
+   ARMv7-M has no ARM state, so all of them are written and proved again.
+   Division is easier there (`sdiv` and `udiv` exist).
+5. *What the result is about.* ARMv7-M has no Linux process. The theorem is
+   one about an image (`Pipeline.image_correct`) with a vector table, and
+   there volatile variables are devices: the machine needs memory whose reads
+   are events, which `A32.MState` (memory as a function) does not have. The
+   barriers `dmb`, `dsb`, `isb` are one word each and change nothing in a
+   sequential model; they need a meaning in `Events` first, since CompCert
+   gives the builtins none.
+
+Order that finds a dead end soonest: the encoder with the differential test
+(1), then the step function with IT state and its test (2), then `Fits` for
+the instructions of a function without calls, then (3), then (4), then (5).
+My estimate is two to three weeks of the pace of this lane, most of it (4).
+
+### Goal 4: the proof from raw text, for a 32-bit target (not started; plan and obstacles)
+
+What exists. On x86-64 the lanes typed, elab and c2c give a semantics to the
+C text (preprocessor, grammar, evaluation of the Cabs tree) and check each
+unit: if the checks accept, the CompCert C program has the behaviour of the
+text (`LCC.Integration.Source`, `Returns`). Lane aarch64-front uses these
+theorems unchanged (as its note and `SourceText.lean` say), because AArch64 has the data model of x86-64 and shares
+`LCC/Common` (`Values`, `Memory`, `Events`) and `LCC/Cfrontend` (`Csyntax`,
+`Csem`) with it. ARM does not: `LCC/ARM/Upper` holds copies of 122 modules
+with 32-bit pointers, written by `tools/specialise_arm_upper.py`, and among
+them the executable front end (`Elab`, `C2C` and the C-to-C passes) with the
+data model of ARM. The proofs about the front end are not among the copies.
+
+Sizes, counted in the tree of lane aarch64-front on 29 December (it has the
+three lanes merged): the modules of `LCC/Cparser` without the generated
+parser are 78,000 lines, `LCC/Cfrontend/C2C*.lean` 31,000 lines in 94 files.
+
+What it would take:
+
+1. Extend `tools/specialise_arm_upper.py` to the proof modules of the three
+   lanes (the Cabs semantics, the checkers, the C2C proofs, and
+   `LCC/Driver/Integration`), so that they speak about
+   `LCC.ARM.Upper.Csem` and the ARM data model. The script mechanism is
+   there; each edit must match an exact number of times, so the copies cannot
+   drift.
+2. Repair what the data model breaks. `Machine.config` is a global constant
+   of the shared front end (x86-64), named 64 times in 12 of these files;
+   `sizeof_long` or `sizeof_ptr` 46 times; `char_signed` 15 times (plain
+   `char` is unsigned on ARM, signed on x86-64); `ILong`/`IULong` 99 times in
+   17 files and `Tlong`/`Vlong`/`Mint64` 99 times in 22 files (on ARM `long`
+   and `size_t` are 32-bit, so every place that says a `long` is a `Vlong`
+   is false there); `Ptrofs` 95 times in 25 files. These are places to read,
+   not all of them break. Layouts of structures change (pointers and `long`
+   have alignment 4), and proofs that compute a size by `decide` compute
+   another one.
+3. `Conf`. The ARM copies take the target (ARMv6 or v7, soft or hard float,
+   byte order) from a class `Conf`. The copied proofs must hold for every
+   `Conf`, or be fixed to the little-endian ones.
+4. The external functions. The texts of the x86 lanes call functions whose
+   result depends on arguments and memory (`putchar`, a console); `getchar`
+   has no meaning there. The ARM process has `Events.hosted`: `putchar` and
+   `getchar` as events with an answer of the kernel. A theorem from the text
+   to the process needs the text semantics with these events, or is limited
+   to programs that only write.
+5. Compose: text → CompCert C (copied proofs) → `hosted_correct`. The stack
+   bound is already static on ARM (`build_backward`).
+
+Obstacles. The lanes' sources are frozen for me, and they still change every
+day; a copy made now is stale tomorrow, so this belongs after their freeze
+and with the integration lane. The build of 110,000 more lines takes hours
+of the four build slots. The honest risk is (2): nobody has tried a proof of
+these lanes under ILP32, and I have only counted names. The first step that
+could kill the plan is cheap: copy the smallest fragment (integer units,
+`ElabScalar*` and `C2CDirect*`) with the script and see what fails to
+compile under the ARM data model. I did not start it; steps 1 to 3 of the
+brief were not done (Thumb words are open).
+
+### Checks of this step
+
+    lake build LCC lcc-arm                       # passes, 4682 jobs
+    lake env lean tests/ARMMachine.lean          # passes
+    lake env lean tests/ARMHosted.lean           # passes
+
+`tests/ARMHosted.lean` has new guards on four configurations: a function with
+volatile objects of seven types runs in Lean with the right output and
+status; a program that uses a volatile global variable is refused, and its
+settled form runs with the right output; a volatile variable that is not used
+is no obstacle; a compiled file is `startable`. It prints the axioms of
+`volatile_step`, `calm_ok`, `settle_same`, `settle_settled` and
+`Elf.started_exists` (`propext`, `Classical.choice`, `Quot.sound`, or fewer).
 
 ## 2026-12-24, evening: executables that write and read
 
@@ -27,7 +230,7 @@ files; everything else that it refused before it still refuses.
 
 The theorems, all in `LCC/ARM/Machine/HostedExecutable.lean`:
 
-* `Pipeline.hosted_correct` (line 140). If
+* `Pipeline.hosted_correct` (line 141). If
   `hostedExecutable o size true s = .ok f` and the kernel starts `f` as
   `Elf.Started f size start` says, then
   `BackwardSimulation (A32.status (semantics s.whole)) (conversing o f size s start)`:
@@ -35,11 +238,11 @@ The theorems, all in `LCC/ARM/Machine/HostedExecutable.lean`:
   with the same calls of `putchar` and `getchar` in the same order and the low
   byte of the result of `main` as exit status, or continues one in which C goes
   wrong.
-* `Pipeline.hosted_safe` (line 162): for a program that never goes wrong, the
+* `Pipeline.hosted_safe` (line 163): for a program that never goes wrong, the
   process has only behaviours of the program.
-* `Pipeline.hosted_runnable` (line 150): the form without a check of the stack.
+* `Pipeline.hosted_runnable` (line 151): the form without a check of the stack.
   Its premise `Runnable` says that `size` bytes of stack are enough.
-* `Pipeline.Units.hosted_correct` (line 212) and `hosted_safe` (line 235): the
+* `Pipeline.Units.hosted_correct` (line 272) and `hosted_safe` (line 295): the
   same for several C files that are compiled one by one. The process behaves
   as the CompCert C program that they link to.
 
