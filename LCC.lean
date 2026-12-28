@@ -665,6 +665,7 @@ import LCC.Cfrontend.C2CObjectResult
 import LCC.Cfrontend.C2CObjectReach
 import LCC.Cfrontend.C2CObjectDen
 import LCC.Cfrontend.C2CObjectMove
+import LCC.Cfrontend.C2CObjectRerun
 import LCC.Cfrontend.C2CObjectTree
 import LCC.Cfrontend.C2CObjectValue
 import LCC.Cfrontend.C2CObjectStmt
