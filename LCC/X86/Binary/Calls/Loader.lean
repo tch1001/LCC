@@ -1,9 +1,11 @@
 /- The premise about the memory at the first instruction of main, stated on
-   the executable file alone: what a loader leaves when it maps the
-   PT_LOAD segments and applies the relocations of the dynamic section. For
-   an image which a checker accepts, this gives the premise `Caller` of the
-   theorems, which speaks of the functions, constants and variables that the
-   checker found. So no table of a checker is part of what is assumed. -/
+   the executable file and the names of the program: what a loader leaves
+   when it maps the PT_LOAD segments and applies the relocations of the
+   dynamic section. For an image which a checker accepts, this gives the
+   premise `Caller` of the theorems, which speaks of the functions,
+   constants and variables that the checker found. So no table of a checker
+   is part of what is assumed. That real loaders leave such states is not
+   proved; `tests/binary-loaded.sh` compares the definition with processes. -/
 import LCC.X86.Binary.Calls.Perform
 
 namespace LCC.Binary.Calls

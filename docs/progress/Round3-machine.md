@@ -550,7 +550,8 @@ dropped when the register is written; a fact about the flags after `cmpl $N, r` 
 lower the bound to `N` (needs `eval_testcond` on `compare_ints`); `movslq` to a 64-bit bound; `Abs.Aimed` with an
 index (`c + (N-1)*scale + size` within the range); and in the inference a widening to the constants of the
 compare instructions of the function, because the bound at the loop head is found only if it is guessed. Expected
-effect: 09, 54 and 66 static, 51 in all.
+effect: 09, 54 and 66 static, 51 in all. But only 09 would gain a theorem: 54 and 66 have no behavior in CompCert C
+(see the last section), so the step is worth less than the count says.
 
 52 became static with the first step, 11, 21 and 39 with the second. No image went the other way: the two outputs
 were compared line by line (168 images). In the programs that still need a run the guarded lines became fewer
@@ -709,6 +710,11 @@ What each class would need:
 * 2026-12-29 01:40 · 57193ba: `Loaded.expected` with `Loaded.expects` and `Loaded.of_expected`; the loader test takes
   its bytes from the Lean definition (`tests/BinaryLoaded.lean`). `tests/binary-loaded.sh`: 168 images, status 0.
   `lake build LCC` status 0, `tests/BinaryCalls.lean` passes (117 axiom lines).
+* 2026-12-29 01:52 · `tests/binary-check.sh`, `tests/binary-loop.sh`, `tests/loop-trace.sh`: status 0 each. The full
+  `tests/binary-calls.sh` at 3073c60 was stopped by a time limit of 60 minutes on a loaded machine after 127 of its
+  151 images, all passing in order (everything up to `strings.c` as PIE). The rest (`-write`, `-static`, `-refused`,
+  `-unsafe`) was started again by itself; see the next entry. `tests/binary-calls.sh -run-print N` for 54, 66, 57,
+  62, 50: status 1, "expanded Asm did not return"; for 44: stopped after 5 minutes.
 
 ## Coverage of the 84 programs of `tests/c`
 
@@ -762,3 +768,23 @@ a run all that it needs at once ("index": the two classes with an index; "pointe
 and string moves through other pointers; "library code": the conversion functions of libcompcert.a). Refused: 22, 51,
 65, 75, 76 use `va_arg` or define variadic functions, 67 and 82 use `bsr`, 49 calls through a pointer read from a
 structure in the caller's frame, 61 and 80 have volatile variables, 63 defines the variadic `iabs`.
+
+What is known of these programs beyond acceptance, from the lists of `tests/binary-calls.sh` (which runs the image
+and compares with the native program), from six runs by hand today, and from `ccomp -interp` of CompCert 3.17 as a
+reference for the behavior in CompCert C (it does not know `strlen`, `write`, `qsort`, variadic definitions and
+builtins, so it is silent about 14, 22, 27, 30, 50, 51, 65, 67, 75, 76, 82):
+
+* Static, 48: 37 are run in the test and print and return what the native program does (01-08 11 16 17 20 21 24 26
+  29 32 34, 13 18 23 25 28 33 35, 14 15 48 52 56 59 64 69 73 74 83 84). 8 are only checked statically there, because
+  their runs are long (37 38 40 41 42 43 47 60). 39 is in no list; it was accepted with a run by hand before the
+  takeover. 19 and 72 have no behavior in CompCert C (`ccomp -interp`: undefined behavior, a bit-field of an
+  uninitialized structure in 19 and `%` on a pointer in 72), so no theorem applies to them.
+* With a run, 25: 17 are accepted with their run in the test (09 10 12 27 30 31 36 53 55 58 68 70 71 77 78 79 81).
+  45 and 46 were accepted by hand before the takeover (185 s and 581 s), not repeated. 44 was stopped after 5
+  minutes. For 50, 54, 57, 62 and 66 the test stops with "expanded Asm did not return": the Asm has no terminating
+  run in the semantics with `Console.library`. `ccomp -interp` reports undefined behavior for 54 and 66 (a bit-field
+  of an uninitialized structure is written, as in 19) and for 57 (`(int) 2147483648.f`); 50 calls `qsort` with a
+  callback; 62 returns in the interpreter and uses `%p`, the reason was not examined.
+
+So the image theorems have their premise about the behavior for at most 46 of the static programs (37 of them with
+a tested run) and for 19 of those with a run.
