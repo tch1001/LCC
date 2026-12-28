@@ -13,6 +13,9 @@
   `RerunsBytes` is the same fact in the form in which the typed semantics
   can state it, by the bytes of the integers (`Reruns.of_bytes`).
 
+  `Shifts.of_bytes` does the same for the other fact about a call, that it
+  moves the integers in the slots that it only updates (`call_shifts`).
+
   On this branch the logs have no updates. Then the other memory has the
   same cells, and `RerunsBytes` follows from the locality of the typed
   semantics (`call_bytes`). `call_bumped` is `call_rerun` with it. With
@@ -112,6 +115,27 @@ theorem On.of_ints {r : Slot} {σ τ : Cells} {x d : Int}
   On.of_bytes (bs := encode_int r.n x) (by rw [hσ]; exact proj_inj_bytes _) ha (by
     rw [hτ, encode_int_congr (n := r.n) (x := decode_int (encode_int r.n x) + d) (y := x + d)
       (by rw [decode_encode_int, Int.emod_add_emod])])
+
+/-- `Shifts` from the bytes, the form in which the typed semantics states
+    what a run does to a range that its log only updates: the range starts
+    at an offset that is not negative, keeps its permissions, and has the
+    bytes of an integer before and after the run. -/
+theorem Shifts.of_bytes {m m₁ : Mem} {Z : Log} (past : Past m m₁ Z)
+    (H : ∀ r, valid_block m r.b → Only Z r → Upd Z r → 0 ≤ r.lo ∧
+      (∀ o, r.lo ≤ o → o < r.lo + r.n → PMap.get r.b m₁.mem_access o = PMap.get r.b m.mem_access o) ∧
+      ∃ bs e, proj_bytes (bytes r.n r.lo (contents m r.b)) = some bs ∧
+        bytes r.n r.lo (contents m₁ r.b) = inj_bytes (encode_int r.n (decode_int bs + e))) :
+    Shifts m m₁ Z := by
+  intro r hv ho
+  by_cases hu : Upd Z r
+  · obtain ⟨h0, ha, bs, e, hbs, hb⟩ := H r hv ho hu
+    refine ⟨e, On.of_bytes (σ := view m) (τ := view m₁) hbs (fun o h₁ h₂ => ⟨ha o h₁ h₂, ?_⟩) hb⟩
+    have hm : 0 < margin := size_chunk_pos _
+    change (if o = -margin then PMap.get r.b m₁.mem_access else fun _ _ => none) =
+      (if o = -margin then PMap.get r.b m.mem_access else fun _ _ => none)
+    rw [if_neg (by omega), if_neg (by omega)]
+  · exact ⟨0, fun b o hb => by
+      rw [bump_zero]; exact hb.1 ▸ past.same r.b o hv (ho.still hu (hb.1 ▸ hb))⟩
 
 /-! ## The call from the other memory -/
 
@@ -335,6 +359,19 @@ theorem call_rerun {σ' : Cells} (hu : w ≤ u)
       exact ⟨hb.1.trans same.1, hb.2.trans same.2, fun hp => (hLs r hr c i hx (alive hp)).symm⟩
     · rw [C.same c i hw hcov]
       exact ⟨same.1, same.2, fun hp => (hLo c i hcov (alive hp)).symm⟩
+
+/-! ## The two facts about a typed call
+
+They are all that the order proof takes from the typed semantics about
+updates: `call_shifts` and `call_bytes`. On this branch the logs have no
+updates, and both hold for that reason. -/
+
+/-- A call moves the integers in the slots that it only updates. With
+    updates in the logs, the last argument is the fact to take from the
+    typed semantics. -/
+theorem call_shifts {calm : Calm} {m : Mem} (hX : X.Local calm) (hp : Flat code)
+    (hc : callWith X N Λ code n b t vs m = some (v, L₁, Z)) : Shifts m L₁ Z :=
+  Shifts.of_bytes (local_past (callWith_local hX hp n b t vs) hc) fun _ _ _ hu => absurd hu Upd.never
 
 /-- `RerunsBytes` on this branch, where the logs have no updates: the other
     memory has the same cells, and the typed semantics is local. With updates

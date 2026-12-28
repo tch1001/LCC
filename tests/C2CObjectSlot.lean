@@ -146,3 +146,5 @@ open LCC.Cfrontend.C2CProof.Objects in
 #print axioms Reruns.of_bytes
 open LCC.Cfrontend.C2CProof.Objects in
 #print axioms call_bytes
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms Shifts.of_bytes
