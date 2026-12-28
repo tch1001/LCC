@@ -257,6 +257,7 @@ structure Resumes (w : World) (A : Abs) (cs : Bank) (result : Yield) : Prop wher
   clean : ∀ r, num r ∈ A.clean → (num r ∈ callee ∧ Clean w (cs.val r) (cs.word (num r))) ∨ (num r = 0 ∧ result.clean = true)
   short : ∀ r ∈ A.short, (r ∈ callee ∧ (cs.word r).toNat < 2^32) ∨ (r = 0 ∧ result.short = true)
   stale : A.stale = true
+  wide : A.wide = []
 
 /-- Suspended callers. The outermost return slot belongs to the machine
     caller: Asm keeps a null sentinel there, the machine an address. The
@@ -283,7 +284,7 @@ theorem Stack.weaken {E m mm e cs args args' result result'} (h : Stack E m mm e
     exact .base hs
   | call t l a b asm ret fr k room tail =>
     exact .call t l a ⟨b.link,b.plain,fun r h => (b.clean r h).imp_right fun ⟨h,h'⟩ => ⟨h,hr.1 h'⟩,
-      fun r h => (b.short r h).imp_right fun ⟨h,h'⟩ => ⟨h,hr.2 h'⟩,b.stale⟩
+      fun r h => (b.short r h).imp_right fun ⟨h,h'⟩ => ⟨h,hr.2 h'⟩,b.stale,b.wide⟩
       asm ret fr k (Nat.le_trans le room) tail
 
 /-- Stack arguments lie in the frame of the caller. -/
@@ -496,6 +497,41 @@ theorem Active.high {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.
     obtain ⟨e',cs',rfl,formed',_,tail,_⟩ := st.caller good len member line abs bound ret
     exact ih (by omega) formed' tail
 
+/-- Only the size of the frame and its data area matter. -/
+theorem Active.congr {T m b A B o lo hi} (h : Active T m b A o lo hi) (hf : B.frame = A.frame)
+    (ha : B.area = A.area) : Active T m b B o lo hi := by
+  cases h with
+  | here => rw [← ha]; exact .here
+  | up member line abs bound ret rest =>
+    exact .up member line abs bound (by rw [hf]; exact ret) (by rw [hf]; exact rest)
+
+/-- A range that is not empty belongs to a caller when the frame has no
+    data. Then the frame may change its size. -/
+theorem Active.lifted {T m b A B} {o o' lo hi : Int} (h : Active T m b A o lo hi) (hlt : lo < hi)
+    (ha : A.area.2 ≤ A.area.1) (hf : o + (A.frame : Int) = o' + (B.frame : Int)) : Active T m b B o' lo hi := by
+  cases h with
+  | here => omega
+  | up member line abs bound ret rest =>
+    exact .up member line abs bound (by rw [← hf]; exact ret) (by rw [← hf]; exact rest)
+
+/-- Data of active functions stays so when nothing changes at and above the
+    return slot of the innermost function. -/
+theorem Active.above {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {m m' : LCC.Mem} {mm mm' : Machine.Mem} {A o lo hi} (ha : Active E.table m E.w.stk A o lo hi) :
+    ∀ {e cs args result}, o = outer - ((e + A.frame : Nat) : Int) → Stack E m mm e cs args result →
+      Above E m m' mm mm' e → Active E.table m' E.w.stk A o lo hi := by
+  induction ha with
+  | here => exact fun _ _ _ => .here
+  | up member line abs bound ret rest ih =>
+    intro e cs args result ho st hab
+    have ret0 := ret
+    rw [return_slot ho] at ret0
+    obtain ⟨e',cs',he,_,_,tail,_⟩ := st.caller good len member line abs bound ret0
+    have ret' := hab.asm Mptr e _ (Nat.le_refl _) (.inl (by omega)) (Int.le_of_eq mptr_size) ret0
+    refine .up member line abs bound ?_ (ih (by omega) tail (hab.mono (by omega)))
+    rw [return_slot ho]
+    exact ret'
+
 /-- A store to the data of an active function keeps the tracked slots of all
     active functions. -/
 theorem Active.write {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
@@ -541,5 +577,47 @@ theorem Active.write {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E
       omega
     · exact hs.slot (by omega) (by omega) (by omega) (by omega) (.inr (by rw [mptr_size]; omega)) ret
     · exact read_other (by omega)
+
+/-- A store to the data of an active function keeps the data of all active
+    functions: the return addresses which lead to it are elsewhere. -/
+theorem Active.stays {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {m m' : LCC.Mem} {mm : Machine.Mem} {A o lo hi} (ha : Active E.table m E.w.stk A o lo hi)
+    {cells : List Memval} {j n : Nat}
+    (hs : Put m E.w.stk (POfs.unsigned (ofs (j : Int))) cells m')
+    (hn : cells.length = n) (hj : j ≤ E.w.depth) (h1 : lo ≤ outer - j)
+    (h2 : outer - j + n ≤ hi) : ∀ {e cs args result lo' hi'}, o = outer - ((e + A.frame : Nat) : Int) → A.Formed →
+      e ≤ E.w.depth → Stack E m mm e cs args result → Active E.table m E.w.stk A o lo' hi' →
+      Active E.table m' E.w.stk A o lo' hi' := by
+  induction ha with
+  | @here A o =>
+    intro e cs args result lo' hi' ho formed low st other
+    have := formed.2.2.2.2.2.1
+    exact other.above good len ho st (.put (mm := mm) (xs := List.replicate n 0) good.fits hs hn
+      List.length_replicate hj (by omega))
+  | @up A o f k l B lo hi member line abs bound ret rest ih =>
+    intro e cs args result lo' hi' ho formed low st other
+    cases other with
+    | here => exact .here
+    | @up _ _ f' k' l' B' _ _ member' line' abs' bound' ret' rest' =>
+      have ret0 := ret
+      rw [return_slot ho] at ret0
+      obtain ⟨e',cs',he,formed',_,tail,_⟩ := st.caller good len member line abs bound ret0
+      rw [ret] at ret'
+      injection ret' with ret'
+      injection ret' with r1 r2
+      obtain rfl := good.distinct f member f' member' r1
+      have hk : k = k' := by
+        have := congrArg BitVec.toNat r2
+        rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt bound, Nat.mod_eq_of_lt bound'] at this
+        exact this
+      subst hk
+      cases line.symm.trans line'
+      cases abs.symm.trans abs'
+      have hlo := rest.low
+      have room := good.fits.room
+      have lim := good.fits.limit
+      refine .up member line abs bound ?_ (ih h1 h2 (by omega) formed' (by omega) tail rest')
+      rw [return_slot ho]
+      exact hs.slot (by omega) (by omega) (by omega) (by omega) (.inr (by rw [mptr_size]; omega)) ret0
 
 end LCC.Binary.Calls

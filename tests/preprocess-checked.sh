@@ -34,4 +34,10 @@ grep -Fxq '( ( 123 ) + 1 )' "$work/angle.i"
 printf "TYPE x;\n" > "$work/alias.c"
 "${cmd[@]}" -DTYPE=int "$work/alias.c" > "$work/alias.i"
 grep -Fxq "int x ;" "$work/alias.i"
+# GNU C: variable arguments with a name, against the output of gcc.
+gcc -E -std=gnu11 -nostdinc tests/preprocess/named.c > "$work/named.i"
+"${cmd[@]}" --candidate "$work/named.i" tests/preprocess/named.c > "$work/named.out"
+grep -q 'p ( "%s" , "hello" ) ; if ( p ( "%s" , "hello" ) != 5 ) a ( ) ;' "$work/named.out"
+sed 's/hello/hallo/' "$work/named.i" > "$work/named-wrong.i"
+expect_failure --candidate "$work/named-wrong.i" tests/preprocess/named.c
 echo 'checked direct and candidate modes, angle headers, macro options and fail-closed errors'

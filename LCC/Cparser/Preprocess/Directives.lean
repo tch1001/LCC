@@ -17,6 +17,18 @@ def parameters (ts : Tokens) : Option Tokens := do
   guard (!params.dropLast.contains "__VA_ARGS__")
   return params
 
+/-- GNU C: in `#define f(a, rest...)` the variable arguments have the name
+    `rest`. This is `#define f(a, ...)` with `__VA_ARGS__` for `rest` in the
+    replacement list, where `__VA_ARGS__` itself may then not occur. -/
+def named (formals body : Tokens) : Option (Tokens × Tokens) :=
+  match formals.reverse with
+  | "..." :: name :: before =>
+    if name == "," then some (formals, body)
+    else if macroName name && !before.contains name && !body.contains "__VA_ARGS__" then
+      some (("..." :: before).reverse, body.map fun t => if t == name then "__VA_ARGS__" else t)
+    else none
+  | _ => some (formals, body)
+
 /-- Whitespace immediately after the macro name distinguishes an object
     replacement starting with '(' from a function parameter list. -/
 def definition (afterName : Tokens) : Option Macro := do
@@ -29,7 +41,8 @@ def definition (afterName : Tokens) : Option Macro := do
   | "(" :: ts =>
     let (formals, suffix) := ts.span (· != ")")
     let ")" :: body := suffix | none
-    let params ← parameters (compact formals)
+    let (formals, body) ← named (compact formals) body
+    let params ← parameters formals
     let body := trimmed body
     guard (pieces params body).isSome
     return .function params body

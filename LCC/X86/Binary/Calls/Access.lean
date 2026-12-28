@@ -99,6 +99,12 @@ private theorem set_ne {rs : regset} {d r : Ireg} {v : Val} (h : r ≠ d) :
 private theorem set_eq {rs : regset} {d : Ireg} {v : Val} :
     nextinstr_nf (Pregmap.set (.IR d) v rs) (.IR d) = v := if_pos rfl
 
+/-- The ranges which an assignment to `d` leaves. -/
+theorem Wide.assign {E : Env} {rs m A B e} {d : Ireg} {v : Val} (h : Wide E rs m A e) (hf : B.frame = A.frame)
+    (ha : B.area = A.area) (hw : ∀ x ∈ B.wide, x ∈ A.wide ∧ x.1 ≠ num d) :
+    Wide E (nextinstr_nf (Pregmap.set (.IR d) v rs)) m B e :=
+  h.move hf ha fun x hx => ⟨(hw x hx).1,fun r hr => set_ne fun e => (hw x hx).2 (by rw [← hr, e])⟩
+
 /-- All facts after a load which is matched in the destination. -/
 theorem Facts.assign {E : Env} {rs m s f k A e cs}
     {pc : Nat} {pc' : Int} {d : Ireg} {v : Val} {x : Word} {B : Abs} (h : Facts E rs m s f k pc A e cs)
@@ -205,8 +211,8 @@ theorem Facts.own_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e 
     {pc size : Nat} {i d ch rs' m'} {o : Nat} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (form : access i = some (.load d ch,.Addrmode (some .RSP) none (.inl (o : Nat))))
     (code : f.fetch pc = some ⟨size,loadOp ch (num d) ⟨some rsp,none,(o : Nat)⟩⟩)
-    (inside : o + width ch ≤ A.frame) (sp : d ≠ .RSP)
-    (next : f.Reaches (k+1) (A.loaded ch d (some o)) (pc+size))
+    (inside : o + width ch ≤ A.frame) (sp : d ≠ .RSP) (wide : Wide E rs m A e)
+    (next : f.Flows (k+1) (A.loaded ch d (some o)) (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hex⟩ := access_load form
@@ -219,7 +225,8 @@ theorem Facts.own_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e 
     (by rw [h.sp]; congr 2; omega) (by omega) (by omega) hl
   have hsmall : e + A.frame < 2^63 := by omega
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq (loadOp_exec hc),
-    (h.assign (B := A.loaded ch d (some o)) sp hv ⟨rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ ?_ fun r hr => loaded_short got_short hr).arrive next⟩
+    (h.assign (B := A.loaded ch d (some o)) sp hv ⟨rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ ?_ fun r hr => loaded_short got_short hr).flow
+      (wide.assign rfl rfl fun x hx => ⟨(List.mem_filter.mp hx).1,of_decide_eq_true (List.mem_filter.mp hx).2⟩) next⟩
   · intro r hr
     change r ∈ (if _ then _ else _) at hr
     split at hr
@@ -276,7 +283,7 @@ theorem Facts.argument_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
     (form : access i = some (.load d ch,.Addrmode (some .RAX) none (.inl (o : Nat))))
     (code : f.fetch pc = some ⟨size,loadOp ch (num d) ⟨some 0,none,(o : Nat)⟩⟩)
     (linked : A.link = true) (inside : o + width ch ≤ f.args) (sp : d ≠ .RSP)
-    (next : f.Reaches (k+1) (A.loaded ch d none) (pc+size))
+    (wide : Wide E rs m A e) (next : f.Flows (k+1) (A.loaded ch d none) (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hex⟩ := access_load form
@@ -291,7 +298,8 @@ theorem Facts.argument_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
     (by rw [h.link linked]; congr 2; omega) (by omega) (by omega) hl
   have hsmall : e + A.frame < 2^63 := by omega
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq (loadOp_exec hc),
-    (h.assign (B := A.loaded ch d none) sp hv ⟨rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ ?_ fun r hr => loaded_short got_short hr).arrive next⟩
+    (h.assign (B := A.loaded ch d none) sp hv ⟨rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ ?_ fun r hr => loaded_short got_short hr).flow
+      (wide.assign rfl rfl fun x hx => ⟨(List.mem_filter.mp hx).1,of_decide_eq_true (List.mem_filter.mp hx).2⟩) next⟩
   · intro r hr
     change r ∈ (if _ then _ else _) at hr
     split at hr
@@ -380,7 +388,8 @@ theorem reload_any {m m' : LCC.Mem} {b : LCC.Block} {o : Ptrofs} {v : Val}
   · contradiction
 
 /-- A store of any value in the frame. B are the facts afterwards. -/
-theorem Facts.stack_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A B e cs}
+theorem Facts.stack_store {E : Env} {ge : genv} (good : E.Good ge)
+    (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A B e cs}
     {pc size : Nat} {op : Op} {ch v x m'} {o : Nat} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (deep : E.Deep (.State rs m)) (hc : Chunk ch) (code : f.fetch pc = some ⟨size,op⟩) (choices : Nat → Flags)
     (hop : op.exec (E.at f (pc+size)) (choices 0) s = some { s with
@@ -396,7 +405,8 @@ theorem Facts.stack_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
       (p = o ∧ ch = .Mint64 ∧ v = .Vptr E.w.stk (ofs ((e : Int) - 8))))
     (spill : ∀ p ∈ B.spill, (p = o ∧ width ch = 8 ∧ Clean E.w v x) ∨
       (p ∈ A.spill ∧ (o + width ch ≤ p ∨ p + 8 ≤ o ∨ Calls.small ch = true ∨ Clean E.w v x)))
-    (next : f.Reaches (k+1) B (pc+size)) :
+    (wide : Wide E rs m A e) (ranges : B.area = A.area ∧ ∀ x ∈ B.wide, x ∈ A.wide)
+    (next : f.Flows (k+1) B (pc+size)) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State (nextinstr_nf rs) m') t := by
   obtain ⟨inside,csaved,cslot⟩ := clear
   have hj : ((e + A.frame : Nat) : Int) - (o : Int) = ((e + A.frame - o : Nat) : Int) := by omega
@@ -416,7 +426,9 @@ theorem Facts.stack_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
   have lim := good.fits.limit
   have hz := hc.chunk
   obtain ⟨b1,b2,b3,b4,b5,b6⟩ := hB
-  refine ⟨_,go,Facts.arrive (e := e) (cs := cs) ?_ next⟩
+  have hwide : Wide E (nextinstr_nf rs) m' B e :=
+    wide.above good len h.stack hAbove b1 ranges.1 fun x hx => ⟨ranges.2 x hx,fun _ _ => rfl⟩
+  refine ⟨_,go,Facts.flow (e := e) (cs := cs) ?_ hwide next⟩
   refine ⟨h.table,?_,by rw [b1]; exact h.sp,rfl,regs_nf h.regs,fun _ => clear_flags,floats_nf h.floats,w1,w2,w3,w4,
     h.stack.above good hAbove h.low,h.low,⟨?_,?_,?_,?_⟩,b2 ▸ h.kept,b3 ▸ h.link,b4 ▸ h.plain,b5 ▸ h.clean,
     b6 ▸ h.short⟩
@@ -497,20 +509,21 @@ theorem Facts.stack_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
     · exact cell' p (by omega) hd (fun i _ => .inr ⟨rfl,hw8⟩) (.inr (.inr (.inr hx)))
     · exact cell' p (formed.2.2.2.2.1 p hp) (h.frame.spill p hp).1 (fun i hi => .inl ((h.frame.spill p hp).2 i hi)) hx
 
-theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
+theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge)
+    (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A e cs fn}
     {pc size : Nat} {i r ch rs' m'} {o : Nat} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (deep : E.Deep (.State rs m))
     (form : access i = some (.store r ch,.Addrmode (some .RSP) none (.inl (o : Nat))))
     (code : f.fetch pc = some ⟨size,storeOp ch ⟨some rsp,none,(o : Nat)⟩ (num r)⟩)
-    (clear : A.Clear o (width ch))
-    (next : f.Reaches (k+1) (A.stored ch r o) (pc+size))
+    (clear : A.Clear o (width ch)) (wide : Wide E rs m A e)
+    (next : f.Flows (k+1) (A.stored ch r o) (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hex⟩ := access_store form
   rw [hex] at hx
   obtain ⟨hst,rfl⟩ := exec_store_inv hx
-  refine h.stack_store (B := A.stored ch r o) good formed deep hc code choices (storeOp_exec hc) (h.regs r) clear hst
-    ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ next
+  refine h.stack_store (B := A.stored ch r o) good len formed deep hc code choices (storeOp_exec hc) (h.regs r) clear hst
+    ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ wide ⟨rfl,fun _ hx => hx⟩ next
   · intro q p hq
     change (q,p) ∈ (if _ then _ else _) at hq
     split at hq
@@ -588,17 +601,19 @@ theorem Facts.data_load {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e
     (hop : op.exec (E.at f (pc+size)) (choices 0) s =
       some { s with rip := E.at f (pc+size), regs := set s.regs (num d) (got ch s.mem x.toNat) })
     (ha : Rel E.w a x) (hcl : Known E.w a) (hl : Mem.loadv ch m a = some v)
-    (next : f.Reaches (k+1) (A.fetched ch d) (pc+size)) :
+    (wide : Wide E rs m A e) (next : f.Flows (k+1) (A.fetched ch d) (pc+size)) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State (nextinstr_nf (Pregmap.set (.IR d) v rs)) m) t := by
   obtain ⟨b,o,rfl,hp⟩ := known_pointer h.data hcl hl
   have hclean := h.data.load good.fits hc hp ha hl
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   exact ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq hop,
-    (h.fetched sp hclean.rel (fun hs => small_scalar hc hs hl) hclean got_short).arrive next⟩
+    (h.fetched sp hclean.rel (fun hs => small_scalar hc hs hl) hclean got_short).flow
+      (wide.assign rfl rfl fun x hx => ⟨(List.mem_filter.mp hx).1,of_decide_eq_true (List.mem_filter.mp hx).2⟩) next⟩
 
 /-- A store through a clean address. -/
-theorem Facts.data_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
+theorem Facts.data_store {E : Env} {ge : genv} (good : E.Good ge)
+    (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A e cs}
     {pc size : Nat} {ch : MemoryChunk} {a v : Val} {x y : Word} {op : Op} {m' : LCC.Mem}
     (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (hc : Chunk ch)
     (code : f.fetch pc = some ⟨size,op⟩) (choices : Nat → Flags)
@@ -606,7 +621,8 @@ theorem Facts.data_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
       rip := E.at f (pc+size)
       mem := write s.mem x.toNat (digits (width ch) y.toNat) })
     (ha : Rel E.w a x) (hcl : Known E.w a) (hv : Rel E.w v y) (hst : Mem.storev ch m a v = some m')
-    (source : Calls.small ch = true ∨ Clean E.w v y) (next : f.Reaches (k+1) A.fresh (pc+size)) :
+    (source : Calls.small ch = true ∨ Clean E.w v y) (wide : Wide E rs m A e)
+    (next : f.Flows (k+1) A.fresh (pc+size)) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State (nextinstr_nf rs) m') t := by
   obtain ⟨b,o,rfl,hp⟩ := known_target h.data hcl hst
@@ -614,8 +630,10 @@ theorem Facts.data_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   obtain ⟨above,fr⟩ := Above.data (mm := s.mem) (xs := digits (width ch) y.toNat) good.fits (storev_put hst) hb hpl
     lo hi (digits_length ..)
+  have hwide : Wide E (nextinstr_nf rs) m' A.fresh e :=
+    wide.above good len h.stack (above e h.low) rfl rfl fun _ hx => ⟨hx,fun _ _ => rfl⟩
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq hop,
-    (Facts.fresh (A := A) (e := e) (cs := cs) ?_ clear_flags).arrive next⟩
+    (Facts.fresh (A := A) (e := e) (cs := cs) ?_ clear_flags).flow hwide next⟩
   refine ⟨h.table,?_,h.sp,rfl,regs_nf h.regs,fun _ => clear_flags,floats_nf h.floats,w1,h.bounded.store hst,w2,?_,
     h.stack.above good (above e h.low) h.low,h.low,fr formed h.frame,h.kept,h.link,h.plain,h.clean,
     h.short⟩
