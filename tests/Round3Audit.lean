@@ -51,6 +51,12 @@ open LCC
 #print axioms LCC.Integration.Source.translateImageRaw_bootable
 #print axioms LCC.Binary.Calls.checkImageRaw_runs
 #print axioms LCC.Binary.Calls.Booted.exists
+-- Read for the audit, not tested by it (entry 4, addendum; "Not reached").
+#print axioms LCC.AArch64.Executable.linux_program
+#print axioms LCC.AArch64.Executable.linux_heap_program
+#print axioms LCC.AArch64.Executable.linux_units_program
+#print axioms LCC.AArch64.Executable.linux_units_heap_program
+#print axioms LCC.Binary.Calls.Answers.until
 
 /-! ## 2. x86-64: from the raw text to the image -/
 

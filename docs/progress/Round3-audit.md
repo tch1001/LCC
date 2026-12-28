@@ -17,7 +17,7 @@ A verdict is one of: **holds as summarised**, **holds with caveats** (listed), *
 
 | What | Where | Result |
 | --- | --- | --- |
-| Axioms of 36 theorems (29 at the second merge, 7 more for entry 6); closed forms of the x86-64 and AArch64 theorems; the ARM start state (the proof was written here and is now in `LCC/ARM/Machine/Elf.lean`) | `tests/Round3Audit.lean` (`lake env lean tests/Round3Audit.lean`) | elaborates; every theorem depends on `propext`, `Classical.choice`, `Quot.sound` only |
+| Axioms of 41 theorems (29 at the second merge, 7 more for entry 6, 5 that were only read); closed forms of the x86-64 and AArch64 theorems; the ARM start state (the proof was written here and is now in `LCC/ARM/Machine/Elf.lean`) | `tests/Round3Audit.lean` (`lake env lean tests/Round3Audit.lean`) | elaborates; every theorem depends on `propext`, `Classical.choice`, `Quot.sound` only |
 | One unchanged C file end to end for each target, and the cases in which an accepted program does something else | `tests/round3-audit.sh`, programs in `tests/audit/` | output quoted in the entries |
 | Changed copies of accepted x86-64 images | `tests/audit-mutants.sh`, `tests/audit-mutants.py` | table in entry 2 |
 
@@ -403,6 +403,20 @@ caveats for a reader of "from raw C text to a Linux process":
 4. only `putchar`, `exit`, `malloc` and `free` from outside, and a kernel whose `write`
    succeeds.
 
+**Added with the fourth merge, read but not tested.** `Executable.linux_program`
+(`LCC/AArch64/LinuxPages.lean:479`), `linux_heap_program` (:493), `linux_units_program`
+(:507) and `linux_units_heap_program` (:519) put the theorems of this entry into one
+statement whose only premise is that the compiler wrote the file `f` for the C program `p`
+(`transf_c_executable syms size p check = .ok f`). The conclusion has three parts: a margin
+`G` exists (`margin syms p = some G`); a start state exists for every stack of at most 2^46
+bytes; and for every page size `P`, every stack size `N` that is a multiple of 16, every
+start state with `N + G + P` bytes of stack and all other zones that are aside, each
+behaviour of the process model is a behaviour of `p` with fewer undefined behaviours, or
+the beginning of one up to an instruction that needs one of the `G` bytes below the stack.
+"No other premise" is true of the program. The conditions inside the conclusion describe
+the process and are those of `process_linux` above, so the caveats of this entry apply
+unchanged. Axioms: the three (`tests/Round3Audit.lean`).
+
 ## 5. ARM: from CompCert C to a process on Linux
 
 `LCC.ARM.ExpandedC.build_backward` (`LCC/ARM/ExpandedC.lean:70`),
@@ -573,10 +587,10 @@ entry 2 stay as they are.
 
 ## Not reached
 
-- Lane elab's `Answers.until` (`TextExit.lean`, programs that end in `exit`), lane
-  aarch64-back's process theorems whose only premise is that the compiler wrote the file
-  (commits of 29 December), and lane arm's first state for volatile variables came with
-  the third and fourth merge and were not read.
+- Lane elab's `Answers.until` (`LCC/Driver/Integration/TextExit.lean:177`, programs that
+  end in `exit`) and lane arm's first state for volatile variables came with the third and
+  fourth merge and were not read; the axioms of the first are checked. Lane aarch64-back's
+  one-premise theorems were read (end of entry 4) and not tested.
 - The lanes' statements below the headline ones were not audited one by one
   (`translateWriterImage_*` for functions that write memory, the AArch64 heap forms beyond
   their statements, `ARM.Pipeline.Units.*`).
