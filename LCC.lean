@@ -597,6 +597,8 @@ import LCC.Cfrontend.C2CTrace
 import LCC.Cfrontend.C2CObjectCalm
 import LCC.Cfrontend.C2CObjectCells
 import LCC.Cfrontend.C2CObjectSlot
+import LCC.Cfrontend.C2CObjectUpdate
+import LCC.Cfrontend.C2CObjectPoke
 import LCC.Cfrontend.C2CObjectExpr
 import LCC.Cfrontend.C2CObjectContext
 import LCC.Cfrontend.C2CObjectMemory
@@ -607,6 +609,7 @@ import LCC.Cfrontend.C2CObjectResult
 import LCC.Cfrontend.C2CObjectReach
 import LCC.Cfrontend.C2CObjectDen
 import LCC.Cfrontend.C2CObjectMove
+import LCC.Cfrontend.C2CObjectRerun
 import LCC.Cfrontend.C2CObjectTree
 import LCC.Cfrontend.C2CObjectValue
 import LCC.Cfrontend.C2CObjectStmt

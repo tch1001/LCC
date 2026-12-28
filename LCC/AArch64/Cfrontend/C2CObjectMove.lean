@@ -10,6 +10,7 @@
 -/
 import LCC.AArch64.Cfrontend.C2CObjectOrder
 import LCC.AArch64.Cfrontend.C2CObjectReach
+import LCC.AArch64.Cfrontend.C2CObjectPoke
 import LCC.AArch64.Cparser.ObjectMove
 import LCC.AArch64.Cparser.ObjectModel
 
@@ -216,39 +217,76 @@ theorem moved_fresh {α β : Type} {c : Mem → Option (Out α)} {c' : Mem → O
 
 /-- A block that was created after `u` cannot be found in memory, except
     through bytes that `X` has written. So a computation without a conflict
-    with `X` does not know it. -/
+    with `X` does not know it. Both may update the same slots: then the
+    computation starts from the integers that `X` leaves there. -/
 theorem unseen_of {α β : Type} {c : Mem → Option (Out α)} {c' : Mem → Option (Out β)} {calm : Calm}
     (hc : Cparser.CSemantics.Objects.Local c calm) {r : World → α → β → Prop} {u : World} {m₁ m₂ : Mem} {a : α} {X Y : Log}
-    (hp : Past u.left m₁ X) (h : c m₁ = some (a, m₂, Y)) (hap : apart X Y)
+    (hp : Past u.left m₁ X) (hm : Shifts u.left m₁ X) (h : c m₁ = some (a, m₂, Y)) (hap : apart X Y)
     (hs : ∀ z : World, u ≤ z → Sim z r (c z.left) (c' z.right)) : Unseen u.left m₁ Y := by
+  obtain ⟨l, hl⟩ := Upd.list Y
   have old : ∀ {b x}, u.map b = some x → valid_block u.left b := fun {b x} h =>
     Mem.valid_block_inject_1 (delta := x.2) h u.inj
+  -- a byte that `Y` touches is as before, or in a slot that both update
+  have cell : ∀ {b o}, valid_block u.left b → Touches Y b o → view m₁ b o = view u.left b o ∨
+      ∃ q d, q ∈ l ∧ q.has b o ∧ On q (view m₁) (bump q d (view u.left)) := by
+    intro b o hb ht
+    have keep : ¬ Writes X b o → view m₁ b o = view u.left b o := hp.same b o hb
+    rcases ht with ht | ht
+    · exact .inl (keep fun hw => ((apart_touch hap).1 hw).1 ht)
+    · rcases writes_cases ht with ht | ⟨q, hq, hx⟩
+      · exact .inl (keep fun hw => ((apart_touch hap).1 hw).2 ht)
+      · obtain ⟨d, hd⟩ := hm q (hx.1 ▸ hb) (apart_only hap hq)
+        exact .inr ⟨q, d, hl q hq, hx, hd⟩
+  have same : ∀ {b o}, valid_block u.left b → Touches Y b o →
+      (view m₁ b o).perm = (view u.left b o).perm ∧ (view m₁ b o).all = (view u.left b o).all := by
+    intro b o hb ht
+    rcases cell hb ht with e | ⟨q, d, _, hx, hd⟩
+    · rw [e]; exact ⟨rfl, rfl⟩
+    · rw [hd b o hx]; exact bump_perm ..
   have access : ∀ {b x o}, u.map b = some x → Touches Y b o ∨ Touches Y b (-margin) →
       PMap.get b m₁.mem_access o = PMap.get b u.left.mem_access o := by
     rintro b x o hb (h | h)
-    · exact congrArg Cell.perm (hp.same b o (old hb) fun hw => h.elim ((apart_bytes hap).1 hw).1 ((apart_bytes hap).1 hw).2)
-    · have := congrArg Cell.all
-        (hp.same b (-margin) (old hb) fun hw => h.elim ((apart_bytes hap).1 hw).1 ((apart_bytes hap).1 hw).2)
+    · exact (same (old hb) h).1
+    · have := (same (old hb) h).2
       simp only [view, if_true] at this
       rw [this]
   have perm : ∀ {b x o k p}, u.map b = some x → Touches Y b o ∨ Touches Y b (-margin) →
       (Mem.perm m₁ b o k p ↔ Mem.perm u.left b o k p) := fun hb h => by
     unfold Mem.perm; rw [access hb h]
-  let z : World := ⟨u.map, Mem.prune (Touches Y) m₁, u.right, u.ren, Mem.prune_inject u.ren
-    (fun b b' o k p hb hY h => by simpa using Mem.perm_inject hb u.inj ((perm hb hY).mp h))
+  -- the other side with the integers of these slots
+  have permR : ∀ {b o k p}, Mem.perm (cover u.map m₁ l u.right) b o k p ↔ Mem.perm u.right b o k p := by
+    intro b o k p; unfold Mem.perm; rw [cover_access]
+  have validR : ∀ {b}, valid_block u.right b → valid_block (cover u.map m₁ l u.right) b := by
+    intro b hb; unfold Mem.valid_block; rw [cover_next]; exact hb
+  let z : World := ⟨u.map, Mem.prune (Touches Y) m₁, cover u.map m₁ l u.right, u.ren, Mem.prune_inject u.ren
+    (fun b b' o k p hb hY h => permR.mpr (by simpa using Mem.perm_inject hb u.inj ((perm hb hY).mp h)))
     (fun b b' o hb h hY => by
-      change memval_inject _ (contents m₁ b o) _
-      have := congrArg Cell.val
-        (hp.same b o (old hb) fun hw => hY.elim ((apart_bytes hap).1 hw).1 ((apart_bytes hap).1 hw).2)
-      change contents m₁ b o = contents u.left b o at this
-      rw [this]
-      simpa [contents] using u.inj.mi_inj.mi_memval _ _ _ _ hb ((perm hb (.inl hY)).mp h))
+      change memval_inject _ (contents m₁ b o) (contents (cover u.map m₁ l u.right) b' o)
+      by_cases hd : ∃ q ∈ l, q.has b o ∧ ∃ bs, proj_bytes (bytes q.n q.lo (contents m₁ q.b)) = some bs
+      · obtain ⟨q, hq, ⟨rfl, h₁, h₂⟩, bs, hbs⟩ := hd
+        rw [cover_at u.ren.inj hb hbs h₁ h₂ l _ hq]
+        obtain ⟨x, hx⟩ := slot_byte hbs h₁ h₂
+        rw [hx]; constructor
+      · have e : contents (cover u.map m₁ l u.right) b' o = contents u.right b' o :=
+          cover_keep l _ (fun q hq δ bs hf hbs h₁ h₂ =>
+            absurd ⟨q, hq, ⟨u.ren.inj hb hf, h₁, h₂⟩, bs, hbs⟩ hd) rfl
+        have e₂ : contents m₁ b o = contents u.left b o := by
+          rcases cell (old hb) hY with e | ⟨q, d, hq, hx, hd'⟩
+          · exact congrArg Cell.val e
+          · have hn : proj_bytes (bytes q.n q.lo (data (view m₁) q.b)) = none := by
+              cases hbs : proj_bytes (bytes q.n q.lo (data (view m₁) q.b)) with
+              | none => rfl
+              | some bs => exact absurd ⟨q, hq, hx, bs, hbs⟩ hd
+            exact congrArg Cell.val (hd'.none hn b o hx)
+        rw [e, e₂]
+        simpa [contents] using u.inj.mi_inj.mi_memval _ _ _ _ hb ((perm hb (.inl hY)).mp h))
     (fun b hb => u.inj.mi_freeblocks b (mt hp.valid hb))
-    (fun b b' d h => Mem.valid_block_inject_2 h u.inj)
+    (fun b b' d h => validR (Mem.valid_block_inject_2 h u.inj))
     (fun b b' o k p hb hY h => by
-      have := u.inj.mi_perm_inv _ _ _ _ _ _ hb (by simpa using h)
+      have := u.inj.mi_perm_inv _ _ _ _ _ _ hb (by simpa using permR.mp h)
       exact this.imp (perm hb hY).mpr (mt (perm hb hY).mp))⟩
-  have hz : u ≤ z := ⟨fun h => h, fun h k => by rw [h] at k; contradiction, hp.valid, fun h => h, fun _ h => h⟩
+  have hz : u ≤ z := ⟨fun h => h, fun h k => by rw [h] at k; contradiction, hp.valid, fun h => validR h,
+    fun _ h => h.of_iff fun _ _ _ => permR⟩
   obtain ⟨_, _, v, hv, _, _, hlog, _⟩ := moved_fresh (w := z) hc h (Mem.prune_agree _ _) (hs z hz)
   intro b o hn hb
   have key : ∀ {k lo hi}, .bytes k b lo hi ∉ Y := by
@@ -725,6 +763,18 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) {calm : Calm} (hX' 
               exact .inject_ptr _ _ _ _ _ (hj'₁ hd) (by rw [he', he, add_zero])
           | val_inject_undef => constructor
           | _ => cases hv'; constructor
+
+/-! ## Calls that update slots
+
+Two facts about a typed call and the slots that it only updates. They are
+all that the order proof takes from the typed semantics about updates. On
+this branch the logs have no updates, and both hold for that reason. The
+second one, `call_bumped`, is in `C2CObjectRerun`. -/
+
+/-- A call moves the integers in the slots that it only updates. -/
+theorem call_shifts {calm : Calm} (hX : X.Local calm) (hp : Flat code)
+    (hc : callWith X N Λ code n b t vs m = some (v, L₁, Z)) : Shifts m L₁ Z :=
+  (local_past (callWith_local hX hp n b t vs) hc).shifts fun _ => Upd.never
 
 end
 
