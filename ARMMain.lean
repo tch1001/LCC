@@ -103,11 +103,25 @@ def write (file : String) (contents : ByteArray) : IO Unit := do
   IO.FS.writeBinFile file contents
   IO.setAccessRights file ⟨⟨true, true, true⟩, ⟨true, false, true⟩, ⟨true, false, true⟩⟩
 
+def settledWarning : String :=
+  "the volatile global variables are ordinary memory in the executable, and the theorem is about the program without the qualifier on them"
+
 /-- Write an executable. -/
 def executable (a : Arguments) (o : Pipeline.Options) (input : String) (unit : Pipeline.Source o.cfg) : IO UInt32 := do
   let some file := a.output | fail "-static needs an output file"
   let size := (a.stack.getD 0x100000).toNat
-  match Pipeline.hostedExecutable o size a.stack.isSome unit with
+  let made ← match Pipeline.hostedExecutable o size a.stack.isSome unit with
+    | .ok contents => pure (.ok contents)
+    | .error e =>
+      -- A process has no devices among its variables.
+      if unit.unsettled then
+        match Pipeline.hostedExecutable o size a.stack.isSome unit.settled with
+        | .ok contents =>
+          IO.eprintln s!"lcc-arm: warning: {input}: {settledWarning}"
+          pure (.ok contents)
+        | .error e => pure (.error e)
+      else pure (Except.error e)
+  match made with
   | .error e => fail s!"{input}: {e}"
   | .ok contents =>
     if a.stack.isNone then
@@ -127,11 +141,19 @@ def executableUnits (a : Arguments) (o : Pipeline.Options) (inputs : List String
   | .ok ([], _) => fail "no input file"
   | .ok (unit :: units, warnings) =>
     warnings.forM IO.eprintln
-    match Pipeline.Units.hostedExecutable o size.toNat (.add unit units) with
-    | .error e => fail e
+    let all := Pipeline.Units.add unit units
+    match Pipeline.Units.hostedExecutable o size.toNat all with
     | .ok contents =>
       write file contents
       return 0
+    | .error e =>
+      if !all.unsettled then return ← fail e
+      match Pipeline.Units.hostedExecutable o size.toNat all.settled with
+      | .error e => fail e
+      | .ok contents =>
+        IO.eprintln s!"lcc-arm: warning: {settledWarning}"
+        write file contents
+        return 0
 
 def main (argv : List String) : IO UInt32 := do
   let a ← match arguments {} argv with

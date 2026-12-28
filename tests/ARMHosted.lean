@@ -125,7 +125,52 @@ def units : List String :=
    "int getchar(void); void say(const char *); int main(void) { say(\"in: \"); return getchar(); }"]
 #guard configs.all fun cfg => units.permutations.all fun l => (link cfg l "x").toOption == some (some (bytes "in: ", 120))
 
+/- Linux can start the files: their segments are apart and below 2 GiB with the stack, so a first state exists. -/
+#guard configs.all fun cfg => (Pipeline.hostedExecutable { cfg } 4096 true =<< source { cfg } capitals).toOption.any (Elf.startable · 4096)
+#guard !Elf.startable (ByteArray.mk #[1, 2, 3]) 4096
+
+/-! ## Volatile accesses -/
+
+/- The objects of a function are memory, whatever their type says: bytes,
+   halfwords, words and floats through a volatile type. -/
+#guard prints "
+int putchar(int);
+int main(void) {
+  volatile int a = 40; volatile unsigned char b = 250; volatile short c = -3; volatile signed char e = -100;
+  volatile unsigned short u = 65535; volatile float f = 1.5f; volatile double d = 2.25;
+  a += 2; b += 10; c *= 2; e -= 100; u += 3; f += f; d *= 4;
+  putchar('0' + (int)f); putchar('0' + (int)d); putchar('0' + u);
+  return a + b + c + e;
+}" "" "392" 96
+/- A volatile global variable is a device in CompCert C, and a process has none. -/
+def device := "
+int putchar(int);
+volatile int ticks = 7; volatile unsigned char flag = 1;
+int main(void) { flag = 2; ticks = ticks + flag; putchar('0' + ticks); return ticks; }"
+#guard configs.all fun cfg => !(talk cfg device "").isOk
+/- The same text with these variables as memory is another program, which has an executable. -/
+def settledTalk (cfg : Config) (text given : String) : Except String (Option (List (BitVec 8) × Int32)) := do
+  let o : Pipeline.Options := { cfg }
+  let f ← Pipeline.hostedExecutable o 4096 true (← source o text).settled
+  return (boot f).bind fun s => converse cfg.target 20000 s (bytes given) []
+#guard configs.all fun cfg => (settledTalk cfg device "").toOption == some (some (bytes "9", 9))
+#guard configs.all fun cfg => (source { cfg } device).toOption.any fun s => s.unsettled && !s.settled.unsettled
+#guard configs.all fun cfg => (source { cfg } capitals).toOption.any fun s => !s.unsettled
+/- A volatile variable that the program does not use is no obstacle. -/
+#guard prints "static volatile int unused = 1; int main(void) { return 3; }" "" "" 3
+
 /-! ## Axioms -/
+
+/-- info: 'LCC.ARM.A32.Elf.started_exists' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Elf.started_exists
+/-- info: 'LCC.ARM.A32.volatile_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms volatile_step
+/-- info: 'LCC.ARM.A32.calm_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms calm_ok
+/-- info: 'LCC.ARM.Pipeline.settle_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Pipeline.settle_same
+/-- info: 'LCC.ARM.Pipeline.settle_settled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Pipeline.settle_settled
 
 /-- info: 'LCC.ARM.Events.hosted_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Events.hosted_ok
