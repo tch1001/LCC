@@ -445,7 +445,7 @@ order in which they seemed useful:
 3. Volatile globals, whose reads and writes are events with values from outside, and definitions with
    variable arguments: they need a typed semantics first.
 
-## 2026-12-29 · Two operands that update the same integer (second agent of the lane; tips 0cedd75, 4bcc9bf, 5015943, fc0bed9, 8b7d556)
+## 2026-12-29 · Two operands that update the same integer (second agent of the lane; tips 0cedd75, 4bcc9bf, 5015943, fc0bed9, 8b7d556, 71baf50)
 
 **Central limit, as before.** Every theorem of this lane has the premise that the typed program has a
 result (`value … = some …` for an expression, a typed run for a unit). A typed result exists only if
@@ -455,8 +455,8 @@ without a typed result.
 **State in one paragraph.** The order proof (typed value ⇒ every evaluation order of `Csem` reaches this
 value) now has *slots*: ranges of bytes that hold an integer and that two operands may both update,
 as in `f() + g()` where both functions do `count++;`. The proof is complete on this branch up to two
-facts about typed calls, `call_shifts` (`LCC/Cfrontend/C2CObjectMove.lean:769`) and `call_bytes`
-(`LCC/Cfrontend/C2CObjectRerun.lean:342`). On this branch (typed e0ab996) the logs have no update entries,
+facts about typed calls, `call_shifts` and `call_bytes` (`LCC/Cfrontend/C2CObjectRerun.lean:372`, `:379`).
+On this branch (typed e0ab996) the logs have no update entries,
 so the set of slots is empty, both facts hold for that reason (`Upd.never`, `C2CObjectUpdate.lean:36`), and
 **the theorems about programs say exactly what they said before**: no statement of `C2CObjectStmt.lean`
 and later, and none in `LCC/Driver/Integration`, has changed. `tests/c` 37 is not covered yet. Root
@@ -494,20 +494,24 @@ and the way out are under "What is missing" below.
    this site. `Carried.exists` and `Carried.rebase` (`C2CObjectSlot.lean:244`, `:276`) give the cells after
    the call for every such caller.
 
-6. `C2CObjectRerun.lean` (5015943, fc0bed9, 8b7d556): the call when the caller has other integers in the
-   slots that the call only updates. `shiftAll` (`:33`) is the memory with these integers (`shiftAll_on`,
-   `:57`). `Reruns` (`:126`) is the one fact about the typed run that is needed: from that memory the call
+6. `C2CObjectRerun.lean` (5015943 to 71baf50): the call when the caller has other integers in the slots
+   that the call only updates. `shiftAll` (`:36`) is the memory with these integers (`shiftAll_on`, `:60`).
+   `Reruns` (`:150`) is the one fact about the typed run that is needed: from that memory the call
    gives the same value and log, and its memory differs from the old result by the same amounts in
-   these slots and nowhere else, at the bytes that exist after the run. `call_rerun` (`:214`) derives
+   these slots and nowhere else, at the bytes that exist after the run. `call_rerun` (`:238`) derives
    from `Reruns` all that `site_arena` uses: it builds the world of the caller with the integers on
    both sides (`cover` for the other side, the injection by `Renaming.inject`) and compares the cells
-   after the call. `RerunsBytes` (`:145`) is the same fact in the form in which typed states such
+   after the call. `RerunsBytes` (`:169`) is the same fact in the form in which typed states such
    things, by the bytes of the integers in a set of slots before and after both runs;
-   `Reruns.of_bytes` (`:163`) derives `Reruns` from it, given that a slot which the log only updates
-   has the bytes of an integer before the run. `On.of_bytes`, `On.of_ints` (`:87`, `:107`) turn bytes into
-   moved slots. On this branch `call_bytes` (`:342`) proves `RerunsBytes` from the locality of the typed
-   semantics (so the condition is not empty: it holds where there are no updates), `call_reruns`
-   (`:382`) is `Reruns.of_bytes` with it, and `call_bumped` (`:392`) is `call_rerun` with that.
+   `Reruns.of_bytes` (`:187`) derives `Reruns` from it, given that a slot which the log only updates
+   has the bytes of an integer before the run. `Shifts.of_bytes` (`:123`) does the same for the other
+   fact (a call moves the integers in the slots that it only updates): it asks, for a slot that
+   the log updates and touches in no other way, for an offset that is not negative, unchanged
+   permissions, and the bytes of an integer before and after. `On.of_bytes`, `On.of_ints` (`:90`, `:110`)
+   turn bytes into moved slots. On this branch `call_shifts` (`:372`) and `call_bytes` (`:379`) give the
+   two arguments for the reason that there are no updates (`call_bytes` from the locality of the
+   typed semantics, so `RerunsBytes` is not an empty condition); `call_reruns` (`:419`) is
+   `Reruns.of_bytes` with it, and `call_bumped` (`:429`) is `call_rerun` with that.
 
 Premises of `expr_runs`, in words: the context of the typed run is related to the program's
 (`Active`), the unit's functions fulfil `Calls` (induction hypothesis for the calls), the converted
@@ -526,7 +530,9 @@ and leaves them moved alike). Three steps remain in this lane:
 1. `C2CObjectUpdate.lean`: `Upd Z r := .bytes .update r.b r.lo (r.lo + r.n) ∈ Z`, `Sets` := a write that
    is not an update; then `writes_cases`, `Upd.writes`, `Sets.span`, the `append`/`settle` lemmas, `Upd.list`,
    `apart_touch`, `apart_slots` from `Access.clash` (typed's `apart_writes`, `apart_free`). `Upd.never` goes.
-2. `call_shifts` from `After.updated` (with `Counted.adds` of typed's `ObjectUpdate.lean` and `On.of_ints`).
+2. `call_shifts`: the last argument of `Shifts.of_bytes`, from `After.updated`. Typed's `Counted` has the
+   three parts in this form (`0 ≤ lo`, the same permissions on the range, and with `Counted.before` and
+   `Counted.adds` the bytes before and after).
 3. `call_bytes`, that is `RerunsBytes` for a call, from `After.near` (or from a form of typed's
    `After.shifted` for a set of ranges, which typed is considering; the request with the exact
    statement is on the board, entry of 01:32): translate `getN` to `bytes` with `getN_bytes`. And in
@@ -568,7 +574,7 @@ not be finished and pushed before 02:50.
 | Command | Result |
 |---|---|
 | `lean-job lake build LCC` | Build completed successfully (3033 jobs) |
-| `lean-job lake env lean tests/C2CObjectSlot.lean` | no error; 32 `#print axioms`, all within `propext`, `Classical.choice`, `Quot.sound` |
+| `lean-job lake env lean tests/C2CObjectSlot.lean` | no error; 33 `#print axioms`, all within `propext`, `Classical.choice`, `Quot.sound` |
 | `LEAN_JOB=lean-job tests/integration/check-wide.sh` (at 4bcc9bf, 01:09) | exit 0: 55 programs with a typed result, each agrees with the native run of LCC (and of GCC where GCC compiles the flags); the 22 refused ones are exactly the list in the script; 7 not run (slow) |
 | `RESULTS=<output of check-wide> LEAN_JOB=lean-job tests/integration/coverage.sh` | exit 0; the table at the end |
 
