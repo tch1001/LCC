@@ -120,4 +120,23 @@ def fragments (chunk : MemoryChunk) : Option (Mem × Block) :=
 #guard ((fragments .Mint64).bind fun (m, b) => Mem.load .Mint64 m b 0) == some (.Vlong (I64.repr 5))
 #guard ((fragments .Mint64).map fun (m, b) => solid m [.bytes .read b 0 8]) == some true
 
+/-- Two calls in one expression, in either order. The functions are those of a unit without nested
+    blocks (`hc`, as in `callWith_local`), and the model of the library is local. If the calls make
+    no new block and their logs have no conflict, the second call gives the same value and log when
+    it runs first, and the first call the same after it. Both may count in the same variable
+    (`g++;`): two updates of one range are no conflict. -/
+theorem calls_either {X : Model} {calm : Calm} (hX : X.Local calm) {N : Names} {Λ : Layout}
+    {code : Block → Option Callee} (hc : ∀ b f, code b = some (.defined f) → nested f.fd_body = [])
+    (n : Nat) {f g : Block} {tf tg : Ctypes.type} {vs ws : List Val} {m m₁ m₂ : Mem} {a b : Val}
+    {L K : Log} (h : callWith X N Λ code n f tf vs m = some (a, m₁, L))
+    (k : callWith X N Λ code n g tg ws m₁ = some (b, m₂, K))
+    (hn : m₁.nextblock = m.nextblock) (hn' : m₂.nextblock = m₁.nextblock) (hp : apart L K) :
+    ∃ m₃ m₄, callWith X N Λ code n g tg ws m = some (b, m₃, K) ∧
+      callWith X N Λ code n f tf vs m₃ = some (a, m₄, L) :=
+  let ⟨m₃, m₄, h₁, h₂, _⟩ :=
+    After.either (callWith_local hX hc n f tf vs) (callWith_local hX hc n g tg ws) h k hn hn' hp
+  ⟨m₃, m₄, h₁, h₂⟩
+
+#print axioms calls_either
+
 end LCC.Cparser.CSemantics.Objects.CountTests

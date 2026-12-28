@@ -396,7 +396,7 @@ has two.
   bytes `bs` of the first memory named). `Mem.Near.one`, `Mem.Near.bytes`,
   `Mem.Holds.put`, `Mem.Stored.bytes`, `Mem.Counted.adds`.
 * Two operands in either order (`ObjectEither.lean`, this lane's own
-  soundness statement for updates). `After.either` (`:106`): `c` and `d`
+  soundness statement for updates). `After.either` (`:103`): `c` and `d`
   are local computations, `c` runs from `m` and gives `(a, m₁, X)`, `d` runs
   from `m₁` and gives `(b, m₂, Y)`, neither makes a new block, and the logs
   have no conflict (`apart X Y`, which lets both update the same integers).
@@ -404,7 +404,12 @@ has two.
   `X`. So the two values and the two logs are the same in both orders, also
   for two calls that count in the same variable. `After.seen` (`:60`): what
   one run changes, seen from the other log, is only the integers that both
-  update. `Mem.Near.symm` (`:21`), `apart_symm` (`:45`).
+  update. `Mem.Near.symm` (`:21`), `apart_symm` (`:44`).
+  For calls: `calls_either` in `tests/ObjectCount.lean` is the theorem with
+  `callWith` for both operands (from `callWith_local`): two calls of
+  functions of a unit without nested blocks, with a local model of the
+  library, that make no new block and have no conflict, give the same two
+  values and logs in the other order.
 
 Premises, in plain words:
 
@@ -431,8 +436,11 @@ Premises, in plain words:
   program. **Not in the conclusion:** that the memories at the end of the
   two orders are equal (the theorem gives `Near` between the memories in
   between), and operands that make new blocks, which is every call of a
-  function with parameters or local variables. The order proof for those
-  renames blocks and is lane c2c's.
+  function with parameters or local variables (`runFun` allocates one block
+  for each; that a call of a function without them leaves `nextblock` as it
+  is I read off `runFun` and did not prove, so it is a premise of
+  `calls_either`). The order proof for calls with new blocks renames blocks
+  and is lane c2c's.
 * `count_local` has one more premise than at bc2a7d8: the plain evaluation
   of the same expression is local (used where the range is not solid).
   `drop_local` supplies it from `value_local`.
@@ -553,7 +561,7 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
   2501 jobs, passed (01:54).
 * `lake build LCC` with `ObjectEither.lean`: 2502 jobs, passed (01:58).
 * `lake env lean tests/ObjectCount.lean` (01:58, at the tip): exit status
-  0; 31 `#print axioms` lines, all within `propext`, `Classical.choice`,
+  0; 32 `#print axioms` lines (with `calls_either`), all within `propext`, `Classical.choice`,
   `Quot.sound`; 4 guards for the memory with the fragments of a `long` (it
   loads as that `long` and is not `solid`; after a store with `Mint64` it
   is). 8 guards for units
