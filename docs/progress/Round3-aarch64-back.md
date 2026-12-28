@@ -165,6 +165,13 @@ with CompCert's passes from C:
   any address above it. `pages_rights`: these are `Rights`, if one more page is free below the stack. `Rights.union`: other mappings do no harm,
   if they are not in the `G` bytes below the stack or at address 0. `linux_run` and `linux_heap_run`: at any time, what the process has done is
   the beginning of what the program does, if this has no undefined behavior; so nothing is lost for programs that never end.
+  `linux_process`, `linux_units_process`, `linux_heap_process` and `linux_units_heap_process` are the four theorems for any stack with
+  these rights written out (`Elf.linux`: the pages of the file, the stack, and what else the kernel maps, which is `Aside`: not at address
+  0 and not in the `G` bytes below the stack). The premise `Rights` is gone, since each file that the compiler writes can be mapped page by
+  page (`executable_pages`, `heap_pages`, `units_pages`, `units_heap_pages`). `linux_process_run` and `linux_heap_process_run` are the
+  theorems for any time. `Elf.starts`: a first state as `Elf.Started` describes it exists for each written file and each stack of at most
+  `2 ^ 46` bytes (`executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts`); for this the writer now checks that the
+  segments end below `2 ^ 46` (`Elf.checkRoom`), which changed none of the test files. So these theorems are not empty.
 - `Integration/AnyStack.lean`: the file does not depend on the number of bytes of stack that the compiler was told (`translateAny_stack`),
   so the theorems hold for the stack that a process happens to have. `translateAny_linux` and `translateHeapAny_linux` put this together:
   if the text writes `bytes` and exits with `status`, each process that Linux makes from the file, with its pages and any
@@ -189,6 +196,13 @@ single encodings with LLVM's.
   stay volatile in all passes, and `hosted_correct` relates the process to `Csem.semantics (hosted p)`. Not proved: that
   each behavior of `hosted p` is one of `p` without the volatile events. This needs a condition on `p`, since CompCert does not
   check the bounds of an access to a volatile variable: `(&v)[100]` is an event there and another variable on the machine.
+  The condition has to exclude more than that. An access that is not volatile reads and writes the memory of the variable in
+  CompCert's semantics too, without an event: the assignment of a whole structure, or an access through a pointer to the type
+  without `volatile`. The volatile reads of the same variable get their values from the device and never see these writes; in
+  `hosted p` all accesses see the same memory. And a value that is not a number or the address of a public symbol cannot be in
+  an event. So the behaviors of `hosted p` are behaviors of `p` (with the device that answers each read with the last value
+  written) only if every access to a volatile variable is a volatile access of a scalar inside the variable. This is a property
+  of the executions, not of the text, and it would stay a premise.
 - Annotations, inline assembly, `CMN` with a register and block sizes for which a branch or an address does not
   fit its field are refused.
 - **Variadic functions and `printf`.** A function that is defined with `...` and reads its arguments needs `va_start`. CompCert's
@@ -369,7 +383,12 @@ are not trusted.
 | `Executable.linux_heap_signal`, `linux_units_heap_signal` | CompCert C with `malloc` and `free` | the same, or the early end is the store at address 0 in `malloc` when the arena is full | none |
 | `Executable.linux_run`, `linux_heap_run` (`LinuxPages.lean`) | CompCert C | at any time, what the process has written is the beginning of a behavior of the program, also for programs that never end | the C program has no undefined behavior |
 | `Executable.pages_rights`, `Rights.union` (`LinuxPages.lean`) | | the rights that Linux gives page by page are those that the theorems above want | one more page is free below the stack |
+| `Executable.linux_process`, `linux_units_process`, `linux_heap_process`, `linux_units_heap_process`, and `linux_process_run`, `linux_heap_process_run` for any time (`LinuxPages.lean`) | CompCert C, one or several units, with or without `malloc` | the second and third row for a process with pages of 4, 16 or 64 KiB, a stack of any `N` bytes (a multiple of 16) and the other mappings of the kernel | none. The model of Linux appears as: the first state is `Elf.Started` with `N + G` bytes and one page between the file and SP, and the other mappings are `Aside` |
+| `Elf.starts`, `Executable.executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts` (`LinuxPages.lean`) | | such a first state exists, for each file that the compiler writes and each stack of at most `2 ^ 46` bytes | none |
 | `Source.translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` (lane `aarch64-front`, `Integration/`) | the raw text | the process writes the bytes of the text and ends with its status; for any stack: or the first of these bytes and then the early end above | the text has an execution that writes these bytes and ends, and the kernel writes every byte |
+
+`linux_process` is the theorem to quote for a C program: it has an explicit "or the stack overflows" outcome, and no premise that a
+reader would have to check on the file or on the program.
 
 Removed or absent: there is no premise about external functions. A file exists only if every external function of the program is
 `putchar`, `getchar`, `exit`, `malloc` or `free`, whose code is part of the file and of the proof; other programs are refused with
@@ -459,7 +478,11 @@ Suspected defects of CompCert 3.17 for AArch64. Nothing was reported, and neithe
 ## Next steps
 
 - `free` could give memory back. This needs an invariant about the free blocks, and `free` must stay correct for a pointer into a block that has a
-  number before it which looks like a header: CompCert's `free` is defined for it.
+  number before it which looks like a header: CompCert's `free` is defined for it. A first step that is sound even then: keep the exact
+  end of the last block in the cell (not rounded), put a block at the next multiple of 16 after 8 bytes for its size, and let `free(p)` with
+  size `n` before `p` lower the end to `p - 8` if `p + n` is the end. These are exactly the bytes that CompCert's `free` frees, whether
+  the header is real or not. The proof has to change where it uses that the rights of the program only grow (`Zones.withHeap`,
+  `World.grow` in `Machine/Heap.lean`): after such a `free` they shrink, and a later block gets addresses that an earlier block had.
 - Volatile global variables: a condition on the C program under which `Executable.hosted` loses nothing (see the limits above).
 - The alignment check of SP on hardware: one run of the two-line program of `Upstream findings` and of a few executable files on an
   AArch64 machine would test what no emulator here does.

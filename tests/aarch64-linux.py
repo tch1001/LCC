@@ -29,10 +29,23 @@ which the kernel hands it over. Checked for every program and kernel:
   (aarch64-elf.py) and ends with the same status, with the usual stack limit
   and with a limit of the bytes in NAME.stack and 64 KiB; with the smaller
   stack limits of $STACKS it does the same, or the beginning of it and is
-  killed by SIGSEGV.
+  killed by SIGSEGV;
+* with $MODEL=1, for the stack limits of $STACKS: the Lean model of the
+  process theorems (.lake/build/bin/aarch64-process, tests/AArch64Process.lean)
+  runs the same file with the number of bytes that the kernel leaves below
+  the first SP: down to the end of [stack] less the limit, or to the start
+  of [stack] in the first state if that is lower. It must write exactly
+  the bytes that the process wrote on Linux and end in the same way: with the
+  same status, or with a fault where Linux sent SIGSEGV. The model stops
+  after $MODEL_LIMIT steps (default 3,000,000); then its output must be the
+  beginning of that on Linux.
+
+With $REPLAY=1 the kernels are not booted again: the checks run on the output
+of the last boot, which is in WORK_DIR.
 
 QEMU does not check the alignment of SP at an access either.
 """
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import importlib.util
 import os
@@ -168,7 +181,7 @@ def check_start(image, record, page, limit, margin, problems, facts):
     regs, maps = record.get("regs"), record["maps"]
     if regs is None:
         problems.append("the kernel did not start the file")
-        return
+        return None
     sp, pc = regs[31], regs[32]
     if pc != entry:
         problems.append(f"pc is {pc:#x}, the entry point {entry:#x}")
@@ -183,7 +196,7 @@ def check_start(image, record, page, limit, margin, problems, facts):
     stack = [m for m in maps if m[3] == "[stack]"]
     if len(stack) != 1 or not stack[0][0] <= sp < stack[0][1]:
         problems.append(f"SP {sp:#x} is not in one mapping called [stack]")
-        return
+        return None
     # Each page of a segment has the rights of the segment, and only those.
     owned = []
     for address, size, flags in segs:
@@ -211,8 +224,10 @@ def check_start(image, record, page, limit, margin, problems, facts):
         if a == 0:
             problems.append(f"address 0 is mapped: {perms} {name}")
     # The stack: N bytes below SP, and nothing in the margin below them.
+    # The kernel lets the stack grow while it is not larger than the limit. What
+    # it mapped at the start stays, also if that is more (pages of 64 KiB).
     top = stack[0][1]
-    lowest = top - limit
+    lowest = min(stack[0][0], top - limit)
     n = (sp - lowest) // 16 * 16
     room = min((lowest - b for a, b, _, _ in others if b <= lowest), default=lowest)
     room = min(room, min(lowest - (address + size) for address, size, _ in segs))
@@ -220,6 +235,40 @@ def check_start(image, record, page, limit, margin, problems, facts):
     if inside or room < margin + page:
         problems.append(f"only {room} bytes are free below the stack of {n} bytes, the margin is {margin}: {inside}")
     facts.append((n, room, margin, sorted({m[3] for m in others})))
+    return n
+
+
+def model(work, runs):
+    """The Lean model of the process with the stack that Linux gave. `runs` has
+    (name, bytes of stack, output on Linux, wait status on Linux)."""
+    run = os.environ.get("RUN", str(ROOT / ".lake/build/bin/aarch64-process"))
+    steps = os.environ.get("MODEL_LIMIT", "3000000")
+
+    def one(item):
+        name, n, _, _ = item
+        given = work / f"{name}.in"
+        r = subprocess.run([run, str(work / f"{name}.elf"), str(n), str(given if given.exists() else "/dev/null"), steps],
+                           capture_output=True)
+        return r.stdout, (r.stderr.decode(errors="replace").strip().splitlines() or ["no verdict"])[-1]
+
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", "8"))) as pool:
+        results = list(pool.map(one, runs))
+    same = faults = begun = 0
+    differ = []
+    for (name, n, out, status), (written, verdict) in zip(runs, results):
+        words = verdict.split()
+        if verdict.startswith("exit ") and status & 0x7F == 0 and (written, int(words[1]) & 0xFF) == (out, status >> 8):
+            same += 1
+        elif verdict.startswith("fault ") and status & 0x7F == 11 and written == out:
+            faults += 1
+        elif verdict.startswith("limit ") and out.startswith(written):
+            begun += 1
+        else:
+            k = next((i for i, (a, b) in enumerate(zip(out, written)) if a != b), min(len(out), len(written)))
+            differ.append(f"{name} with {n} bytes of stack: the model: {verdict}, {len(written)} bytes, "
+                          f"{written[max(k - 30, 0):k + 40]!r}; Linux: status {status:#x}, {len(out)} bytes, "
+                          f"{out[max(k - 30, 0):k + 40]!r}")
+    return same, faults, begun, differ
 
 
 def main():
@@ -270,15 +319,20 @@ def main():
     bad = 0
     for kernel in kernels:
         for cpu in cpus:
-            file, temporary = unpacked(kernel, work)
-            text = boot(file, initrd, cpu, 600 + limit * len(plan))
-            if temporary:
-                file.unlink()
-            (work / f"linux-{Path(kernel).name}-{cpu}.log").write_text(text)
+            log = work / f"linux-{Path(kernel).name}-{cpu}.log"
+            if os.environ.get("REPLAY") and log.exists():
+                # Check the output of an earlier boot again.
+                text = log.read_text()
+            else:
+                file, temporary = unpacked(kernel, work)
+                text = boot(file, initrd, cpu, 600 + limit * len(plan))
+                if temporary:
+                    file.unlink()
+                log.write_text(text)
             info, records = runs(text)
             page = int(info.get("page", "4096"))
             same = short = wrong = calls = hidden = refused = 0
-            facts = []
+            facts, small = [], []
             for name, stack, margin, enough in plan:
                 record, problems = records.get((name, stack)), []
                 if record is None or "status" not in record:
@@ -287,7 +341,9 @@ def main():
                     # The kernel needs more than this limit to make the process.
                     refused += 1
                 else:
-                    check_start(images[name], record, page, stack or DEFAULT_STACK, margin, problems, facts)
+                    n = check_start(images[name], record, page, stack or DEFAULT_STACK, margin, problems, facts)
+                    if n is not None and not enough and not record.get("timeout"):
+                        small.append((name, n, bytes(record["out"]), record["status"]))
                     # System calls: only the three of the model, and only X0 changes.
                     count, other, changed, *first = record.get("calls", ["0", "1", "0", "0", "0", "0", "0", "0"])
                     calls += int(count)
@@ -330,6 +386,15 @@ def main():
                   f"registers but X0 are as before (X7 is not visible)" if not wrong else f"  {calls} system calls")
             if hidden:
                 print(f"  bits of PSTATE that system calls changed and the model does not have: {hidden:#x}")
+            if small and os.environ.get("MODEL"):
+                equal, faults, begun, differ = model(work, small)
+                for line in differ:
+                    print(line)
+                print(f"  the Lean model with the bytes of stack that the kernel gave, {len(small)} runs with a small limit: "
+                      f"{equal} write the same bytes and end with the same status, {faults} write the same bytes and then "
+                      f"fault where Linux sent SIGSEGV, {begun} write the beginning up to the limit of steps, "
+                      f"{len(differ)} differ")
+                bad += len(differ)
             bad += 0 if info.get("done") else 1
     return 1 if bad else 0
 
