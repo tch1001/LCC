@@ -6,7 +6,7 @@
 # meet, and the script fails only if one appears that is not listed there.
 #
 #   usage: TEXT=<compiled tests/integration/TextCorpus.lean> tests/round3-audit.sh [SECTION ...]
-#   sections: x86 library start aarch64 arm (default: all)
+#   sections: x86 text library start aarch64 arm (default: all)
 #
 # Needs COMPCERT_ROOT (ccomp's runtime and headers), the built executables
 # lcc, lcc-arm and aarch64-source, gcc, clang, bwrap and Python with unicorn.
@@ -20,7 +20,7 @@ work=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/round3-audit.XXXXXX")}
 [ -n "${OUT:-}" ] || trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"
 lcc=.lake/build/bin/lcc
-[ $# -gt 0 ] || set -- x86 library start aarch64 arm
+[ $# -gt 0 ] || set -- x86 text library start aarch64 arm
 unexpected=0
 
 # Run an x86-64 image without network and with a read-only file system.
@@ -86,14 +86,15 @@ for section in "$@"; do
       "$lcc" -stdlib "$RUNTIME" -no-pie "tests/audit/$name.c" -o "$dir/image"
       compare "$name.c${full:+, standard output without room}" "tests/audit/$name.c" "$dir/image" "$dir" "$expected" "$full"
     done
-    # One call of printf in each program. The lines with `hh` and `h` and
-    # numbers that do not fit are known to differ.
+    # One call of printf in each program. Known to differ: `hh` and `h` with
+    # numbers that do not fit (the model follows CompCert's interpreter), and
+    # `%#.3o` (LCC's model prints one zero too many).
     n=0
     while IFS= read -r line; do
       n=$((n + 1)); dir=$work/library-format-$n; mkdir -p "$dir"
       printf '#include <stdio.h>\nint main(void) {\n  double z = 0.0;\n  %s\n  return 0;\n}\n' "$line" > "$dir/format$n.c"
       "$lcc" -stdlib "$RUNTIME" -no-pie "$dir/format$n.c" -o "$dir/image" 2> /dev/null
-      case $line in *'%hhd|%hhu'*|*'%hd|%hu'*) expected=differs ;; *) expected=same ;; esac
+      case $line in *'%hhd|%hhu'*|*'%hd|%hu'*|*'%#-10.3o'*) expected=differs ;; *) expected=same ;; esac
       compare "$line" "$dir/format$n.c" "$dir/image" "$dir" "$expected"
     done < tests/audit/formats.txt
     ;;
@@ -104,6 +105,27 @@ for section in "$@"; do
     gcc -c tests/audit/before.c -o "$dir/before.o"
     "$lcc" -stdlib "$RUNTIME" -no-pie tests/c/13_globals_init.c "$dir/before.o" -o "$dir/image"
     compare "13_globals_init.c linked with a function that runs before main" tests/c/13_globals_init.c "$dir/image" "$dir" differs
+    ;;
+  text)
+    # The image of one text is refused for a text that differs in one place,
+    # and the image of the changed text is accepted for it.
+    : "${TEXT:?}"
+    dir=$work/text; mkdir -p "$dir"
+    src=tests/c/13_globals_init.c
+    "$lcc" -stdlib "$RUNTIME" -no-pie "$src" -o "$dir/old"
+    n=0; refused=0; own=0
+    for edit in 's/g1 = 7/g1 = 8/' 's/{1, 2, 3, 4}/{1, 2, 3, 5}/' "s/'z'/'y'/" 's/"hello"/"hellp"/' 's/s % 100/s % 101/' \
+        's/g2\[0\] + g2\[3\]/g2[0] - g2[3]/' 's/&g1/\&g2[1]/' 's/{5, 6}/{6, 5}/' 's/msg\[4\]/msg[3]/' 's/int g2\[4\]/int g2[5]/'; do
+      n=$((n + 1))
+      sed "$edit" "$src" > "$dir/changed$n.c"
+      cmp -s "$src" "$dir/changed$n.c" && { echo "FOUND  the edit $edit changes nothing"; unexpected=1; continue; }
+      "$lcc" -stdlib "$RUNTIME" -no-pie "$dir/changed$n.c" -o "$dir/new$n"
+      if checked "$dir/changed$n.c" "$dir/old" "$dir"; then
+        echo "FOUND  the old image is accepted for the text with $edit"; unexpected=1
+      else refused=$((refused + 1)); fi
+      if checked "$dir/changed$n.c" "$dir/new$n" "$dir"; then own=$((own + 1)); fi
+    done
+    echo "ok     $n changed texts: the image of the unchanged text is refused for $refused, and $own are accepted with their own image"
     ;;
   aarch64)
     # From the raw text to a static executable with a proved output.

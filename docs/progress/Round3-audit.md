@@ -28,7 +28,7 @@ elaborating, this audit is out of date.
 | # | Theorems | Verdict |
 | --- | --- | --- |
 | 1 | x86-64, raw text to expanded Asm: `Source.translateText_correct`, `translateRaw_correct`, `translateHeap_correct` | holds with caveats |
-| 2 | x86-64, raw text to the bytes of a linked image: `Source.translateImage_correct`, `translateImageRaw_correct`, the `_performs` forms | see entry 2 |
+| 2 | x86-64, raw text to the bytes of a linked image: `Source.translateImage_correct`, `translateImageRaw_correct`, the `_performs` forms | holds with caveats; overstated if read as a statement about the whole process |
 | 3 | AArch64, CompCert C to Asm and expanded Asm: `AArch64.Compiler.transf_c_program_correct`, `AArch64.ExpandedCompiler.*` | see entry 3 |
 | 4 | AArch64, raw text to a Linux process: `process_exact`, `process_linux`, `Source.compileExecutable_correct`, `translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` | see entry 4 |
 | 5 | ARM, CompCert C to a Linux process: `ARM.ExpandedC.build_backward`, `ARM.Pipeline.executable_correct`, `hosted_correct` | see entry 5 |
@@ -104,3 +104,117 @@ experiments with changed texts and changed images are in entry 2.
 3. External functions are those of the library given (`console`), with the meaning that LCC's
    model gives them, not with that of an existing C library (entry 2 shows where they differ).
 4. The end is expanded Asm, a semantics with abstract memory.
+
+## 2. x86-64: from the raw text to the bytes of a linked image
+
+`LCC.Integration.Source.translateImage_correct` (`LCC/Driver/Integration/ObjectText.lean:165`),
+`translateImageRaw_correct` (line 208), the forms with `malloc` and `free`
+(`HeapImage.lean:88`, `116`, `146`), and the forms without a premise about the library,
+`translateImageRaw_performs` and its two companions (`TextPerforms.lean:34`, `43`, `54`).
+
+**Statement.** `exe` is an ELF file that somebody linked: in the tests, `lcc` with the
+system's linker, start-up files and C library. If
+
+1. `translateImageRaw opts env name source candidate exe temps = some i`,
+2. `Honest L` and `Plain L.model`,
+3. the text returns `(r, t)` as in entry 1,
+
+then `i.exe = exe`, and there is a list of addresses `pcs` with
+`Answers (meaning L) i.parts stackDepth pcs t r`. `Answers`
+(`LCC/X86/Binary/Calls/Environment.lean:264`) says: for every load address, for every
+machine state that is a `Caller`, for every region `D` of memory that belongs to the
+external functions and is apart from the program, for every choice of the undefined flags,
+and for all external functions that obey the contract `Obeys` of the library `L`: the
+processor model, fetching bytes from memory, executes exactly the instructions at `pcs`,
+calls the external functions so that the events are `t`, and returns to the caller's return
+address with `r`; or a call of `malloc` returned null before that. `stackDepth` is
+8,388,600 bytes.
+
+There are no typeclass parameters.
+
+**The hypotheses**, beyond those of entry 1.
+
+| Hypothesis | What it is | Can it be met |
+| --- | --- | --- |
+| `translateImageRaw … = some i` | the checks of entry 1, then `checkImageRaw` (`Calls/ImageExternal.lean:78`): the file is decoded, every function and variable of the Asm program is found by its symbol inside a loadable segment, the bytes of each function decode to the instructions of the Asm, initial data and relocations agree, calls of imported functions go through linkage stubs that are checked | yes, by running it |
+| `Caller` (inside `Answers`) | the state at the first instruction of `main`: the functions and the initial values of the variables are in memory, the stack has room and meets neither code nor data (`Calls/Caller.lean:28`) | a state exists for every accepted image: `checkImageRaw_inhabited` (`ImageExternal.lean:148`) |
+| `Obeys` (inside `Answers`) | every imported function keeps the calling convention, changes no memory of the program, and returns the value and the event that the model `L` gives | functions that obey exist: `Answers.console` (`Calls/Functions.lean:685`), `Answers.allocator` (`Calls/Allocator.lean:195`); the `_performs` theorems use them, with one more computed premise on the imports (`shareable`) |
+
+`tests/Round3Audit.lean` has the closed form `LCC.Audit.X86.image`: for the library `console`
+the premises left are `translateImageRaw … = some i` and `observe … = some (r, t)`.
+
+**A real program.** `tests/round3-audit.sh x86`: the four unchanged files of entry 1, each
+linked by `lcc -pie` and `lcc -no-pie`, are accepted without a run, and each of the eight
+processes writes the bytes and returns the status that the evaluator gives the text.
+
+    ok     13_globals_init.c -pie: accepted; the process does what the text does (exit 68 )
+    ok     15_printf.c -no-pie: accepted; the process does what the text does (int -17 hex ff str abc char Q …)
+    ok     05_switch.c -pie: accepted; the process does what the text does (exit 83 )
+    ok     18_float.c -no-pie: accepted; the process does what the text does (exit 99 )
+
+**Can the checker accept a wrong image?** Inside the program it was not caught doing so.
+
+- `tests/round3-audit.sh text`: ten texts that differ from `13_globals_init.c` in one place
+  (a constant, an operator, an index, an initial value, the length of an array). The image
+  of the unchanged text is refused for all ten, and each is accepted with its own image.
+- `tests/audit-mutants.sh`: copies of the accepted images with one place changed. The
+  table is at the end of this entry. No accepted copy that was changed inside a function
+  or a variable of the program runs differently. The few accepted copies of that kind are
+  right to be accepted: in a position-independent image the stored bytes of a pointer
+  variable are replaced by the dynamic linker (changes in `msg` and `gp`), and one changed
+  bit in `main` turned the prefix `44` of `mov 0x2ec6(%rip),%r9d` into `45`, which is the
+  same instruction.
+
+**What the conclusion does not cover.** The theorem starts at the first instruction of
+`main` and ends when `main` returns. What runs before and after, and what the imported
+functions really do, are premises (`Caller`, `Obeys`), not conclusions. Each of the
+following is an accepted image whose process does something else than the text; all are
+reproduced by `tests/round3-audit.sh library start` and by the table.
+
+| Case | The text gives | The process does | Premise that fails |
+| --- | --- | --- | --- |
+| `tests/audit/short.c`: `printf("%hhd %hd\n", 300, 70000)` | `300 70000` | `44 4464` | `Obeys`: the model of `printf` ignores `hh` and `h`, as CompCert's interpreter does; the C library does not |
+| `tests/audit/order.c`: `printf("first ")`, then `write(1, "second\n", 7)` | `first second` | `second`, then `first ` | the events are calls, not bytes on the descriptor: the C library keeps the bytes of `printf` until the process ends |
+| `tests/audit/count.c` with `/dev/full` as standard output | `x`, status 0 | nothing, status 1 | `Obeys`: the model of `write` always writes all bytes |
+| `printf("%#-10.3o|", 5)` | `0005` | `005` | `Obeys`; here LCC's model is wrong and CompCert's interpreter is right (see below) |
+| `13_globals_init.c` linked with `tests/audit/before.c`, a function that runs before `main` and stores into `g1` | status 68 | status 54 | `Caller`: the variables have their initial values when `main` starts |
+| the entry address of the file set to `main` | as the text | another status | `Caller`: the C library is not set up |
+| one bit changed in `.dynamic`, `.rela.dyn`, `.gnu.version_r`, the headers, or code of the start-up files (some of these copies) | as the text | another output or status | `Caller` |
+| the writable segment of `15_printf` made read-only | as the text | another status | `Caller`; the program has no writable variable of its own, so the check on rights does not apply |
+
+Of 39 other calls of `printf` with flags, widths, precisions, all integer lengths and all
+floating-point conversions (`tests/audit/formats.txt`, one call per program), 37 print in
+the process what the model prints, and for 2 the text has no value in the model, so
+nothing is claimed.
+
+**A defect of LCC found here.** `format_printf_value` (`LCC/Driver/Interp.lean`, function
+`formatUnsignedInteger`) prints the alternate form of an octal number as a `0` in front of
+the digits even when the precision already gives a leading zero: `%#.3o` of 5 is `0005`,
+and `%#.0o` of 0 is empty. glibc and `ccomp -interp` print `005` and `0`. CompCert does
+not have this defect; it affects `lcc -interp` and the model of `printf` in these
+theorems. It is not fixed yet (see the lane note).
+
+**What the definitions are.**
+
+- The machine is LCC's model of the processor (`Machine.step`), for the instructions that
+  the compiler emits. It is not compared with a processor here; lane `machine` has tests.
+- `Honest` and `Plain`: as in entry 1.
+- `Performs` (`Calls/Perform.lean:17`) says that for every caller and every arena of free
+  memory *there are* functions that obey the contract and with them the bytes return. That
+  shows that the premise `Obeys` can be met. It does not say that the C library of the
+  system obeys it, and the first four rows of the table show that glibc does not in all
+  cases. The functions that exist are functions on machine states, not machine code.
+- The result `r` is the value in `EAX` when `main` returns. The exit status of the process
+  is its low byte, by the C library.
+
+**Verdict: holds with caveats.** The statement about the bytes of the program's own
+functions and variables is strong and was not broken by 10 changed texts and the changed
+images. Read as "the linked executable does what the C text does", it is overstated:
+
+1. it covers `main` from its first instruction to its return; the loader, the start-up
+   code, constructors and the code after `main` are assumed (`Caller`);
+2. imported functions are assumed to behave like LCC's model (`Obeys`); for `printf` with
+   `hh`/`h` and for `write` that is not what glibc does, and the order of bytes on the
+   descriptor is not that of the events when `printf` and `write` are mixed;
+3. a failing `malloc` ends the claim (`Starved`);
+4. the caveats of entry 1 about the source.
