@@ -179,3 +179,34 @@ def main (args : List String) : IO UInt32 := do
   | _ =>
     IO.eprintln "usage: Round3Audit.lean (arm|aarch64) FILE STACK"
     return 2
+
+/-! ## 6. AArch64: the compiler of the driver, with instances for every class -/
+
+namespace LCC.Audit.AArch64
+
+open LCC.AArch64
+
+/-- **Closed form of `AArch64.Compiler.transf_c_program_correct`** for the
+    compiler that `lcc-aarch64` runs (`Pipeline.compile` gives the oracles),
+    with the system calls of Linux as external functions and one way to
+    split addresses. One computation is left. -/
+example {o : LCC.AArch64.Pipeline.Options} {s : LCC.AArch64.Pipeline.Source} {p : LCC.AArch64.Asm.Program}
+    (h : LCC.AArch64.Pipeline.compile o s = .ok p) :
+    letI := SystemCalls.externalCalls
+    LCC.AArch64.Complements.Refines (LCC.AArch64.Csem.semantics s.program)
+      (LCC.AArch64.Asm.semantics o.abi (LCC.AArch64.Asm.Relocation.ofLow fun _ _ _ => 0) p) :=
+  letI := SystemCalls.externalCalls
+  LCC.AArch64.Pipeline.compile_refines _ h
+
+/-- The same for the expanded code with a static bound on the stack. -/
+example {o : LCC.AArch64.Pipeline.Options} {s : LCC.AArch64.Pipeline.Source} {N : Int} {q : LCC.AArch64.Asm.Program}
+    (h : LCC.AArch64.Pipeline.expanded o s N = .ok q) :
+    letI := SystemCalls.externalCalls
+    letI := Machine.Elf.caller
+    LCC.AArch64.Complements.Refines (LCC.AArch64.Csem.semantics s.program)
+      (Expanded.semantics o.abi (LCC.AArch64.Asm.Relocation.ofLow fun _ _ _ => 0) N q) :=
+  letI := SystemCalls.externalCalls
+  letI := Machine.Elf.caller
+  LCC.AArch64.Pipeline.expanded_refines _ h
+
+end LCC.Audit.AArch64

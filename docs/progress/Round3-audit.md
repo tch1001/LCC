@@ -246,3 +246,56 @@ images. Read as "the linked executable does what the C text does", it is oversta
    descriptor is not that of the events when `printf` and `write` are mixed;
 3. a failing `malloc` ends the claim (`Starved`);
 4. the caveats of entry 1 about the source.
+
+## 3. AArch64: from CompCert C to Asm and to expanded Asm
+
+`LCC.AArch64.Compiler.transf_c_program_correct` (`LCC/AArch64/Compiler.lean:83`),
+`separate_transf_c_program_correct` (line 90);
+`LCC.AArch64.ExpandedCompiler.transf_c_program_correct` (`LCC/AArch64/ExpandedCompiler.lean:29`),
+`compile_correct` (line 38); `separate_compile_correct` and `transf_c_units_correct`
+(`LCC/AArch64/ExpandedLink.lean:147`, `165`).
+
+**Statement.** These are CompCert's theorems for the AArch64 port. If
+`Compiler.transf_c_program syms p = .ok tp`, there is a backward simulation from
+`Csem.semantics p`, CompCert's semantics of the CompCert C program `p`, to
+`Asm.semantics abi.kind rel tp`: every behaviour of the assembly program is one that the C
+program has, or continues one in which the C program goes wrong. The `Expanded` forms end
+at the instructions that are printed, with a stack of `N` bytes; the `separate` and `units`
+forms are for several files compiled one by one and linked.
+
+**The hypotheses and parameters.**
+
+| Parameter | What it is | Instance |
+| --- | --- | --- |
+| `[ABI]`, `[CompilerOptions]` | Linux or macOS; flags | data only; `Pipeline.withOracles` (`LCC/AArch64/Pipeline.lean:58`) builds them from the command line |
+| `[FreshIdentOracle]`, `[IfConversionHeuristic]`, `[BranchPredictionOracle]`, `[InliningOracle]`, `[EnumerationOracle]`, `[RegallocOracle]` | the untrusted parts of the compiler, as functions without any law | data only; the theorem holds for every choice, so also for those of `withOracles` |
+| `[ExternalCalls]` | the meaning of external functions and inline assembly, with CompCert's `extcall_properties` | `SystemCalls.externalCalls` (`LCC/AArch64/SystemCalls.lean:200`), `Library.calls` (`LCC/AArch64/Cparser/ObjectModel.lean:457`) |
+| `[StrategyDecisions (globalenv p)]` | decidability of two propositions of the C semantics, used to go from one evaluation order to all | `Complements.strategyDecisions` (`LCC/AArch64/Complements.lean:12`), classical, for every program |
+| `rel : Asm.Relocation` | how an address splits into a high and a low part, with the law that they add up | `Asm.Relocation.ofLow` for every choice of the low part |
+| `[Caller]` (expanded forms) | the return address of `main`, a number | `Caller.null`, `Machine.Elf.caller` |
+| `transf_c_program … = .ok tp` | a computation | yes |
+| `compile_correct` only: `N % 16 = 0`, `0 ≤ N`, `N ≤ max_unsigned`, and `FitsStack` | `FitsStack` (`LCC/AArch64/ExpandedBackend.lean:83`): no execution of the Mach program needs more than `N` bytes of stack, less the part kept for library functions | a real premise. It is not needed in `transf_c_program_correct`, where the compiler has checked a static bound from the call graph, nor in `transf_c_units_correct` |
+
+`tests/Round3Audit.lean`, section 6, applies the theorems of `LCC/AArch64/PipelineProof.lean`
+(`compile_refines`, line 134, and `expanded_refines`, line 139) with
+`SystemCalls.externalCalls`, `Machine.Elf.caller` and `Relocation.ofLow fun _ _ _ => 0`: for
+the compiler that `lcc-aarch64` runs, with its real oracles, the only premise left is that
+the compilation succeeds.
+
+**A real program.** The theorems start at a CompCert C program, so `gcc -E`, the parser and
+the elaborator stand in front of them, unverified in this entry (entry 4 covers them for
+part of C). `tests/aarch64-coverage.sh`, run here on all 84 programs of `tests/c` with the
+small C library of `tests/aarch64-elf/include/start.h` in front: 80 get a file whose
+theorem starts at CompCert C or earlier, 4 are refused (`a builtin function has no
+expansion proof`: the four programs that define variadic functions).
+
+**What the definitions are.** `Csem.semantics` is the port of CompCert's `Csem`, and
+`Asm.semantics` that of `aarch64/Asm.v`; a backward simulation requires that the target has
+an initial state when the source has one and that it does not get stuck, so a trivial
+target semantics would not satisfy it. `FitsStack` does not hide the difficulty: it appears
+only in the theorem that says so in its comment, and the two other ways are theorems of
+their own (a static bound here, a run or a weaker conclusion in entry 4).
+
+**Verdict: holds as summarised.** The usual limits of a CompCert statement apply and are
+not hidden: it starts at CompCert C, it ends at a semantics of assembly with abstract
+memory, and a C program that goes wrong is not constrained.
