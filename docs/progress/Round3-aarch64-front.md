@@ -447,6 +447,7 @@ The other rows are the first agent's:
 | instruction selection, 300 generated files (12000 functions, 3500 calls of the 25 builtin functions with a semantics) | assembly identical, also with `-O0`, `-Os`, `-Obranchless` and 4 other sets of options; all 15 files of the intermediate programs identical | assembly and intermediate programs identical |
 | intermediate programs, the same 301 files | RTL, LTL, Mach: all files of the 297 accepted programs identical. Front end: 209 programs agree up to line breaks, 85 also differ by the two known defects of the shared printers (81 names of structures, 7 cases of a `switch`), 3 by upstream's single-precision initializers, none otherwise | the same numbers |
 | Csmith, 440 programs for Linux, 400 for macOS | all identical | 93 identical, 307 with the corrected prologue |
+| Csmith, intermediate programs, seeds 1 to 200 (`DUMPS=1`) | all 15 files of each program identical | the same |
 | emulator, 91 programs | all agree with a reference | all agree with a reference |
 | `-interp`, 200 programs | 145 agree, 42 undefined for both, 13 left out | the same |
 | execution in `Asm.v`, 80 programs | 72 pass, 8 skipped | the same |
