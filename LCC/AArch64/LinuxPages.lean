@@ -502,6 +502,32 @@ theorem linux_heap_program (h : transf_c_heap syms size p check = .ok f) :
   ⟨G, free, fun _ le => heap_starts h le, fun _ _ _ _ _ _ _ page al started above aside hb =>
     linux_heap_process h free page al started above aside hb⟩
 
+/-- The same for units that are compiled one by one and linked: `p` is their
+    link in the sense of CompCert. -/
+theorem linux_units_program (h : transf_c_units syms size ps check = .ok f) (linked : link_list ps = some p) :
+    ∃ G, unitsMargin syms ps = some G ∧ (∀ M ≤ 2 ^ 46, ∃ s, Elf.Started f M s) ∧
+      ∀ (P N top : Nat) (s : MState) (other : Zones) (symbols : Senv.T) (b : ProgramBehavior),
+        PageSize P → N % 16 = 0 → Elf.Started f (N + G + P) s → s.sp.toNat ≤ top → Aside N G s.sp other →
+        ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b →
+        ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+          Cut (Elf.linux P f N top s.sp other) symbols s
+            (fun u => Overflows f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  let ⟨G, free⟩ := units_margin h linked
+  ⟨G, free, fun _ le => units_starts h linked le, fun _ _ _ _ _ _ _ page al started above aside hb =>
+    linux_units_process h linked free page al started above aside hb⟩
+
+theorem linux_units_heap_program (h : transf_c_units_heap syms size ps check = .ok f) (linked : link_list ps = some p) :
+    ∃ G, unitsMargin syms ps = some G ∧ (∀ M ≤ 2 ^ 46, ∃ s, Elf.Started f M s) ∧
+      ∀ (P N top : Nat) (s : MState) (other : Zones) (symbols : Senv.T) (b : ProgramBehavior),
+        PageSize P → N % 16 = 0 → Elf.Started f (N + G + P) s → s.sp.toNat ≤ top → Aside N G s.sp other →
+        ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b →
+        ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+          Cut (Elf.linux P f N top s.sp other) symbols s
+            (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  let ⟨G, free⟩ := units_heap_margin h linked
+  ⟨G, free, fun _ le => units_heap_starts h linked le, fun _ _ _ _ _ _ _ page al started above aside hb =>
+    linux_units_heap_process h linked free page al started above aside hb⟩
+
 /-- **At any time**, what the process has done is the beginning of what the
     program does, if the program has no undefined behavior: also for programs
     that never end, and for each size of the stack. -/
