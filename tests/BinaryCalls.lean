@@ -8,6 +8,7 @@ import LCC.X86.Binary.Calls.Functions
 import LCC.X86.Binary.Calls.Allocator
 import LCC.X86.Binary.Calls.Strings
 import LCC.X86.Binary.Calls.Perform
+import LCC.X86.Binary.Calls.Loader
 open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 
 #print axioms decode_append
@@ -97,6 +98,19 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Seen.strings_same
 #print axioms Wanted.obeys
 #print axioms Answers.strings
+-- The premise about the start, on the executable file alone: memory as a
+-- loader leaves it gives `Caller`, and such states exist.
+#print axioms Loaded.plain
+#print axioms Loaded.data
+#print axioms Image.Table.boots
+#print axioms Loaded.exists
+#print axioms Booted.exists
+#print axioms checkImage_boots
+#print axioms checkImageRun_boots
+#print axioms checkImageRaw_boots
+#print axioms checkImageServed_boots
+#print axioms checkImageRaw_runs
+#print axioms checkImageServed_runs
 #print axioms Performs.always
 #print axioms checkImageRaw_performs
 #print axioms checkImageRawWith_performs

@@ -1,0 +1,369 @@
+/- The premise about the memory at the first instruction of main, stated on
+   the executable file alone: what a loader leaves when it maps the
+   PT_LOAD segments and applies the relocations of the dynamic section. For
+   an image which a checker accepts, this gives the premise `Caller` of the
+   theorems, which speaks of the functions, constants and variables that the
+   checker found. So no table of a checker is part of what is assumed. -/
+import LCC.X86.Binary.Calls.ImageExternal
+
+namespace LCC.Binary.Calls
+
+open Asm AsmexpandProof
+
+/-- Memory after an executable file was mapped with a load bias. A byte of a
+    PT_LOAD segment is that of the file, or zero behind the part which the
+    file has, unless a relocation of the dynamic section applies to it. A
+    relocation of type R_X86_64_RELATIVE leaves the sum of the bias and its
+    addend in its eight bytes. Nothing is said about the places of other
+    relocations, which get addresses from other files, and nothing about
+    memory outside of the segments. If two relocations had a byte in
+    common, the first in the table would count here; a checked image has no
+    such relocations (`Loadable`). -/
+def Loaded (exe : ByteArray) (bias : Nat) (mm : Machine.Mem) : Prop :=
+  ∀ g ∈ segments exe, ∀ a, g.addr ≤ a → a < g.addr + g.size →
+    match (relocations exe).find? (Relocation.covers a) with
+    | none => mm (bias + a) = g.byte exe a
+    | some r => r.kind = 8 → mm (bias + a) = byteOf (bias + r.addend) (a - r.addr)
+
+theorem relocated_get_none {rs bias a xs} {i : Nat} (h : rs.find? (Relocation.covers (a+i)) = none) :
+    (relocated rs bias a xs)[i]? = xs[i]? := by
+  induction xs generalizing a i with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [relocated]
+    cases i with
+    | zero =>
+      rw [Nat.add_zero] at h
+      rw [h]
+      rfl
+    | succ i =>
+      rw [List.getElem?_cons_succ, List.getElem?_cons_succ]
+      exact ih (by rwa [show a + 1 + i = a + (i + 1) by omega])
+
+private theorem find_kept {α : Type} {p q : α → Bool} : ∀ {l : List α} {r : α}, l.find? q = some r → p r = true →
+    (l.filter p).find? q = some r
+  | [], _, h, _ => nomatch h
+  | x :: l, r, h, hp => by
+    cases hq : q x with
+    | true =>
+      simp only [List.find?_cons, hq] at h
+      cases h
+      simp only [List.filter_cons, hp, if_true, List.find?_cons, hq]
+    | false =>
+      simp only [List.find?_cons, hq] at h
+      cases hpx : p x with
+      | true =>
+        simp only [List.filter_cons, hpx, if_true, List.find?_cons, hq]
+        exact find_kept h hp
+      | false =>
+        simp only [List.filter_cons, hpx, Bool.false_eq_true, if_false]
+        exact find_kept h hp
+
+private theorem find_dropped {α : Type} {p q : α → Bool} {l : List α} (h : l.find? q = none) :
+    (l.filter p).find? q = none :=
+  List.find?_eq_none.mpr fun x hx => List.find?_eq_none.mp h x (List.mem_filter.mp hx).1
+
+private theorem fetched_byte {mm : Machine.Mem} {p n i : Nat} (h : i < n) :
+    (Machine.fetch mm p n)[i]? = some (mm (p + i)) := by
+  unfold Machine.fetch
+  rw [List.getElem?_map, List.getElem?_range h]
+  rfl
+
+private theorem bytes_get {g : Segment} {exe : ByteArray} {a n i : Nat} (h : i < n) :
+    (g.bytes exe a n)[i]? = some (g.byte exe (a + i)) := by
+  unfold Segment.bytes
+  rw [List.getElem?_map, List.getElem?_range h]
+  rfl
+
+private theorem bytes_length (g : Segment) (exe : ByteArray) (a n : Nat) : (g.bytes exe a n).length = n := by
+  unfold Segment.bytes
+  rw [List.length_map, List.length_range]
+
+private theorem covers_inside {r : Relocation} {a n i : Nat} (hi : i < n) (h : r.covers (a + i) = true) :
+    ¬ Separate a n r.addr 8 := by
+  unfold Relocation.covers at h
+  have := of_decide_eq_true h
+  intro s
+  rcases s with s | s <;> omega
+
+/-- Bytes to which no relocation applies are those of the file. -/
+theorem Loaded.plain {exe bias mm} (h : Loaded exe bias mm) {g : Segment} (hg : g ∈ segments exe) {a n : Nat}
+    (inside : g.Contains a n) (free : ∀ r ∈ relocations exe, Separate a n r.addr 8) :
+    Machine.Holds mm (bias + a) (g.bytes exe a n) := by
+  unfold Machine.Holds
+  rw [bytes_length]
+  apply List.ext_getElem?
+  intro i
+  by_cases hi : i < n
+  · have here := h g hg (a + i) (by have := inside.1; omega) (by have := inside.2; omega)
+    have none : (relocations exe).find? (Relocation.covers (a+i)) = none :=
+      List.find?_eq_none.mpr fun r hr hc => covers_inside hi hc (free r hr)
+    rw [none] at here
+    rw [fetched_byte hi, bytes_get hi, Nat.add_assoc]
+    exact congrArg some here
+  · rw [List.getElem?_eq_none (by rw [Machine.fetch_length]; omega),
+      List.getElem?_eq_none (by rw [bytes_length]; omega)]
+
+/-- Bytes to which only relocations of type R_X86_64_RELATIVE apply are
+    those of the file after these relocations. -/
+theorem Loaded.data {exe bias mm} (h : Loaded exe bias mm) {g : Segment} (hg : g ∈ segments exe) {a n : Nat}
+    (inside : g.Contains a n) (free : ∀ r ∈ relocations exe, r.kind ≠ 8 → Separate a n r.addr 8) :
+    Machine.Holds mm (bias + a) (relocated (relative exe) bias a (g.bytes exe a n)) := by
+  unfold Machine.Holds relative
+  rw [relocated_length, bytes_length]
+  apply List.ext_getElem?
+  intro i
+  by_cases hi : i < n
+  · have here := h g hg (a + i) (by have := inside.1; omega) (by have := inside.2; omega)
+    rw [fetched_byte hi, Nat.add_assoc]
+    cases hf : (relocations exe).find? (Relocation.covers (a+i)) with
+    | none =>
+      rw [hf] at here
+      rw [relocated_get_none (find_dropped hf), bytes_get hi]
+      exact congrArg some here
+    | some r =>
+      rw [hf] at here
+      have hr := List.mem_of_find?_eq_some hf
+      have hc : r.covers (a + i) = true := List.find?_some hf
+      have k8 : r.kind = 8 := Decidable.byContradiction fun hk => covers_inside hi hc (free r hr hk)
+      rw [relocated_get (by rw [bytes_length]; exact hi) (find_kept (p := fun r => decide (r.kind = 8)) hf
+        (decide_eq_true k8))]
+      exact congrArg some (here k8)
+  · rw [List.getElem?_eq_none (by rw [Machine.fetch_length]; omega),
+      List.getElem?_eq_none (by rw [relocated_length, bytes_length]; omega)]
+
+/-- A constant of the code is in a segment, and no relocation applies to it. -/
+theorem Image.pool_loaded {u : Image} {x : Nat × Bytes} (h : x ∈ u.pool) :
+    ∃ g ∈ segments u.exe, ∃ n, g.Contains x.1 n ∧ x.2 = g.bytes u.exe x.1 n ∧
+      ∀ r ∈ relocations u.exe, Separate x.1 n r.addr 8 := by
+  unfold Image.pool at h
+  dsimp only at h
+  obtain ⟨y,_,hy⟩ := List.mem_filterMap.mp h
+  split at hy
+  · next hc =>
+    obtain ⟨g,hg,rfl⟩ := Option.map_eq_some_iff.mp hy
+    have hin := List.find?_some hg
+    have hin := of_decide_eq_true hin
+    exact ⟨g,List.mem_of_find?_eq_some hg,y.2,hin.1,rfl,fun r hr =>
+      of_decide_eq_true (List.all_eq_true.mp (Bool.and_eq_true_iff.mp hc).2 r hr)⟩
+  · exact nomatch hy
+
+/-- What the loader and the start-up code provide at the first instruction
+    of main, in terms of the executable file: its segments are in memory as
+    `Loaded` says, at addresses that do not wrap; a file of type ET_EXEC is
+    at its link-time addresses; RIP is at the symbol `main`; and below RSP
+    there are `depth` bytes which, with the return slot, meet no segment.
+    All registers but RIP and RSP, all flags and all other memory are
+    arbitrary. -/
+structure Booted (u : Image) (bias depth : Nat) (s : State) : Prop where
+  rip : ∀ sym g, u.At 2 u.program.prog_main sym g → s.rip = BitVec.ofNat 64 (bias + sym.addr)
+  loaded : Loaded u.exe bias s.mem
+  still : word u.exe 16 2 = 2 → bias = 0
+  mapped : ∀ g ∈ segments u.exe, bias + g.addr + g.size < 2^64
+  room : depth < (s.regs rsp).toNat
+  high : (s.regs rsp).toNat + 8 < 2^64
+  apart : ∀ g ∈ segments u.exe, Separate ((s.regs rsp).toNat - depth) (depth + 8) (bias + g.addr) g.size
+
+/-- For a checked image the state after loading is a caller in the sense of
+    the theorems: every function and constant has the bytes which the
+    checker decoded, and every variable its initial value. -/
+theorem Image.Table.boots {u : Image} {H : Raw.Marks} {T V} (h : u.Table T V H) {bias depth s}
+    (b : Booted u bias depth s) : Caller u.parts bias depth s := by
+  have rigid : u.rigid = true → bias = 0 := fun hf => by
+    unfold Image.rigid at hf
+    exact b.still (of_decide_eq_true (Bool.and_eq_true_iff.mp hf).1)
+  refine h.lists.caller.mpr ⟨rigid,?_⟩
+  have seg : ∀ {type id sym g}, u.At type id sym g → g ∈ segments u.exe ∧ g.Contains sym.addr sym.size := by
+    intro type id sym g hat
+    have hin := List.find?_some hat.found
+    exact ⟨List.mem_of_find?_eq_some hat.found,of_decide_eq_true hin⟩
+  have text : ∀ f ∈ T, ∀ x ∈ f.texts, ∃ g ∈ segments u.exe, g.Contains x.1 x.2.length ∧
+      Machine.Holds s.mem (bias + x.1) x.2 := by
+    intro f hf x hx
+    obtain ⟨sym,g,d⟩ := h.described f hf
+    rcases List.mem_cons.mp hx with rfl | hx
+    · obtain ⟨hg,hin⟩ := seg d.at_
+      refine ⟨g,hg,?_,?_⟩
+      · dsimp only
+        rw [d.bytes, bytes_length, d.addr]
+        exact hin
+      · dsimp only
+        rw [d.bytes, d.addr]
+        exact b.loaded.plain hg hin d.untouched
+    · rw [d.pool] at hx
+      obtain ⟨g,hg,n,hin,hb,free⟩ := Image.pool_loaded hx
+      refine ⟨g,hg,?_,?_⟩
+      · rw [hb, bytes_length]
+        exact hin
+      · rw [hb]
+        exact b.loaded.plain hg hin free
+  have data : ∀ v ∈ V, ∃ g ∈ segments u.exe, g.Contains v.addr v.size ∧
+      Machine.Holds s.mem (bias + v.addr) (v.load bias) := by
+    intro v hv
+    obtain ⟨sym,g,d⟩ := h.named v hv
+    obtain ⟨hg,hin⟩ := seg d.at_
+    have hb := d.bytes bias rigid
+    have len : v.size = sym.size := by
+      have := congrArg List.length hb
+      rwa [v.load_length, relocated_length, bytes_length] at this
+    refine ⟨g,hg,?_,?_⟩
+    · rw [d.addr, len]
+      exact hin
+    · rw [hb, d.addr]
+      exact b.loaded.data hg hin d.internal
+  refine ⟨fun f hf hid => ?_,fun f hf x hx => (text f hf x hx).choose_spec.2.2,
+    fun v hv => (data v hv).choose_spec.2.2,fun f hf hx => ?_,fun f hf x hx => ?_,fun v hv => ?_,b.room,b.high,
+    fun f hf x hx => ?_,fun v hv => ?_⟩
+  · obtain ⟨sym,g,d⟩ := h.described f hf
+    rw [d.addr]
+    exact b.rip sym g (hid ▸ d.at_)
+  · obtain ⟨_,_,d⟩ := h.described f hf
+    exact rigid (d.fixed.symm.trans hx)
+  · obtain ⟨g,hg,hin,_⟩ := text f hf x hx
+    have := b.mapped g hg
+    have := hin.2
+    omega
+  · obtain ⟨g,hg,hin,_⟩ := data v hv
+    have := b.mapped g hg
+    have := hin.2
+    omega
+  · obtain ⟨g,hg,hin,_⟩ := text f hf x hx
+    have := hin.1
+    have := hin.2
+    rcases b.apart g hg with s | s
+    · exact .inl (by omega)
+    · exact .inr (by omega)
+  · obtain ⟨g,hg,hin,_⟩ := data v hv
+    have := hin.1
+    have := hin.2
+    rcases b.apart g hg with s | s
+    · exact .inl (by omega)
+    · exact .inr (by omega)
+
+/-! ## Such states exist -/
+
+private theorem pairwise_mem {α : Type} {R : α → α → Prop} (symm : ∀ x y, R x y → R y x) :
+    ∀ {l : List α}, l.Pairwise R → ∀ {a b}, a ∈ l → b ∈ l → a ≠ b → R a b
+  | [], _, _, _, h, _, _ => nomatch h
+  | x :: l, h, a, b, ha, hb, ne => by
+    obtain ⟨h1,h2⟩ := List.pairwise_cons.mp h
+    rcases List.mem_cons.mp ha with ea | ia
+    · rcases List.mem_cons.mp hb with eb | ib
+      · exact absurd (ea.trans eb.symm) ne
+      · exact ea ▸ h1 b ib
+    · rcases List.mem_cons.mp hb with eb | ib
+      · exact eb ▸ symm _ _ (h1 a ia)
+      · exact pairwise_mem symm h2 ia ib ne
+
+/-- The loader's memory exists for every bias, when the segments are apart
+    as `Loadable` says. -/
+theorem Loaded.exists {exe : ByteArray} (ok : Loadable exe) (bias : Nat) : ∃ mm, Loaded exe bias mm := by
+  refine ⟨fun x =>
+    match (segments exe).find? fun g => decide (g.addr ≤ x - bias ∧ x - bias < g.addr + g.size) with
+    | some g =>
+      (match (relocations exe).find? (Relocation.covers (x - bias)) with
+      | none => g.byte exe (x - bias)
+      | some r => byteOf (bias + r.addend) (x - bias - r.addr))
+    | none => 0,fun g hg a lo hi => ?_⟩
+  have apart := ok.1.2
+  dsimp only
+  rw [Nat.add_sub_cancel_left]
+  cases hf : (segments exe).find? fun g => decide (g.addr ≤ a ∧ a < g.addr + g.size) with
+  | none => exact absurd (decide_eq_true ⟨lo,hi⟩) (List.find?_eq_none.mp hf g hg)
+  | some g' =>
+    have hin := List.find?_some hf
+    have hin := of_decide_eq_true hin
+    have same : g' = g := Decidable.byContradiction fun ne => by
+      have := pairwise_mem (fun x y h => Or.symm h) apart (List.mem_of_find?_eq_some hf) hg ne
+      omega
+    subst same
+    dsimp only
+    split
+    · rfl
+    · exact fun _ => rfl
+
+/-- A state after loading exists for every bias and every stack above the
+    segments, so the theorems about `Booted` states are not empty. -/
+theorem Booted.exists {u : Image} (ok : Loadable u.exe) {bias depth sp : Nat} (still : word u.exe 16 2 = 2 → bias = 0)
+    (below : ∀ g ∈ segments u.exe, bias + g.addr + g.size ≤ sp - depth) (room : depth < sp) (high : sp + 8 < 2^64)
+    (s : State) : ∃ s', Booted u bias depth s' := by
+  obtain ⟨mm,hm⟩ := Loaded.exists ok bias
+  have hsp : (set s.regs rsp (BitVec.ofNat 64 sp) rsp).toNat = sp := by
+    rw [set_same, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+  classical
+  refine ⟨{ s with
+    rip := if h : ∃ sym g, u.At 2 u.program.prog_main sym g then BitVec.ofNat 64 (bias + h.choose.addr) else 0
+    regs := set s.regs rsp (BitVec.ofNat 64 sp)
+    mem := mm },fun sym g hat => ?_,hm,still,fun g hg => ?_,?_,?_,fun g hg => ?_⟩
+  · have ex : ∃ sym g, u.At 2 u.program.prog_main sym g := ⟨sym,g,hat⟩
+    dsimp only
+    rw [dif_pos ex]
+    obtain ⟨g',hat'⟩ := ex.choose_spec
+    rw [(hat'.unique hat).1]
+  · have := below g hg
+    omega
+  · rw [hsp]; exact room
+  · rw [hsp]; exact high
+  · rw [hsp]
+    have := below g hg
+    exact .inr (by omega)
+
+/-! ## The checkers -/
+
+theorem checkImage_boots {name p exe} (hc : checkImage name p exe = true) {bias depth s}
+    (b : Booted ⟨name,p,exe⟩ bias depth s) : Caller (Image.parts ⟨name,p,exe⟩) bias depth s := by
+  obtain ⟨_,_,_,T,V,_,h,_⟩ := checkImage_sound hc
+  exact h.boots b
+
+theorem checkImageRun_boots {name p exe fuel k} (hc : checkImageRun name p exe fuel = some k) {bias depth s}
+    (b : Booted ⟨name,p,exe⟩ bias depth s) : Caller (Image.parts ⟨name,p,exe⟩) bias depth s := by
+  obtain ⟨_,_,_,T,V,_,h,_⟩ := checkImageRun_sound hc
+  exact h.boots b
+
+theorem checkImageRaw_boots {H name p exe} (hc : checkImageRaw H name p exe = true) {bias depth s}
+    (b : Booted ⟨name,p,exe⟩ bias depth s) : Caller (Image.parts ⟨name,p,exe⟩) bias depth s := by
+  obtain ⟨_,_,_,T,V,h,_⟩ := checkImageRaw_sound hc
+  exact h.boots b
+
+/-- Also for `checkImageWith`, `checkImageRawWith` and `checkImageWrites`,
+    which are instances of this checker. -/
+theorem checkImageServed_boots {F H name p exe fuel k} (hc : checkImageServed F H name p exe fuel = some k)
+    {bias depth s} (b : Booted ⟨name,p,exe⟩ bias depth s) : Caller (Image.parts ⟨name,p,exe⟩) bias depth s := by
+  obtain ⟨_,_,_,T,V,h,_⟩ := checkImageServed_sound hc
+  exact h.boots b
+
+/-- **A statically accepted image, loaded and started.** If the expanded Asm
+    of the program terminates with a trace and a result, then from every
+    state which a loader leaves (`Booted`), with every domain of external
+    functions that is apart from the program (`Domain.Fits`), every choice
+    of undefined flags and all external functions that obey the contract
+    (`Obeys`), the machine runs through the same link-time addresses with
+    the same events to the return address of main's caller with that
+    result, unless `malloc` returned null before. -/
+theorem checkImageRaw_runs {F H name p exe} {tr : Trace} {n : Int32} {depth : Nat}
+    (hc : checkImageRaw H name p exe = true)
+    (hb : ProgramBehaves (Raw.semantics F H p) (.Terminates tr n)) (hd : External.Enough F p depth H) :
+    ∃ pcs, ∀ bias s, Booted ⟨name,p,exe⟩ bias depth s → ∀ D : Domain,
+      D.Fits (Image.parts ⟨name,p,exe⟩) bias depth s → ∀ choices : Nat → Choice,
+      (∀ i, Obeys F (Image.parts ⟨name,p,exe⟩) D bias depth s (choices i).call) → (∃ t,
+        Exec ((Image.parts ⟨name,p,exe⟩).Gate bias) (Popped s) choices s (loaded bias pcs) tr t ∧
+          Returned (fun a => (Image.parts ⟨name,p,exe⟩).Owned bias a ∨ D.owns a) n depth s t) ∨
+        Starved (Image.parts ⟨name,p,exe⟩) bias (Popped s) choices s (loaded bias pcs) tr := by
+  obtain ⟨pcs,h⟩ := checkImageRaw_answers hc hb hd
+  exact ⟨pcs,fun bias s b => h bias s (checkImageRaw_boots hc b)⟩
+
+/-- The same for an image with guarded lines or with external functions
+    that write, after one run of the Asm by the checker. -/
+theorem checkImageServed_runs {F H name p exe fuel} {tr : Trace} {n : Int32} {depth : Nat}
+    (hc : checkImageServed F H name p exe fuel = some depth)
+    (hb : ProgramBehaves (F.semantics H p) (.Terminates tr n)) :
+    ∃ pcs, ∀ bias s, Booted ⟨name,p,exe⟩ bias depth s → ∀ D : Domain,
+      D.Fits (Image.parts ⟨name,p,exe⟩) bias depth s → ∀ choices : Nat → Choice,
+      (∀ i, Obeys F (Image.parts ⟨name,p,exe⟩) D bias depth s (choices i).call) → (∃ t,
+        Exec ((Image.parts ⟨name,p,exe⟩).Gate bias) (Popped s) choices s (loaded bias pcs) tr t ∧
+          Returned (fun a => (Image.parts ⟨name,p,exe⟩).Owned bias a ∨ D.owns a) n depth s t) ∨
+        Starved (Image.parts ⟨name,p,exe⟩) bias (Popped s) choices s (loaded bias pcs) tr := by
+  obtain ⟨pcs,h⟩ := checkImageServed_terminates hc hb
+  exact ⟨pcs,fun bias s b => h bias s (checkImageServed_boots hc b)⟩
+
+end LCC.Binary.Calls
