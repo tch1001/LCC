@@ -106,8 +106,8 @@
 61_storage linux refused: Elab: ticks
 62_initializers apple refused: undefined, or a function without a model
 62_initializers linux refused: undefined, or a function without a model
-63_bool_inline apple refused: Elab: iabs
-63_bool_inline linux refused: Elab: iabs
+63_bool_inline apple refused: Elab: vcounter
+63_bool_inline linux refused: Elab: vcounter
 64_knr apple refused: undefined, or a function without a model
 64_knr linux refused: undefined, or a function without a model
 65_macros apple refused: Elab: count_args_impl
