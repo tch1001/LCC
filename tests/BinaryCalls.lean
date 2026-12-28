@@ -120,6 +120,10 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Image.Table.bootable
 #print axioms checkImageRaw_bootable
 #print axioms checkImageServed_bootable
+-- Any free region apart from the segments and the stack region is an arena.
+#print axioms Image.Table.arena
+#print axioms checkImageRaw_arena
+#print axioms checkImageServed_arena
 #print axioms Performs.always
 #print axioms checkImageRaw_performs
 #print axioms checkImageRawWith_performs
