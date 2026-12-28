@@ -174,6 +174,12 @@ with CompCert's passes from C:
   theorems for any time. `Elf.starts`: a first state as `Elf.Started` describes it exists for each written file and each stack of at most
   `2 ^ 46` bytes (`executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts`); for this the writer now checks that the
   segments end below `2 ^ 46` (`Elf.checkRoom`), which changed none of the test files. So these theorems are not empty.
+  `executable_margin`, `heap_margin`, `units_margin`, `units_heap_margin`: each program that is compiled has a margin, since Stacking
+  gives no function a negative frame (`stacked_size`). **`linux_program` and `linux_heap_program`** put all of it into one statement
+  whose only premise is that the compiler wrote the file `f` for the C program `p`: there is a margin `G`; Linux can start `f` with any
+  stack of at most `2 ^ 46` bytes; and each process that it starts, with pages of 4, 16 or 64 KiB, `N` bytes of stack and `G` bytes and a
+  page free below them, does what `p` does, with fewer undefined behaviors, or the beginning of that up to an instruction that needs
+  one of the `G` bytes (or, with a heap, up to the store at address 0 in `malloc`).
 - `Integration/AnyStack.lean`: the file does not depend on the number of bytes of stack that the compiler was told (`translateAny_stack`),
   so the theorems hold for the stack that a process happens to have. `translateAny_linux` and `translateHeapAny_linux` put this together:
   if the text writes `bytes` and exits with `status`, each process that Linux makes from the file, with its pages and any
@@ -379,7 +385,8 @@ last section tested them, it did not prove them. In plain words:
    for code, read for constants, read and write for data. The process may have more memory (the kernel's own pages, its arguments
    above SP), with two exceptions: nothing may be readable or writable in the `G` bytes below the stack, where `G` is the margin of
    the program (twice its largest frame, and 64 KiB), and address 0 may not be written (`Aside` in `linux_process`). `G` is a
-   number that the compiler computes and prints (`margin`), not an assumption about the program. Linux keeps a gap of 256 pages below a
+   number that the compiler computes and prints (`margin`), not an assumption about the program, and every compiled program has
+   one (`executable_margin`). Linux keeps a gap of 256 pages below a
    stack and refuses to grow the stack into it, so with pages of 4 KiB the kernel itself guarantees this for margins up to 1 MiB,
    that is for frames up to about 490 KB. For larger frames it holds only because the usual layout has nothing near the stack.
 4. **Faults.** An instruction that uses memory without the right, or a word that is no instruction, ends the process at once.
@@ -420,10 +427,13 @@ are not trusted.
 | `Executable.pages_rights`, `Rights.union` (`LinuxPages.lean`) | | the rights that Linux gives page by page are those that the theorems above want | one more page is free below the stack |
 | `Executable.linux_process`, `linux_units_process`, `linux_heap_process`, `linux_units_heap_process`, and `linux_process_run`, `linux_heap_process_run` for any time (`LinuxPages.lean`) | CompCert C, one or several units, with or without `malloc` | the second and third row for a process with pages of 4, 16 or 64 KiB, a stack of any `N` bytes (a multiple of 16) and the other mappings of the kernel | none. The model of Linux appears as: the first state is `Elf.Started` with `N + G` bytes and one page between the file and SP, and the other mappings are `Aside` |
 | `Elf.starts`, `Executable.executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts` (`LinuxPages.lean`) | | such a first state exists, for each file that the compiler writes and each stack of at most `2 ^ 46` bytes | none |
+| `Executable.executable_margin`, `heap_margin`, `units_margin`, `units_heap_margin` (`LinuxPages.lean`) | | the margin `G` of the rows above exists for each program that is compiled | none |
+| **`Executable.linux_program`, `linux_heap_program`** (`LinuxPages.lean`) | CompCert C, with or without `malloc` | the three rows above in one statement | the compiler wrote the file; nothing else |
 | `Source.translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` (lane `aarch64-front`, `Integration/`) | the raw text | the process writes the bytes of the text and ends with its status; for any stack: or the first of these bytes and then the early end above | the text has an execution that writes these bytes and ends, and the kernel writes every byte |
 
-`linux_process` is the theorem to quote for a C program: it has an explicit "or the stack overflows" outcome, and no premise that a
-reader would have to check on the file or on the program.
+`linux_program` is the theorem to quote for a C program: it has an explicit "or the stack overflows" outcome, and no premise that a
+reader would have to check on the file or on the program. What is left in its statement is the model of Linux: `Elf.Started`,
+`Elf.linux` with `Aside`, `running` and `Kernel`, which the section before this one lists in plain words.
 
 Removed or absent: there is no premise about external functions. A file exists only if every external function of the program is
 `putchar`, `getchar`, `exit`, `malloc` or `free`, whose code is part of the file and of the proof; other programs are refused with
