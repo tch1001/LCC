@@ -198,21 +198,25 @@ In namespace `LCC.Binary.Calls`:
   size of 16 bytes or more exists for everything accepted.
 * `Waits.assisted` (Helper.lean): the code of the three conversion functions of libcompcert.a, as said in
   item 14, for every choice of undefined flags.
-* `Image.Table.boots` (Loader.lean:183): for a checked image, a state as a loader leaves it (`Booted`, a statement
+* `Image.Table.boots` (Loader.lean:225): for a checked image, a state as a loader leaves it (`Booted`, a statement
   about the PT_LOAD segments, the relocations of the dynamic section and the symbols of the file) is a caller in the
   sense of all theorems above. `checkImage_boots`, `checkImageRun_boots`, `checkImageRaw_boots`,
-  `checkImageServed_boots` say this for each checker, `checkImageRaw_runs` (Loader.lean:359) and
-  `checkImageServed_runs` (Loader.lean:373) restate the two image theorems with `Booted` in place of `Caller`, and
-  `Loaded.exists` and `Booted.exists` show that such states exist for every loadable file.
-* `checkImageRaw_starts`, `checkImageRawWith_starts`, `checkImageWrites_starts` (Loader.lean:404, 413, 422): the
-  same for `Performs`. The conclusion `Starts` (Loader.lean:396) has neither a table of the checker nor a premise
-  about the C library: for every `Booted` state with RSP = 8 modulo 16 and every arena of free memory there are
-  external functions that obey the contract, and with them the bytes run to the return address of main's caller
-  with the events and the result of the Asm, or to a call of `malloc` for which the arena is too small.
-  `checkImageRaw_bootable` and `checkImageServed_bootable` (Loader.lean:487, 497): such states with an arena exist
-  for every accepted image. `Image.Table.arena`, `checkImageRaw_arena`, `checkImageServed_arena` (Loader.lean:545,
-  571, 582): the premise `Arena` of `Starts` holds for every region with `A + 16` in its first word that is apart
-  from the segments of the file and from the stack region. See "The premises of `Answers`, one by one".
+  `checkImageServed_boots` (Loader.lean:371 to 388) say this for each checker, `checkImageRaw_runs`
+  (Loader.lean:401) and `checkImageServed_runs` (Loader.lean:415) restate the two image theorems with `Booted` in
+  place of `Caller`, and `Loaded.exists` and `Booted.exists` (Loader.lean:316, 345) show that such states exist for
+  every loadable file.
+* `checkImageRaw_launches`, `checkImageRawWith_launches`, `checkImageWrites_launches` (Loader.lean:661, 671, 681):
+  the three statements of `Perform.lean` from the loaded file. The conclusion `Launches` (Loader.lean:643) has
+  neither a table of the checker nor a premise about the C library: for every `Booted` state with RSP = 8 modulo 16
+  and every region `[A, A+N)` of 16 bytes or more that is apart from the segments of the file and from the stack
+  region and has `A + 16` in its first word, there are external functions that obey the contract, and with them the
+  bytes run to the return address of main's caller with the events and the result of the Asm, or to a call of
+  `malloc` for which the region is too small. The steps: `Starts` and `checkImage*_starts` (Loader.lean:438 to 464,
+  `Performs` with `Booted`), `Image.Table.arena` (Loader.lean:585, the premise `Arena` from the segments),
+  `Starts.launches`. `checkImageRaw_bootable` and `checkImageServed_bootable` (Loader.lean:529, 539): such states
+  with an arena exist for every accepted image.
+* `Loaded.expects` and `Loaded.of_expected` (Loader.lean:155, 172): the function `Loaded.expected`, which the test
+  of the loader evaluates, is exactly what `Loaded` says. See "The premises of `Answers`, one by one".
 
 `#print axioms` reports subsets of `propext`, `Classical.choice`, `Quot.sound`.
 
@@ -299,7 +303,7 @@ program has the behavior `Terminates tr n`. What each premise says, and what bec
 | `Obeys` | every external function returns to its caller, keeps the callee-saved registers and the stack above its return address, writes only its own memory (and what its `Writer` says), and gives the value and the events of its meaning; `malloc` gives a new block or null | **removed** in `Performs` and `Starts`: functions that obey exist (`Answers.allocator`, `Answers.strings`). That the real C library obeys stays an assumption |
 | `choices` | undefined flags and the answers of the library | universally quantified, no premise |
 
-`Booted u bias depth s` (Loader.lean:171) is the new form of `Caller`. It does not mention the lists of functions and
+`Booted u bias depth s` (Loader.lean:213) is the new form of `Caller`. It does not mention the lists of functions and
 variables that the checker made, only the file and the names of the program:
 
 * `loaded` (`Loaded`, Loader.lean:32): for every PT_LOAD segment and every *settled* address `a` in it (`p_memsz`
@@ -324,11 +328,14 @@ control that the comparison can fail.
 
 Test of these premises against real processes: `tests/binary-loaded.sh` compiles every program of `tests/c` with
 `lcc` as PIE and as ET_EXEC, starts it under gdb with a random load bias, stops at the first instruction of `main`
-and compares the memory of the segments with the file (`tests/binary-loaded.py`, which repeats the definition by
-hand and checks more: all object symbols of the symbol table, not only those of the program). It also checks that
-RSP is 8 modulo 16, that 8388600 bytes below RSP reach no segment, that the direction flag is clear and that MXCSR
-is 0x1f80. Result on 2026-12-29 (glibc 2.35, gdb 12.1): 168 images, no difference; the control over all bytes
-differs. This is a test on one system, not a proof about the loader.
+and compares the memory of the segments with what the Lean definition says: `tests/BinaryLoaded.lean`, compiled to
+native code, prints `Loaded.expected` for the file and the bias, and `Loaded.expects` and `Loaded.of_expected`
+prove that this function is `Loaded` for settled addresses. `tests/binary-loaded.py` computes the bytes a second
+time by hand and requires the two to agree. Which addresses are settled is decided by the script, and it checks
+more than the definition claims: all object symbols of the symbol table, not only those of the program. It also
+checks that RSP is 8 modulo 16, that 8388600 bytes below RSP reach no segment, that the direction flag is clear
+and that MXCSR is 0x1f80. Result on 2026-12-29 (glibc 2.35, gdb 12.1): 168 images, no difference; the control over
+all bytes differs. This is a test on one system, not a proof about the loader.
 
 `Image.Table.boots` proves `Caller` from it. The work is in `Loaded.plain` (a settled range that no relocation
 touches holds the bytes of the file) and `Loaded.data` (a settled range in which only RELATIVE entries lie holds
@@ -338,8 +345,19 @@ touches it, a constant of the pool is in a segment that is not writable (`Image.
 symbol with the name of its identifier (`Image.Var.at_`). `Booted.exists`: for a file with `Loadable`, every bias
 (0 for ET_EXEC) and every `sp` with `depth < sp`, `sp + 8 < 2^64` and all segments below `sp - depth` there is a
 `Booted` state, so the theorems are not empty. `Image.Table.bootable` adds an arena above the stack for `Starts`.
-Kind of evidence: `boots`, `runs`, `starts` and the existence statements are semantic proofs, for all files. That
-real loaders produce `Booted` states is an assumption, supported by the test above.
+Kind of evidence: `boots`, `runs`, `starts`, `launches` and the existence statements are semantic proofs, for all
+files. That real loaders produce `Booted` states is an assumption, supported by the test above.
+
+All premises of the strongest statement, `checkImageRaw_launches`, in plain words: (1) `checkImageRaw` accepts the
+expanded Asm and the file; (2) the file imports each library function under one signature (`shareable`, decided by
+evaluation); (3) the expanded Asm terminates with the trace and the result in `Raw.semantics` with the meaning of
+`Console.library` for its external functions; (4) `depth` suffices, which 8388600 always does; (5) the first state
+is `Booted`: RIP at `main`, the settled bytes of the segments as in the file with RELATIVE relocations applied,
+ET_EXEC at bias 0, no segment wraps, `depth` bytes below RSP and the return slot meet no segment; (6) RSP is 8 modulo
+16; (7) a free region apart from segments and stack starts with the word `A + 16`. Then functions that obey the
+contract exist and with them the bytes return, unless `malloc` ran out of the region. Not concluded: that the C
+library of the system is such a function. Outside the model as before: pages and permissions, signals, threads,
+the direction flag, MXCSR.
 
 What is still assumed about the start, and why it cannot be proved here:
 
@@ -423,7 +441,7 @@ except redundant encodings, which run to the same result, and so is every change
 relocations, symbols and stubs on which variables and imports depend. The library calls
 are answered by an executable console, which overwrites the free stack and all caller-saved registers.
 
-`tests/binary-loaded.sh` (about 3 minutes, needs gdb) is the test of the premise about the loader described under
+`tests/binary-loaded.sh` (3 to 10 minutes, needs gdb) is the test of the premise about the loader described under
 "The premises of `Answers`, one by one": 168 images, status 0.
 
 Not accepted: 22, 51, 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67 and 82
@@ -686,6 +704,10 @@ What each class would need:
   168 images, status 0. `tests/binary-survey.sh -lines` again: 48 static, 25 with a run, 11 refused, as before.
 * 2026-12-29 01:20 · 5e41d75: `Image.Table.arena`. `lake build LCC` status 0, `tests/BinaryCalls.lean` passes (112
   axiom lines).
+* 2026-12-29 01:25 · 6bc96a7: `Launches` and the three `_launches` theorems. Board entry.
+* 2026-12-29 01:40 · 57193ba: `Loaded.expected` with `Loaded.expects` and `Loaded.of_expected`; the loader test takes
+  its bytes from the Lean definition (`tests/BinaryLoaded.lean`). `tests/binary-loaded.sh`: 168 images, status 0.
+  `lake build LCC` status 0, `tests/BinaryCalls.lean` passes (117 axiom lines).
 
 ## Coverage of the 84 programs of `tests/c`
 
