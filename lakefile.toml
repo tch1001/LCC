@@ -60,3 +60,10 @@ root = "AArch64Elf"
 [[lean_exe]]
 name = "lcc-arm"
 root = "ARMMain"
+
+# Test driver (tests/aarch64-process.py): runs an executable file in the model
+# of the process theorems.
+[[lean_exe]]
+name = "aarch64-process"
+srcDir = "tests"
+root = "AArch64Process"

@@ -12,6 +12,16 @@
 
   `linux_run` and `linux_heap_run` are about the process at any time, whether
   it ends or not: what it wrote is the beginning of what the program writes.
+
+  `linux_process`, `linux_units_process`, `linux_heap_process` and
+  `linux_units_heap_process` put these together: a C program in a process with
+  the rights `Elf.linux`, for any size of the stack, with nothing left to show
+  about `Rights` or about the layout of the file. `linux_process_run` and
+  `linux_heap_process_run` are about the process at any time.
+
+  `Elf.starts`: a first state as `Elf.Started` describes it exists for each
+  file that the writer accepts and each stack of at most `2 ^ 46` bytes
+  (`executable_starts` and the same for the other three compilers).
 -/
 import LCC.AArch64.LinuxProcess
 
@@ -35,6 +45,14 @@ def Zones.union (z z' : Zones) : Zones where
   readable x := z.readable x ∨ z'.readable x
   writable x := z.writable x ∨ z'.writable x
   executable x := z.executable x ∨ z'.executable x
+
+/-- No rights. -/
+def Zones.empty : Zones := ⟨fun _ => False, fun _ => False, fun _ => False⟩
+
+/-- The rights of a process on Linux: those of `Elf.pages`, and `other` for
+    what else the kernel maps. -/
+abbrev Elf.linux (P : Nat) (f : ByteArray) (N top : Nat) (sp : Address) (other : Zones) : Zones :=
+  (Elf.pages P f N top sp).union other
 
 namespace Elf
 
@@ -66,6 +84,51 @@ theorem maps_one (ok : checkPages f = true) (page : PageSize P) {e : Executable}
   rcases apart (fun _ _ => Or.symm) ok.2 ha hb with same | h
   · exact same
   · rcases page with rfl | rfl | rfl <;> omega
+
+theorem byte_range {x : Nat} {v : BitVec 8} (h : g.byte f x = some v) : g.address ≤ x ∧ x < g.address + g.size := by
+  unfold Segment.byte at h
+  split at h
+  · assumption
+  · contradiction
+
+/-- An address has its byte from one segment. -/
+theorem byte_one {l : List Segment} {x : Nat} {v : BitVec 8}
+    (apart : l.Pairwise fun a b => a.address + a.size ≤ b.address ∨ b.address + b.size ≤ a.address) (hg : g ∈ l)
+    (h : g.byte f x = some v) : l.findSome? (·.byte f x) = some v := by
+  induction apart with
+  | nil => contradiction
+  | @cons a l other _ ih =>
+    rw [List.findSome?_cons]
+    rcases List.mem_cons.mp hg with rfl | hg
+    · rw [h]
+    · cases h' : a.byte f x with
+      | none => exact ih hg
+      | some w =>
+        have := byte_range h
+        have := byte_range h'
+        rcases other g hg with o | o <;> omega
+
+/-- **Linux can start the file**, with any stack of at most `2 ^ 46` bytes: the
+    segments are apart, and they end below the stack. -/
+theorem starts (pages : checkPages f = true) (room : checkRoom f = true) (le : N ≤ 2 ^ 46) : ∃ s, Started f N s := by
+  cases he : parse f with
+  | none => rw [checkPages, he] at pages; contradiction
+  | some e =>
+    rw [checkPages, he] at pages
+    rw [checkRoom, he] at room
+    simp only [Option.any_some, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at pages room
+    have apart : e.segments.Pairwise fun a b => a.address + a.size ≤ b.address ∨ b.address + b.size ≤ a.address :=
+      pages.2.imp fun h => h.imp (fun h => by omega) (fun h => by omega)
+    let s : MState := ⟨fun _ => 0, BitVec.ofNat 64 (2 ^ 47), BitVec.ofNat 64 e.entry, fun _ => 0, ⟨false, false, false, false⟩,
+      fun x => (e.segments.findSome? (·.byte f x.toNat)).getD 0⟩
+    refine ⟨s, ⟨e, he, rfl, fun g hg => ⟨?_, fun x v hv => ?_⟩⟩, show (BitVec.ofNat 64 (2 ^ 47)).toNat % 16 = 0 by decide⟩
+    · have := room g hg
+      change g.address + g.size + N ≤ (BitVec.ofNat 64 (2 ^ 47)).toNat
+      rw [show (BitVec.ofNat 64 (2 ^ 47)).toNat = 2 ^ 47 by decide]
+      omega
+    · change (e.segments.findSome? (·.byte f x.toNat)).getD 0 = v
+      rw [byte_one apart hg hv]
+      rfl
 
 end Elf
 end LCC.AArch64.Machine
@@ -158,5 +221,155 @@ theorem linux_heap_run (h : transf_c_heap syms size p check = .ok f) (free : mar
     (safe : Complements.Satisfies (Csem.semantics p) not_wrong) (run : (running zones symbols s).Star s t u) :
     ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b :=
   run_begins safe (linux_heap h free al started rights) run
+
+/-! ## The process that Linux makes
+
+The theorems of `LinuxProcess` are about any rights that satisfy `Rights`.
+Here they are about the rights that a process on Linux has: the pages of the
+file, the stack, and what else the kernel maps (`other`: the vDSO and its
+data). Nothing is left to know about `Rights` or about the layout of the file. -/
+
+/-- What the kernel maps besides the file and the stack is not at address 0,
+    and not in the `G` bytes below the `N` bytes of stack. -/
+structure Aside (N G : Nat) (sp : Address) (other : Zones) : Prop where
+  null : ¬ other.writable 0
+  room : ∀ x : Address, sp.toNat ≤ x.toNat + (N + G) → x.toNat + N < sp.toNat → ¬ other.readable x ∧ ¬ other.writable x
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem Aside.empty {sp : Address} : Aside N G sp .empty := ⟨id, fun _ _ _ => ⟨id, id⟩⟩
+
+variable {ps : NList Csyntax.program} {q : Linear.program} {other : Zones} {b : ProgramBehavior}
+
+omit [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem linear_pages (h : ofLinear syms size q check = .ok f) : Elf.checkPages f = true :=
+  let ⟨_, _, _, _, written⟩ := ofLinear_ok.mp h
+  Elf.write_pages written
+
+omit [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem linear_heap_pages (h : ofLinearHeap syms size q check = .ok f) : Elf.checkPages f = true :=
+  let ⟨_, _, _, _, written⟩ := ofLinearHeap_ok.mp h
+  Elf.write_pages written
+
+/-- Each file that the compiler writes can be mapped page by page: no page has
+    bytes of two segments, and none is at address 0. -/
+theorem executable_pages (h : transf_c_executable syms size p check = .ok f) : Elf.checkPages f = true :=
+  let ⟨_, _, h⟩ := Target.bind_ok.mp h
+  linear_pages h
+
+theorem heap_pages (h : transf_c_heap syms size p check = .ok f) : Elf.checkPages f = true :=
+  let ⟨_, _, h⟩ := Target.bind_ok.mp h
+  linear_heap_pages h
+
+theorem units_pages (h : transf_c_units syms size ps check = .ok f) (linked : link_list ps = some p) : Elf.checkPages f = true :=
+  let ⟨_, _, h, _⟩ := units_linear h linked
+  linear_pages h
+
+theorem units_heap_pages (h : transf_c_units_heap syms size ps check = .ok f) (linked : link_list ps = some p) : Elf.checkPages f = true :=
+  let ⟨_, _, h, _⟩ := units_linear_heap h linked
+  linear_heap_pages h
+
+omit [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem linear_starts (h : ofLinear syms size q check = .ok f) {M : Nat} (le : M ≤ 2 ^ 46) : ∃ s, Elf.Started f M s :=
+  let ⟨_, _, _, _, written⟩ := ofLinear_ok.mp h
+  Elf.starts (Elf.write_pages written) (Elf.write_room written) le
+
+omit [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem linear_heap_starts (h : ofLinearHeap syms size q check = .ok f) {M : Nat} (le : M ≤ 2 ^ 46) : ∃ s, Elf.Started f M s :=
+  let ⟨_, _, _, _, written⟩ := ofLinearHeap_ok.mp h
+  Elf.starts (Elf.write_pages written) (Elf.write_room written) le
+
+/-- **Linux can start each file that the compiler writes**, with any stack of
+    at most `2 ^ 46` bytes. So the theorems about processes are not empty. -/
+theorem executable_starts (h : transf_c_executable syms size p check = .ok f) {M : Nat} (le : M ≤ 2 ^ 46) : ∃ s, Elf.Started f M s :=
+  let ⟨_, _, h⟩ := Target.bind_ok.mp h
+  linear_starts h le
+
+theorem heap_starts (h : transf_c_heap syms size p check = .ok f) {M : Nat} (le : M ≤ 2 ^ 46) : ∃ s, Elf.Started f M s :=
+  let ⟨_, _, h⟩ := Target.bind_ok.mp h
+  linear_heap_starts h le
+
+theorem units_starts (h : transf_c_units syms size ps check = .ok f) (linked : link_list ps = some p) {M : Nat} (le : M ≤ 2 ^ 46) :
+    ∃ s, Elf.Started f M s :=
+  let ⟨_, _, h, _⟩ := units_linear h linked
+  linear_starts h le
+
+theorem units_heap_starts (h : transf_c_units_heap syms size ps check = .ok f) (linked : link_list ps = some p) {M : Nat}
+    (le : M ≤ 2 ^ 46) : ∃ s, Elf.Started f M s :=
+  let ⟨_, _, h, _⟩ := units_linear_heap h linked
+  linear_heap_starts h le
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+/-- The rights of the process are enough. The file has `N + G` bytes and a page
+    between its last byte and the first stack pointer. -/
+theorem linux_rights (ok : Elf.checkPages f = true) (page : PageSize P) (started : Elf.Started f (N + G + P) s) (above : s.sp.toNat ≤ top)
+    (aside : Aside N G s.sp other) : Rights f N G s.sp (Elf.linux P f N top s.sp other) :=
+  (pages_rights ok page started above).union aside.null aside.room
+
+/-- **A C program in a process on Linux, with any stack.** The process does
+    what the program does, with fewer undefined behaviors, or it does the
+    beginning of that and then an instruction accesses memory that the process
+    does not have, because the program needs more than `N` bytes of stack. No
+    premise about the size of the stack that the program needs: it may call
+    itself and call through pointers. -/
+theorem linux_process (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
+    (page : PageSize P) (al : N % 16 = 0) (started : Elf.Started f (N + G + P) s) (above : s.sp.toNat ≤ top)
+    (aside : Aside N G s.sp other) (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N top s.sp other) symbols s
+        (fun u => Overflows f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  linux_overflow_signal h free al (started_less started (Nat.le_add_right ..)) (linux_rights (executable_pages h) page started above aside) hb
+
+/-- The same for units that are compiled one by one and linked. -/
+theorem linux_units_process (h : transf_c_units syms size ps check = .ok f) (linked : link_list ps = some p)
+    (free : unitsMargin syms ps = some G) (page : PageSize P) (al : N % 16 = 0) (started : Elf.Started f (N + G + P) s)
+    (above : s.sp.toNat ≤ top) (aside : Aside N G s.sp other)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N top s.sp other) symbols s
+        (fun u => Overflows f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  linux_units_signal h linked free al (started_less started (Nat.le_add_right ..)) (linux_rights (units_pages h linked) page started above aside) hb
+
+/-- **The same for a program that calls `malloc` and `free`.** The process may
+    also end in a call of `malloc`, when the arena has no room. -/
+theorem linux_heap_process (h : transf_c_heap syms size p check = .ok f) (free : margin syms p = some G)
+    (page : PageSize P) (al : N % 16 = 0) (started : Elf.Started f (N + G + P) s) (above : s.sp.toNat ≤ top)
+    (aside : Aside N G s.sp other) (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N top s.sp other) symbols s
+        (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  linux_heap_signal h free al (started_less started (Nat.le_add_right ..)) (linux_rights (heap_pages h) page started above aside) hb
+
+theorem linux_units_heap_process (h : transf_c_units_heap syms size ps check = .ok f) (linked : link_list ps = some p)
+    (free : unitsMargin syms ps = some G) (page : PageSize P) (al : N % 16 = 0) (started : Elf.Started f (N + G + P) s)
+    (above : s.sp.toNat ≤ top) (aside : Aside N G s.sp other)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N top s.sp other) symbols s
+        (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  linux_units_heap_signal h linked free al (started_less started (Nat.le_add_right ..)) (linux_rights (units_heap_pages h linked) page started above aside) hb
+
+/-- **At any time**, what the process has done is the beginning of what the
+    program does, if the program has no undefined behavior: also for programs
+    that never end, and for each size of the stack. -/
+theorem linux_process_run (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
+    (page : PageSize P) (al : N % 16 = 0) (started : Elf.Started f (N + G + P) s) (above : s.sp.toNat ≤ top)
+    (aside : Aside N G s.sp other) (safe : Complements.Satisfies (Csem.semantics p) not_wrong)
+    (run : (running (Elf.linux P f N top s.sp other) symbols s).Star s t u) :
+    ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b :=
+  run_begins safe (linux_process h free page al started above aside) run
+
+/-- The same with a heap. -/
+theorem linux_heap_process_run (h : transf_c_heap syms size p check = .ok f) (free : margin syms p = some G)
+    (page : PageSize P) (al : N % 16 = 0) (started : Elf.Started f (N + G + P) s) (above : s.sp.toNat ≤ top)
+    (aside : Aside N G s.sp other) (safe : Complements.Satisfies (Csem.semantics p) not_wrong)
+    (run : (running (Elf.linux P f N top s.sp other) symbols s).Star s t u) :
+    ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b :=
+  run_begins safe (linux_heap_process h free page al started above aside) run
 
 end LCC.AArch64.Executable

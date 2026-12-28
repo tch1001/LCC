@@ -3,7 +3,9 @@
 # upstream CompCert, byte for byte. Both start from the C file with the same
 # command line. One difference is intended and counted apart: the prologue of
 # large frames with an odd number of argument words, where upstream lets SP lose
-# its alignment (docs/progress/Round3-aarch64-back.md).
+# its alignment (docs/progress/Round3-aarch64-back.md). The assembly is compared
+# also when the warnings differ (WARNINGS); MESSAGES are programs that both
+# reject with different texts.
 #
 #   tests/aarch64-c-compare.sh (linux|macos) [FILE.c ...]
 #
@@ -49,9 +51,10 @@ one() {
   local actual=$?
   if [ "$expected" -ne "$actual" ]; then
     echo "STATUS $n: $actual instead of $expected: $(tail -n 2 "$work/lean/$n.log" | cut -c-300 | tr '\n' ' ')"
-  elif ! cmp -s "$work/upstream/$n.log" "$work/lean/$n.log"; then echo "MESSAGES $n"
-  elif [ "$expected" -ne 0 ]; then echo "rejected $n"
-  elif cmp -s "$work/upstream/$n.s" "$work/lean/$n.s"; then echo "same $n"
+  elif [ "$expected" -ne 0 ]; then
+    if cmp -s "$work/upstream/$n.log" "$work/lean/$n.log"; then echo "rejected $n"; else echo "MESSAGES $n"; fi
+  elif cmp -s "$work/upstream/$n.s" "$work/lean/$n.s"; then
+    if cmp -s "$work/upstream/$n.log" "$work/lean/$n.log"; then echo "same $n"; else echo "WARNINGS $n"; fi
   else
     diff "$work/upstream/$n.s" "$work/lean/$n.s" > "$work/$n.diff"
     if ! grep '^[<>]' "$work/$n.diff" |
@@ -72,5 +75,6 @@ printf '%s\0' "$@" | xargs -0 -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {} | sor
 grep -v '^same' "$work/results"
 count() { grep -c "^$1" "$work/results"; }
 echo "$system: $(count same) identical, $(count prologue) with another prologue, $(count DIFF) different," \
-  "$(count MESSAGES) with other messages, $(count STATUS) with another status, $(count rejected) rejected by both"
+  "$(count WARNINGS) with the same assembly and other warnings, $(count STATUS) with another status," \
+  "$(count rejected) rejected by both, $(count MESSAGES) rejected by both with other messages"
 ! grep -q '^[A-Z]' "$work/results"
