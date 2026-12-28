@@ -33,8 +33,8 @@ private def stage : CandidateAudit.Stop → String
     preprocessing. Only report it after replaying preceding directives. -/
 private def missingHeader (src : String) : Option String := do
   let env : Preprocess.Env := {}
-  let lines ← Preprocess.readSource src
-  let mut s : Preprocess.State := ⟨Preprocess.initialDefs env, []⟩
+  let lines ← Preprocess.readSource env.file src
+  let mut s : Preprocess.State := { defs := Preprocess.initialDefs env }
   let mut fuel := env.fuel
   for line in lines do
     guard (fuel > 0)

@@ -176,7 +176,7 @@ reproduced by `tests/round3-audit.sh library start` and by the table.
 | `tests/audit/short.c`: `printf("%hhd %hd\n", 300, 70000)` | `300 70000` | `44 4464` | `Obeys`: the model of `printf` ignores `hh` and `h`, as CompCert's interpreter does; the C library does not |
 | `tests/audit/order.c`: `printf("first ")`, then `write(1, "second\n", 7)` | `first second` | `second`, then `first ` | the events are calls, not bytes on the descriptor: the C library keeps the bytes of `printf` until the process ends |
 | `tests/audit/count.c` with `/dev/full` as standard output | `x`, status 0 | nothing, status 1 | `Obeys`: the model of `write` always writes all bytes |
-| `printf("%#-10.3o|", 5)` | `0005` | `005` | `Obeys`; here LCC's model is wrong and CompCert's interpreter is right (see below) |
+| `printf("%#-10.3o|", 5)`, before commit 5f1473c | `0005` | `005` | `Obeys`; here LCC's model was wrong and CompCert's interpreter is right (see below) |
 | `13_globals_init.c` linked with `tests/audit/before.c`, a function that runs before `main` and stores into `g1` | status 68 | status 54 | `Caller`: the variables have their initial values when `main` starts |
 | the entry address of the file set to `main` | as the text | another status | `Caller`: the C library is not set up |
 | one bit changed in `.dynamic`, `.rela.dyn`, `.gnu.version_r`, the headers, or code of the start-up files (some of these copies) | as the text | another output or status | `Caller` |
@@ -192,7 +192,9 @@ nothing is claimed.
 the digits even when the precision already gives a leading zero: `%#.3o` of 5 is `0005`,
 and `%#.0o` of 0 is empty. glibc and `ccomp -interp` print `005` and `0`. CompCert does
 not have this defect; it affects `lcc -interp` and the model of `printf` in these
-theorems. It is not fixed yet (see the lane note).
+theorems. It is fixed in commit 5f1473c (the zero is added only when the digits do not
+begin with one), with the case `octal` in `tests/frontend-defects.sh`; the row of the
+table is the state before that commit.
 
 **The changed images.** `RANDOM_COPIES=60 tests/audit-mutants.sh`, seed 1: the images of
 `13_globals_init.c`, `15_printf.c`, `05_switch.c` and `18_float.c`, each `-pie` and
