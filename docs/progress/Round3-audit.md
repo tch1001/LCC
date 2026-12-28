@@ -194,6 +194,34 @@ and `%#.0o` of 0 is empty. glibc and `ccomp -interp` print `005` and `0`. CompCe
 not have this defect; it affects `lcc -interp` and the model of `printf` in these
 theorems. It is not fixed yet (see the lane note).
 
+**The changed images.** `RANDOM_COPIES=60 tests/audit-mutants.sh`, seed 1: the images of
+`13_globals_init.c`, `15_printf.c`, `05_switch.c` and `18_float.c`, each `-pie` and
+`-no-pie`, 1,023 copies in all. Each accepted copy ran in `bwrap` and was compared with the
+evaluator's result for the text.
+
+| change | refused | accepted, runs as before | accepted, runs differently |
+| --- | --- | --- | --- |
+| one bit in a function or variable of the program, at random | 470 | 10 | 0 |
+| a byte in the middle of `main` | 8 | 0 | 0 |
+| a byte in the middle of another function of the program | 4 | 0 | 0 |
+| the first byte of a variable of the program | 18 | 2 | 0 |
+| a letter in the name of an imported function | 2 | 0 | 0 |
+| a byte of the linkage stub of an imported function | 2 | 3 | 0 |
+| the writable segment made read-only | 2 | 0 | 6 |
+| a byte of `_start` | 0 | 8 | 0 |
+| the entry address set to `main` | 0 | 0 | 8 |
+| one bit in a header or a section, at random | 41 | 417 | 22 |
+
+The 12 accepted copies that were changed inside the program: 4 in the stored bytes of the
+pointer variables `msg` and `gp` of a position-independent image, which the dynamic linker
+replaces; 8 in an instruction of `main`, all of them another encoding of the same
+instruction (a prefix bit that the instruction ignores: `48 83 ec 18` to `4a 83 ec 18`,
+`44 8b 0d …` to `45 8b 0d …`; a scale without an index: `48 89 04 24` to `48 89 04 64`).
+The three accepted stubs are in images of programs that import no function. The 36
+accepted copies that run differently were all changed outside of the program: the entry
+address (8), the rights of the writable segment (6), and at random `.dynamic` (7),
+`.rela.dyn` (5), `.gnu.version_r` (3), `.dynstr` (1) and code of the start-up files (6).
+
 **What the definitions are.**
 
 - The machine is LCC's model of the processor (`Machine.step`), for the instructions that
