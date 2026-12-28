@@ -503,4 +503,87 @@ theorem checkImageServed_bootable {F H name p exe fuel k} (hc : checkImageServed
   obtain ⟨_,ok,_,T,V,h,_⟩ := checkImageServed_sound hc
   exact h.bootable ok still low below room above size high s
 
+/-! ## The arena in terms of the file
+
+`Arena` asks that the arena is apart from the code and the variables of
+`Image.parts`. For a checked image these are inside the segments, so any
+free region apart from the segments and from the stack region will do. -/
+
+theorem Image.Table.text_within {u : Image} {H : Raw.Marks} {T V} (h : u.Table T V H) {f : Calls.Fn} (hf : f ∈ T)
+    {x : Nat × Bytes} (hx : x ∈ f.texts) : ∃ g ∈ segments u.exe, g.Contains x.1 x.2.length := by
+  obtain ⟨sym,g,d⟩ := h.described f hf
+  rcases List.mem_cons.mp hx with rfl | hx
+  · have hin := List.find?_some d.at_.found
+    refine ⟨g,List.mem_of_find?_eq_some d.at_.found,?_⟩
+    dsimp only
+    rw [d.bytes, bytes_length, d.addr]
+    exact of_decide_eq_true hin
+  · rw [d.pool] at hx
+    obtain ⟨g,hg,n,hin,hb,_⟩ := Image.pool_loaded hx
+    refine ⟨g,hg,?_⟩
+    rw [hb, bytes_length]
+    exact hin
+
+theorem Image.Table.data_within {u : Image} {H : Raw.Marks} {T V} (h : u.Table T V H) {bias : Nat}
+    (rigid : u.rigid = true → bias = 0) {v : Calls.Var} (hv : v ∈ V) :
+    ∃ g ∈ segments u.exe, g.Contains v.addr v.size := by
+  obtain ⟨sym,g,d⟩ := h.named v hv
+  have hin := List.find?_some d.at_.found
+  have hb := d.bytes bias rigid
+  have len : v.size = sym.size := by
+    have := congrArg List.length hb
+    rwa [v.load_length, relocated_length, bytes_length] at this
+  refine ⟨g,List.mem_of_find?_eq_some d.at_.found,?_⟩
+  rw [d.addr, len]
+  exact of_decide_eq_true hin
+
+/-- For a checked image every region with a first word as an arena has it,
+    apart from the segments of the file and from the stack region, is an
+    arena. -/
+theorem Image.Table.arena {u : Image} {H : Raw.Marks} {T V} (h : u.Table T V H) {bias depth A N : Nat} {s : State}
+    (still : word u.exe 16 2 = 2 → bias = 0) (positive : 0 < A) (room : 16 ≤ N) (high : A + N < 2^64)
+    (start : read s.mem A 8 = A + 16)
+    (stack : A + N ≤ (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat + 8 ≤ A)
+    (apart : ∀ g ∈ segments u.exe, Separate A N (bias + g.addr) g.size) : Arena u.parts bias depth A N s := by
+  have rigid : u.rigid = true → bias = 0 := fun hf => by
+    unfold Image.rigid at hf
+    exact still (of_decide_eq_true (Bool.and_eq_true_iff.mp hf).1)
+  refine ⟨positive,room,high,start,stack,?_,?_⟩
+  · intro x a xs h1 h2 hx
+    obtain ⟨f,hf,hx⟩ := (h.lists.code a xs).mp hx
+    obtain ⟨g,hg,hin⟩ := h.text_within hf hx
+    have := hin.1
+    have := hin.2
+    dsimp only at *
+    rcases apart g hg with q | q
+    · exact .inl (by omega)
+    · exact .inr (by omega)
+  · rintro x h1 h2 ⟨a,xs,hx,h3,h4⟩
+    obtain ⟨v,hv,rfl,rfl⟩ := (h.lists.data bias rigid a xs).mp hx
+    obtain ⟨g,hg,hin⟩ := h.data_within rigid hv
+    rw [v.load_length] at h4
+    have := hin.1
+    have := hin.2
+    rcases apart g hg with q | q <;> omega
+
+theorem checkImageRaw_arena {H name p exe} (hc : checkImageRaw H name p exe = true) {bias depth A N : Nat} {s : State}
+    (still : word exe 16 2 = 2 → bias = 0) (positive : 0 < A) (room : 16 ≤ N) (high : A + N < 2^64)
+    (start : read s.mem A 8 = A + 16)
+    (stack : A + N ≤ (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat + 8 ≤ A)
+    (apart : ∀ g ∈ segments exe, Separate A N (bias + g.addr) g.size) :
+    Arena (Image.parts ⟨name,p,exe⟩) bias depth A N s := by
+  obtain ⟨_,_,_,T,V,h,_⟩ := checkImageRaw_sound hc
+  exact h.arena still positive room high start stack apart
+
+/-- Also for `checkImageRawWith` and `checkImageWrites`. -/
+theorem checkImageServed_arena {F H name p exe fuel k} (hc : checkImageServed F H name p exe fuel = some k)
+    {bias depth A N : Nat} {s : State}
+    (still : word exe 16 2 = 2 → bias = 0) (positive : 0 < A) (room : 16 ≤ N) (high : A + N < 2^64)
+    (start : read s.mem A 8 = A + 16)
+    (stack : A + N ≤ (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat + 8 ≤ A)
+    (apart : ∀ g ∈ segments exe, Separate A N (bias + g.addr) g.size) :
+    Arena (Image.parts ⟨name,p,exe⟩) bias depth A N s := by
+  obtain ⟨_,_,_,T,V,h,_⟩ := checkImageServed_sound hc
+  exact h.arena still positive room high start stack apart
+
 end LCC.Binary.Calls
