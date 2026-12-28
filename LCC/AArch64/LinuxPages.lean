@@ -528,6 +528,32 @@ theorem linux_units_heap_program (h : transf_c_units_heap syms size ps check = .
   ⟨G, free, fun _ le => units_heap_starts h linked le, fun _ _ _ _ _ _ _ page al started above aside hb =>
     linux_units_heap_process h linked free page al started above aside hb⟩
 
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+/-- The process has at least the rights of the file with `N` bytes of stack,
+    whatever else is mapped. -/
+theorem linux_le (ok : Elf.checkPages f = true) (page : PageSize P) (started : Elf.Started f (N + P) s) (above : s.sp.toNat ≤ top) :
+    (Elf.zones f N s.sp).Le (Elf.linux P f N top s.sp other) :=
+  have le := (pages_rights (G := 0) ok page started above).le
+  ⟨fun x h => .inl (le.readable x h), fun x h => .inl (le.writable x h), fun x h => .inl (le.executable x h)⟩
+
+/-- **A program with a static bound for its stack**, in a process that has
+    the `N` bytes which the compiler computed: all that the process does is a
+    behavior of the C program, with fewer undefined behaviors. There is no
+    early end. -/
+theorem linux_bounded (h : transf_c_executable syms N p true = .ok f) (page : PageSize P) (started : Elf.Started f (N + P) s)
+    (above : s.sp.toNat ≤ top) (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ behavior_improves b' b :=
+  linux_correct h (fun no => by cases no) (started_less started (Nat.le_add_right ..)) (linux_le (executable_pages h) page started above) hb
+
+/-- And exactly one of its behaviors, if the program has no undefined
+    behavior. -/
+theorem linux_bounded_defined (h : transf_c_executable syms N p true = .ok f) (page : PageSize P) (started : Elf.Started f (N + P) s)
+    (above : s.sp.toNat ≤ top) (safe : Complements.Satisfies (Csem.semantics p) not_wrong)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) : ProgramBehaves (ending (Csem.semantics p)) b :=
+  linux_defined h (fun no => by cases no) (started_less started (Nat.le_add_right ..)) (linux_le (executable_pages h) page started above)
+    safe hb
+
 /-- **At any time**, what the process has done is the beginning of what the
     program does, if the program has no undefined behavior: also for programs
     that never end, and for each size of the stack. -/

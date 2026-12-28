@@ -114,6 +114,8 @@ namespace LCC.AArch64
 #print axioms Executable.linux_heap_program
 #print axioms Executable.linux_units_program
 #print axioms Executable.linux_units_heap_program
+#print axioms Executable.linux_bounded
+#print axioms Executable.linux_bounded_defined
 
 namespace Machine
 open Asm

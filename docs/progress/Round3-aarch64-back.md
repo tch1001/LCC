@@ -179,7 +179,10 @@ with CompCert's passes from C:
   whose only premise is that the compiler wrote the file `f` for the C program `p`: there is a margin `G`; Linux can start `f` with any
   stack of at most `2 ^ 46` bytes; and each process that it starts, with pages of 4, 16 or 64 KiB, `N` bytes of stack and `G` bytes and a
   page free below them, does what `p` does, with fewer undefined behaviors, or the beginning of that up to an instruction that needs
-  one of the `G` bytes (or, with a heap, up to the store at address 0 in `malloc`).
+  one of the `G` bytes (or, with a heap, up to the store at address 0 in `malloc`). `linux_units_program` and
+  `linux_units_heap_program` are the same for linked units. `linux_bounded` and `linux_bounded_defined`: for a program with a static
+  bound for its stack, in a process with the `N` bytes that the compiler computed and one page between the file and SP, there is no
+  second case: all that the process does is a behavior of the C program, up to undefined behavior.
 - `Integration/AnyStack.lean`: the file does not depend on the number of bytes of stack that the compiler was told (`translateAny_stack`),
   so the theorems hold for the stack that a process happens to have. `translateAny_linux` and `translateHeapAny_linux` put this together:
   if the text writes `bytes` and exits with `status`, each process that Linux makes from the file, with its pages and any
@@ -243,9 +246,10 @@ single encodings with LLVM's.
 | `tests/aarch64-executable.sh`: the same from raw text with a proved output | 10 programs accepted, all agree; `long/descent.c` also with 4 KB and 64 KB of stack, where it faults after the beginning of its output. With `LIBRARY=1 MALLOC=1` (`tests/c` with the small C library in the text): 71 of 84 accepted, 67 agree with gcc and 2 with CompCert for x86-64, 2 are 47 and 57 (run again on 24 December) |
 | `tests/aarch64-forms.py WORK 300 7 3`: each form of `Machine.Inst` against GNU as and ld, LLVM mc and lld, three disassemblers and Unicorn (see `The model against other tools`) | 226,200 instructions of 754 forms: 165,338 words equal those of both assemblers, 0 differ; 450,737 executions equal Unicorn's, 0 differ; 0 problems |
 | `MODEL=1 STACKS=16384 tests/aarch64-linux.py .lake/aarch64-elf NAME=...`: the 91 files of the first row on Linux 5.15, 6.8 and 6.17 (pages of 4 KiB) and 6.8 with pages of 64 KiB, in `qemu-system-aarch64`, each with three stack limits (run again on 29 December) | 1,092 runs: 1,067 with the output and status of the first row, 25 with the beginning of the output and SIGSEGV (16 KiB of stack, or `heapfull`), 0 with a problem; the first state and the 230,544 system calls are as assumed in all 1,092 processes; each of the 25 faults is at an address in the margin below the stack, or at 0 |
+| the same run with `MODEL=1`: its 364 runs with a stack limit of 16 KiB again in the Lean model, each with the number of bytes of stack that the kernel gave this process | 308 write the same bytes and end with the same status, 17 write the same bytes and then fault at the instruction where Linux sent SIGSEGV, 39 write the beginning and reach the limit of 3 million steps, 0 differ |
 | `tests/aarch64-coverage.sh`: classes of the 84 programs of `tests/c` (table at the end) | 71 from the raw text, 9 more from CompCert C, 4 refused |
 | `LIMIT=20000000 tests/aarch64-process.py .lake/aarch64-elf NAME=...`: the 91 files of the first row in the Lean model of the process theorems itself (`tests/AArch64Process.lean`), with the stack that the compiler computed | 172,103,617 steps of the model: 84 programs write the same bytes and end with the same status as in the first row, 6 write the beginning up to the limit of steps, 1 (`heapfull`) faults at the same point, 0 differ |
-| the same run, `MODEL=1`: the 364 runs with a stack limit of 16 KiB again in the Lean model, each with the number of bytes of stack that the kernel gave this process | 308 write the same bytes and end with the same status, 17 write the same bytes and then fault at the instruction where Linux sent SIGSEGV, 39 write the beginning and reach the limit of 3 million steps, 0 differ |
+| `LIMIT=20000000 tests/aarch64-process.py .lake/aarch64-elf-upstream NAME=...`: the 95 files of CompCert's tests in the Lean model | 519,017,767 steps: 70 write the same bytes and end with the same status as in Unicorn, 25 write the beginning up to the limit of steps, 0 differ |
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
 | `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
 | the same with 20,000 conversions, `FMAX` and `FMIN` | 11,444 agree, none differ, 8,556 are not instructions of the subset |
@@ -360,6 +364,10 @@ for a step.
 - `tests/aarch64-process.py`: the 91 files, each with the stack that the compiler computed, at most 20 million steps each.
   172,103,617 steps: 84 programs write the same bytes and end with the same status as in Unicorn (and so as on Linux), 6 write
   the beginning of the same and reach the limit, `heapfull` faults at the same point, 0 differ.
+- The same for the 95 files of CompCert's `test/c` and `test/regression` (`.lake/aarch64-elf-upstream`, from
+  `tests/aarch64-elf-upstream.sh`): 519,017,767 steps, 70 programs write the same bytes and end with the same status, 25 write
+  the beginning of the same and reach the limit of 20 million steps, 0 differ. Together 691 million steps of the model on whole
+  programs without a difference from Unicorn.
 - `MODEL=1 tests/aarch64-linux.py`: the model against Linux where the stack is too small. The kernel lets a stack grow until it
   has the size of the limit, and it keeps what it mapped at the start if that is more (with pages of 64 KiB a limit of 16 KiB
   gives one page). So a process has `N = SP - lowest` bytes of stack, where `lowest` is the end of `[stack]` less the limit, or
@@ -431,6 +439,7 @@ are not trusted.
 | `Executable.linux_heap_signal`, `linux_units_heap_signal` | CompCert C with `malloc` and `free` | the same, or the early end is the store at address 0 in `malloc` when the arena is full | none |
 | `Executable.linux_run`, `linux_heap_run` (`LinuxPages.lean`) | CompCert C | at any time, what the process has written is the beginning of a behavior of the program, also for programs that never end | the C program has no undefined behavior |
 | `Executable.pages_rights`, `Rights.union` (`LinuxPages.lean`) | | the rights that Linux gives page by page are those that the theorems above want | one more page is free below the stack |
+| `Executable.linux_bounded`, `linux_bounded_defined` (`LinuxPages.lean`) | CompCert C | the first row for a process with pages of 4, 16 or 64 KiB and the other mappings of the kernel, whatever they are | the compiler found a static bound (`check = true`), and the process has that many bytes of stack |
 | `Executable.linux_process`, `linux_units_process`, `linux_heap_process`, `linux_units_heap_process`, and `linux_process_run`, `linux_heap_process_run` for any time (`LinuxPages.lean`) | CompCert C, one or several units, with or without `malloc` | the second and third row for a process with pages of 4, 16 or 64 KiB, a stack of any `N` bytes (a multiple of 16) and the other mappings of the kernel | none. The model of Linux appears as: the first state is `Elf.Started` with `N + G` bytes and one page between the file and SP, and the other mappings are `Aside` |
 | `Elf.starts`, `Executable.executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts` (`LinuxPages.lean`) | | such a first state exists, for each file that the compiler writes and each stack of at most `2 ^ 46` bytes | none |
 | `Executable.executable_margin`, `heap_margin`, `units_margin`, `units_heap_margin` (`LinuxPages.lean`) | | the margin `G` of the rows above exists for each program that is compiled | none |
