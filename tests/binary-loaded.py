@@ -1,8 +1,12 @@
 # The premise `Loaded` of LCC/X86/Binary/Calls/Loader.lean against a real
 # process: run an image to the first instruction of main under gdb, with a
 # random load bias, and compare the memory of its PT_LOAD segments with what
-# the definition says. This program repeats the definition by hand and checks
-# more than it claims: every byte of the segments that are not writable, and
+# the definition says. The expected bytes come from the Lean definition
+# itself: the program named by the environment variable EXPECTED is
+# tests/BinaryLoaded.lean, which prints `Loaded.expected`. This program
+# computes them a second time by hand, and the two have to agree. Which
+# addresses are settled is decided here, and more are checked than the
+# definition claims: every byte of the segments that are not writable, and
 # in the writable ones every object symbol of the symbol table, not only the
 # variables of the program. Places under a relocation other than
 # R_X86_64_RELATIVE are free, as in the definition. It also checks the
@@ -88,11 +92,23 @@ def check(exe):
     if any(rsp - 8388600 < bias + addr + size for flags, off, addr, filed, size in segs): return 'a segment near the stack'
     if eflags // 1024 % 2 != 0: return 'direction flag set'
     if mxcsr != 0x1f80: return 'MXCSR is 0x%x' % mxcsr
+    lean = None
+    if os.environ.get('EXPECTED'):
+        out = subprocess.run([os.environ['EXPECTED'], exe, str(bias)], capture_output=True, text=True).stdout.split('\n')
+        lean = [(tuple(map(int, out[2*k].split()[1:])), out[2*k+1]) for k in range(len(out)//2)]
+        if [x[0] for x in lean] != [(addr, size, flags) for flags, off, addr, filed, size in segs]:
+            return 'the segments of the Lean definition are others'
     settled = free = bad = 0
     first = ''
     for k, (flags, off, addr, filed, size) in enumerate(segs):
         m = open(os.path.join(work, 'seg%d' % k), 'rb').read()
         if len(m) != size: return 'segment %d not readable' % k
+        if lean:
+            for a in range(addr, addr+size):
+                r = cover.get(a)
+                mine = '%02x' % fbyte(a) if r is None else '%02x' % (((bias + r[2]) >> (8*(a - r[1]))) & 255) if r[0] == 8 else '--'
+                if lean[k][1][2*(a-addr):2*(a-addr)+2] != mine:
+                    return 'the Lean definition says %s at 0x%x, this program %s' % (lean[k][1][2*(a-addr):2*(a-addr)+2], a, mine)
         for a in range(addr, addr+size):
             if not everything and flags // 2 % 2 != 0 and not any(s <= a < s + n for s, n in objects): continue
             r = cover.get(a)

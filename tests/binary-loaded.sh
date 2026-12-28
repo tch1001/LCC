@@ -4,7 +4,9 @@
 # compiled with lcc as PIE and as ET_EXEC, started under gdb with a random
 # load bias and stopped at the first instruction of main. There the memory
 # of the segments has to be what tests/binary-loaded.py computes from the
-# file. Needs gdb. Run at the repository root after building lcc.
+# file: tests/BinaryLoaded.lean prints what the Lean definition says, and
+# the script compares. Needs gdb. Run at the repository root after building
+# lcc and LCC.X86.Binary.Calls.Loader.
 # usage: tests/binary-loaded.sh [NUMBER | FILE.c]...     default: all of tests/c
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -15,6 +17,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 if [ $# = 0 ]; then set -- tests/c/*.c; fi
+tests/lean-native.sh tests/BinaryLoaded.lean "$work/expected"
+export EXPECTED="$work/expected"
 images=()
 for number in "$@"; do
   case $number in

@@ -144,6 +144,48 @@ theorem Loaded.data {u : Image} {bias mm} (h : Loaded u bias mm) {g : Segment} (
   · rw [List.getElem?_eq_none (by rw [Machine.fetch_length]; omega),
       List.getElem?_eq_none (by rw [relocated_length, bytes_length]; omega)]
 
+/-- What `Loaded` says of the byte at a link-time address of a segment,
+    when the address is settled; `none` under a relocation of another type.
+    `tests/binary-loaded.sh` compares it with the memory of real processes. -/
+def Loaded.expected (exe : ByteArray) (bias : Nat) (g : Segment) (a : Nat) : Option Nat :=
+  match (relocations exe).find? (Relocation.covers a) with
+  | none => some (g.byte exe a)
+  | some r => if r.kind = 8 then some (byteOf (bias + r.addend) (a - r.addr)) else none
+
+theorem Loaded.expects {u : Image} {bias mm} (h : Loaded u bias mm) {g : Segment} (hg : g ∈ segments u.exe)
+    {a : Nat} (lo : g.addr ≤ a) (hi : a < g.addr + g.size) (settled : u.Settled g a) {x : Nat}
+    (hx : Loaded.expected u.exe bias g a = some x) : mm (bias + a) = x := by
+  have here := h g hg a lo hi settled
+  unfold Loaded.expected at hx
+  cases hf : (relocations u.exe).find? (Relocation.covers a) with
+  | none =>
+    rw [hf] at here hx
+    exact here.trans (Option.some.inj hx)
+  | some r =>
+    rw [hf] at here hx
+    dsimp only at hx
+    split at hx
+    · next k8 => exact (here k8).trans (Option.some.inj hx)
+    · exact nomatch hx
+
+/-- And `Loaded` says no more than that. -/
+theorem Loaded.of_expected {u : Image} {bias mm}
+    (h : ∀ g ∈ segments u.exe, ∀ a, g.addr ≤ a → a < g.addr + g.size → u.Settled g a →
+      ∀ x, Loaded.expected u.exe bias g a = some x → mm (bias + a) = x) : Loaded u bias mm := by
+  intro g hg a lo hi settled
+  have here := h g hg a lo hi settled
+  unfold Loaded.expected at here
+  cases hf : (relocations u.exe).find? (Relocation.covers a) with
+  | none =>
+    rw [hf] at here
+    exact here _ rfl
+  | some r =>
+    rw [hf] at here
+    dsimp only at here ⊢
+    intro k8
+    rw [if_pos k8] at here
+    exact here _ rfl
+
 /-- A constant of the code is in a segment that is not writable, and no
     relocation applies to it. -/
 theorem Image.pool_loaded {u : Image} {x : Nat × Bytes} (h : x ∈ u.pool) :

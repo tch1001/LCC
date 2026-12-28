@@ -100,6 +100,10 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Answers.strings
 -- The premise about the start, on the executable file alone: memory as a
 -- loader leaves it gives `Caller`, and such states exist.
+-- `Loaded.expected`, which tests/binary-loaded.sh compares with real
+-- processes, is exactly what `Loaded` says.
+#print axioms Loaded.expects
+#print axioms Loaded.of_expected
 #print axioms Loaded.plain
 #print axioms Loaded.data
 #print axioms Image.Table.boots
