@@ -244,7 +244,7 @@ single encodings with LLVM's.
 | GCC's torture tests (`gcc.c-torture/execute`, 1702 files), each with the small C library in front and `MALLOC=1` | 825 compiled (19 without a static bound), 862 refused, mostly by the front end (GNU syntax, unknown `__builtin_*`); 803 agree with gcc. Of the other 22, 20 do what CompCert for x86-64 does (they need options of gcc or its vector types), `980709-1` wants a `pow` with fractional exponents, which the test library has not, and no native compiler takes `bcp-1` |
 | 160 programs of Csmith, seeds 90001 to 90160, without parameters of `main`, with the small C library in front | all compiled, with a static stack bound; 138 agree with gcc, 22 run for ever or longer than the limit natively, so there is nothing to compare |
 | `tests/aarch64-executable.sh`: the same from raw text with a proved output | 10 programs accepted, all agree; `long/descent.c` also with 4 KB and 64 KB of stack, where it faults after the beginning of its output. With `LIBRARY=1 MALLOC=1` (`tests/c` with the small C library in the text): 71 of 84 accepted, 67 agree with gcc and 2 with CompCert for x86-64, 2 are 47 and 57 (run again on 24 December) |
-| `tests/aarch64-forms.py WORK 300 7 3`: each form of `Machine.Inst` against GNU as and ld, LLVM mc and lld, three disassemblers and Unicorn (see `The model against other tools`) | 226,200 instructions of 754 forms: 165,338 words equal those of both assemblers, 0 differ; 450,737 executions equal Unicorn's, 0 differ; 0 problems |
+| `tests/aarch64-forms.py WORK 300 7 3`: each form of `Machine.Inst` against GNU as and ld, LLVM mc and lld, three disassemblers and Unicorn (see `The model against other tools`; run again on 29 December with the same numbers) | 226,200 instructions of 754 forms: 165,338 words equal those of both assemblers, 0 differ; 450,737 executions equal Unicorn's, 0 differ; 0 problems |
 | `MODEL=1 STACKS=16384 tests/aarch64-linux.py .lake/aarch64-elf NAME=...`: the 91 files of the first row on Linux 5.15, 6.8 and 6.17 (pages of 4 KiB) and 6.8 with pages of 64 KiB, in `qemu-system-aarch64`, each with three stack limits (run again on 29 December) | 1,092 runs: 1,067 with the output and status of the first row, 25 with the beginning of the output and SIGSEGV (16 KiB of stack, or `heapfull`), 0 with a problem; the first state and the 230,544 system calls are as assumed in all 1,092 processes; each of the 25 faults is at an address in the margin below the stack, or at 0 |
 | the same run with `MODEL=1`: its 364 runs with a stack limit of 16 KiB again in the Lean model, each with the number of bytes of stack that the kernel gave this process | 308 write the same bytes and end with the same status, 17 write the same bytes and then fault at the instruction where Linux sent SIGSEGV, 39 write the beginning and reach the limit of 3 million steps, 0 differ |
 | `tests/aarch64-coverage.sh`: classes of the 84 programs of `tests/c` (table at the end) | 71 from the raw text, 9 more from CompCert C, 4 refused |
@@ -414,11 +414,25 @@ last section tested them, it did not prove them. In plain words:
    the model has no step: the theorems show that a compiled program without undefined behavior never gets there.
 6. **Nobody else.** No signal arrives, no other thread or process changes the memory or the registers (no ptrace, no shared
    memory), and the kernel maps nothing new. A closed pipe as standard output breaks this: the kernel sends SIGPIPE.
-7. **The processor.** User mode of AArch64 with 64 bits and little-endian data. Floating point is on and FPCR is 0: rounding to
-   nearest, no traps, no flush to zero, no default NaN. Each instruction does what the Arm manual says, for the general registers,
-   SP, the four flags and the low 64 bits of the vector registers. Code is never changed, since no page is both writable and
-   executable. The model is stricter than the processor under Linux in two places: an access through an unaligned SP is
-   undefined in the model, and an address with a tag in its top byte has no rights in the model, while Linux ignores the tag.
+7. **The processor**, that is the machine model of `Machine/Exec.lean`, `Machine/Encoding.lean` and `Machine/Rights.lean`:
+   - *State.* X0 to X30, SP, the program counter, the low 64 bits of V0 to V31, the flags N, Z, C and V, and a memory of bytes at
+     addresses of 64 bits, little-endian. Nothing else of the processor is in the model: no FPSR (no instruction of the subset
+     reads it), no system registers, no upper halves of the vector registers.
+   - *Mode.* User mode of AArch64 with 64 bits. Floating point is on and FPCR is 0: rounding to nearest, no traps, no flush to
+     zero, no default NaN.
+   - *Fetch and decode.* The four bytes at the program counter must be executable. They are executed as the one instruction of
+     `Machine.Inst` whose encoding they are (33 constructors, 610 forms that are instructions). That encoder and decoder are
+     inverse to each other is proved (`decode_encode`, `encode_decode`); that the words are those of the Arm manual is tested, not
+     proved (the table of the section above). A word that is no instruction of the model has no step.
+   - *Execution.* Each instruction changes the state as the Arm manual says. This is the largest assumption and it is tested, not
+     proved: against Unicorn on single instructions and on whole programs, and on Linux in QEMU. All three use the same emulator of
+     the processor, so an error that this emulator shares with the model would not be seen.
+   - *Memory accesses.* A load needs the right to read each of its bytes, a store the right to write them. An access need not be
+     aligned, as Linux sets the processor up. An access through SP needs SP to be a multiple of 16, as on hardware under Linux.
+   - *Code is never changed*, since no page is both writable and executable: the instruction at an address is the one of the file.
+   - *Stricter than the processor.* The model has no step where the manual says "unpredictable" (a load or store that also updates
+     its own base register, a pair that loads one register twice, SMULH or UMULH with another third operand than 31), and an
+     address with a tag in its top byte has no rights in the model, while Linux ignores the tag. Compiled code does none of these.
 8. **Memory is there.** The kernel can provide the pages of the stack down to `N` bytes, and those of the arena of 1 GB for
    programs with `malloc`, when the process first touches them. If the machine has no memory left, the kernel kills the process,
    which the model does not describe.
