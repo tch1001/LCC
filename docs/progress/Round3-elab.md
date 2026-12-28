@@ -34,7 +34,8 @@ Statement of the first one, in words. Premises:
 1. `translateImageRaw opts env name source candidate exe temps = some i`: the checks of the lane accepted the raw
    text `source` with the headers in `env`, the output `candidate` of the real preprocessor, the captured run
    of the compiler and the bytes `exe` of the linked file (preprocessor model, parser, validator of `Elab`, check
-   of the transformations, c2c's `compileStatic`, machine's `checkImageRaw`). Nothing runs.
+   of the transformations, c2c's checks of the conversion and of the compiler's passes, machine's
+   `checkImageRaw`). Nothing runs.
 2. `shareable i.imports = true`: the imports of the file can be served by one family of functions, each
    under one signature (a decidable check on the file).
 3. `Returns (linked Console.library.model temps) env name source (r, t)`: the text, as the preprocessor model
@@ -42,7 +43,7 @@ Statement of the first one, in words. Premises:
    library. Nothing is claimed for a text without a value or one that does not end.
 
 Conclusion: `i.exe = exe`, and machine's `Starts` (`LCC/X86/Binary/Calls/Loader.lean` 380) for the depth
-`stackDepth` of 8 MiB: for every load bias and every state `s` that is `Booted` (the segments of the file are
+`stackDepth` = 8,388,600 bytes: for every load bias and every state `s` that is `Booted` (the segments of the file are
 mapped as its headers and relocations say, RIP is at the symbol `main`, there are `depth` bytes below RSP that
 meet no segment; all registers but RIP and RSP, the flags and all other memory are arbitrary), with RSP
 congruent to 8 modulo 16, and for every arena of free memory, and all values of undefined flags, **there are
@@ -640,3 +641,64 @@ fragment rejects it. Signed overflow wraps, as in CompCert.
   real compiler front end, six rejected (altered transcripts and sources).
 
 Every axiom report shows `propext`, `Classical.choice` and `Quot.sound` only.
+
+# Coverage of the 84 programs of `tests/c`
+
+Counted by `tests/integration/text-coverage.sh` on 29 December, with the two test tools compiled from d6b3459
+(`round3/machine` 3073c60 merged), 900 seconds and a budget of 1,000,000 for each file. The script runs the
+checks that are the premises of the theorems, on the raw text with the headers of the system and on the PIE
+and the no-PIE image that `lcc` links. It is a count of accepted premises, not a proof, and it says nothing
+about files it does not list in a row.
+
+<!-- coverage table: first run; the six files whose evaluation takes too long are being run again -->
+| Reach | Case | Files | Which |
+| --- | --- | --- | --- |
+| To the bytes of both images | every run | 36 | 01 02 03 04 05 06 07 11 13 14 15 16 17 18 20 21 23 24 25 26 29 32 33 34 35 40 42 43 48 52 56 59 73 74 83 84 |
+| To the bytes of both images | after one run | 15 | 09 10 12 27 30 31 36 53 55 70 71 77 78 79 81 |
+| To the bytes of both images | every run, or the stack overflows | 2 | 08 28 |
+| To the bytes of both images | every run (the value of the text was not seen within the time) | 1 | 41 |
+| To the expanded Asm only | the evaluation of the text takes too long | 6 | 38 39 44 45 46 47 |
+| To the expanded Asm only | the image is refused | 1 | 49 |
+| The checks pass, but no theorem has a case | the text has no value under the model of the library | 9 | 19 37 50 54 57 60 62 69 72 |
+| Refused | typing [check main] | 2 | 68 82 |
+| Refused | typing [source fun sum tests/c/22_varargs.c:2] | 1 | 22 |
+| Refused | typing [source fun vformat tests/c/51_miniprintf.c:36] | 1 | 51 |
+| Refused | transformations | 1 | 58 |
+| Refused | typing [source decl ticks tests/c/61_storage.c:17] | 1 | 61 |
+| Refused | typing [source decl vcounter tests/c/63_bool_inline.c:26] | 1 | 63 |
+| Refused | conversion | 1 | 64 |
+| Refused | typing [source fun count_args_impl tests/c/65_macros.c:70] | 1 | 65 |
+| Refused | driver | 1 | 66 |
+| Refused | code of main | 1 | 67 |
+| Refused | typing [source fun check_promotions tests/c/75_varargs_promotions.c:7] | 1 | 75 |
+| Refused | typing [source fun sum_pairs tests/c/76_varargs_register_spill.c:5] | 1 | 76 |
+| Refused | typing [source decl trace tests/c/80_volatile_accesses.c:10] | 1 | 80 |
+
+84 files.
+
+How the rows relate to the theorems:
+
+- **every run**: the premises of `translateImageRaw_starts` hold for both images (of
+  `translateHeapImageStatic_starts` for a unit with `malloc`): nothing runs in the check, the imports can be
+  served, and the text has a value under the model of the library. This is the strongest theorem.
+- **every run, or the stack overflows**: units without a static bound on the stack (recursion). The theorem is
+  `translateCodeImageRaw_correct`, whose conclusion has the case that the expanded Asm needs more than
+  `stackDepth`. It speaks about a `Caller` and all libraries that obey the contract, not about `Starts`.
+- **after one run**: the premises of `translateHeapImageWith_starts` or `translateWriterImage_starts` hold: the
+  check ran the expanded Asm once with the model of the library, because an access through a pointer or a
+  function that writes could not be bounded without it.
+- **(the value of the text was not seen within the time)**: the image is accepted as in the row, but the
+  evaluator of the source semantics did not finish, so it is not known here that the theorem has a case.
+- **To the expanded Asm only**: the text is accepted up to the expanded Asm (`translateRaw_correct` and the
+  theorems next to it), the image is not: for 49 the check of machine refuses accesses to blocks of `malloc`
+  even after a run.
+- **The checks pass, but no theorem has a case**: the text has no value under the source semantics with the
+  model of the library, so every theorem holds without saying anything. 19: bit-fields of a local structure
+  that was not written as a whole (see Scope). 37: two calls in one expression count in one variable; lane
+  typed's updates give this a value, see "Counting statements". 50: `qsort` calls back. 54: stores into
+  bit-fields of storage that is not initialized. 57: a floating value outside the range of `int`. 60 and 69:
+  two calls in one expression write the same object (69 has two behaviours in CompCert C). 62: `%p`. 72:
+  arithmetic on an address converted to an integer.
+- **Refused**: see "Refusals by class" in the first section; the text in brackets is the declaration at which
+  the source semantics stops.
+

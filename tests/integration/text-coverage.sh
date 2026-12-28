@@ -43,7 +43,11 @@ one() {
   done
   "$stages" "$src" > "$out/$name.stage" 2> /dev/null || true
   mkdir -p "$work/$name.d"
-  timeout "$LIMIT" "$text" "$BUDGET" "$work/$name.d" "$src" "${images[@]}" 2> /dev/null | sed "s|$work/$name||" > "$out/$name.text" ||
+  # First the checks that need neither a run nor a value (budget 0), so that they are known when the
+  # evaluation of the text takes too long. What this call says about values and runs is left out.
+  "$text" 0 "$work/$name.d" "$src" "${images[@]}" 2> /dev/null |
+    sed -e "s|$work/$name||" -e '/has no value/d' -e '/says nothing/d' -e '/after a run/d' > "$out/$name.text" || true
+  timeout "$LIMIT" "$text" "$BUDGET" "$work/$name.d" "$src" "${images[@]}" 2> /dev/null | sed "s|$work/$name||" >> "$out/$name.text" ||
     echo "$name.c no result within $LIMIT s" >> "$out/$name.text"
   rm -rf "$work/$name"-pie "$work/$name"-no-pie "$work/$name.d"
 }
