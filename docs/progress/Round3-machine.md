@@ -298,7 +298,7 @@ program has the behavior `Terminates tr n`. What each premise says, and what bec
 | `Caller.range`, `Caller.extent` | no function, constant or variable wraps around 2^64 | **proved** from `Booted.mapped` (no segment wraps) |
 | `Caller.room`, `Caller.high` | RSP is above `depth`, and RSP + 8 does not wrap | assumed, unchanged (`Booted.room`, `Booted.high`) |
 | `Caller.apart`, `Caller.clear` | the `depth` bytes below RSP and the return slot meet no function, constant or variable | **proved** from `Booted.apart`: they meet no segment of the file (tested, see below) |
-| `depth` | bytes of stack below the return slot that the program may use | without a run 8388600 (`External.Enough.full`: the stack block of the expanded Asm semantics, 8 MiB, less the return slot), with a run the depth that the checker measured (8 to 1032 bytes in the programs of `tests/binary-calls.sh`) |
+| `depth` | bytes of stack below the return slot that the program may use | without a run 8388600 (`External.Enough.full`: the stack block of the expanded Asm semantics, 8 MiB, less the return slot), with a run the depth that the checker measured (8 to 1032 bytes in the programs of `tests/binary-calls.sh`). A statically accepted image may also take its depth from a run that only measures: `External.survey (fun _ => true) F p fuel H = some d` gives `External.Enough F p d H` (`survey_sound`, External.lean:1315) |
 | `D.Fits` | the memory of the library is apart from the stack region, from code and from the variables of the program, and RSP is 8 modulo 16 at the entry | `Performs` and `Starts` replace `D` by an arena `[A, A+N)` of free memory; that it is apart from code and variables is **proved** when it is apart from the segments (`Image.Table.arena`); the alignment stays assumed (tested, see below) |
 | `Obeys` | every external function returns to its caller, keeps the callee-saved registers and the stack above its return address, writes only its own memory (and what its `Writer` says), and gives the value and the events of its meaning; `malloc` gives a new block or null | **removed** in `Performs` and `Starts`: functions that obey exist (`Answers.allocator`, `Answers.strings`). That the real C library obeys stays an assumption |
 | `choices` | undefined flags and the answers of the library | universally quantified, no premise |
@@ -351,7 +351,8 @@ files. That real loaders produce `Booted` states is an assumption, supported by 
 All premises of the strongest statement, `checkImageRaw_launches`, in plain words: (1) `checkImageRaw` accepts the
 expanded Asm and the file; (2) the file imports each library function under one signature (`shareable`, decided by
 evaluation); (3) the expanded Asm terminates with the trace and the result in `Raw.semantics` with the meaning of
-`Console.library` for its external functions; (4) `depth` suffices, which 8388600 always does; (5) the first state
+`Console.library` for its external functions; (4) `depth` suffices, which 8388600 always does, and so does the depth
+measured by `External.survey`; (5) the first state
 is `Booted`: RIP at `main`, the settled bytes of the segments as in the file with RELATIVE relocations applied,
 ET_EXEC at bias 0, no segment wraps, `depth` bytes below RSP and the return slot meet no segment; (6) RSP is 8 modulo
 16; (7) a free region apart from segments and stack starts with the word `A + 16`. Then functions that obey the
