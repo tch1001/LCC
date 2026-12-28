@@ -46,7 +46,7 @@ while IFS= read -r -d '' path; do
       mod=${path%.lean}
       modules+=("${mod//\//.}")
       ;;
-    LCCMain.lean|ClightgenMain.lean|AArch64Main.lean|ARMMain.lean)
+    LCCMain.lean|ClightgenMain.lean)
       sources+=("$path")
       ;;
     tests/integration/Axioms.lean) ;;
