@@ -65,7 +65,7 @@ theorem Match.visit {p : Asm.program} {T V} (h : Linked p T V) {b bias depth s}
     (entry : Entry p T V bias depth s)
     {rs m x} (hm : Match (env T V b bias depth s) (.State rs m) x) :
     ∃ f k l fn, Visit p T bias (world T V b bias (s.regs rsp).toNat depth) rs m x f k l fn := by
-  obtain ⟨f,k,l,A,e,cs,hl,hA,hm⟩ := hm
+  obtain ⟨f,k,l,A,e,cs,hl,hA,hm,_⟩ := hm
   have hf : f ∈ T := hm.table
   obtain ⟨fn,_,hfn,hc⟩ := h.function f hf
   have hk := (List.getElem?_eq_some_iff.mp hl).1

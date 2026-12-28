@@ -19,6 +19,7 @@ def Abs.join (A B : Abs) : Abs where
   area := A.area
   short := A.short.filter (· ∈ B.short)
   stale := A.stale || B.stale
+  wide := A.wide.filterMap fun x => (B.wide.find? fun y => decide (y.1 = x.1)).map fun y => (x.1,min x.2 y.2)
 
 /-- The data of a frame whose address may be taken: from the least offset of
     an address computed from RSP, other than the back link, to the end. -/
@@ -57,13 +58,17 @@ def needs (joins : Bool) (facts : Option Abs) (i : Asm.Instruction) : Bool :=
     | some (load,_,ch,.Addrmode _ _ (.inr _)) => !load && !small ch
     | some (load,_,ch,.Addrmode b x (.inl o)) =>
       !(decide (b = some .RSP ∧ x = none ∧ 0 ≤ o) || decide (b = some .RAX ∧ x = none ∧ A.link = true ∧ load = true) ||
-        (load || small ch) && (parts (.Addrmode b x (.inl o))).all fun r => decide (num r ∈ A.clean))
+        (load || small ch) && ((parts (.Addrmode b x (.inl o))).all fun r => decide (num r ∈ A.clean)) ||
+        decide (A.Aimed (width ch) (.Addrmode b x (.inl o))))
     | none => false
   | some _, some (_,.Addrmode _ _ (.inr _)) => false
   | some A, some (x,.Addrmode b none (.inl o)) =>
-    !(decide (b = some .RSP ∧ 0 ≤ o) || decide (b = some .RAX ∧ A.link = true) || direct A x b.toList)
+    !(decide (b = some .RSP ∧ 0 ≤ o) || decide (b = some .RAX ∧ A.link = true) || direct A x b.toList ||
+      decide (A.Aimed (width (chunk x)) (.Addrmode b none (.inl o))))
   | some A, some (x,a) => !direct A x (parts a)
 where
+  chunk : Access → MemoryChunk
+    | .load _ ch | .store _ ch => ch
   direct (A : Abs) (x : Access) (rs : List Ireg) : Bool :=
     rs.all (fun r => decide (num r ∈ A.clean)) &&
       match x with
@@ -84,7 +89,14 @@ structure Promise where
   result : Yield
   /-- An external function or variable. -/
   outside : Bool := false
+  /-- Registers which hold addresses of data of active frames, with the
+      number of bytes from there to the end of the data. -/
+  wide : List (Reg × Nat) := []
   deriving DecidableEq
+
+/-- The size of a range about which nothing is known yet. No frame is so
+    large. -/
+def unbounded : Nat := 2^32
 
 def promised (P : List Promise) (id : Ident) : Yield :=
   match P.find? fun p => decide (p.id = id) with
@@ -100,7 +112,8 @@ def flow (P : List Promise) (marks : Nat → Bool) (code : Asm.code) (k : Nat) (
     plain := B.plain.eraseDups
     clean := B.clean.eraseDups
     short := B.short.eraseDups
-    spill := B.spill.filter fun o => decide (o + 8 ≤ B.area.1 ∨ B.area.2 ≤ o) }
+    spill := B.spill.filter fun o => decide (o + 8 ≤ B.area.1 ∨ B.area.2 ≤ o)
+    wide := (B.wide.map Prod.fst).eraseDups.filterMap fun r => B.wide.find? fun x => decide (x.1 = r) }
   let next (B : Abs) := [(k+1,tidy B)]
   if marks k then
     match (code[k+1]?).bind (AsmexpandProof.Raw.pair i) with
@@ -109,7 +122,8 @@ def flow (P : List Promise) (marks : Nat → Bool) (code : Asm.code) (k : Nat) (
   else
   let goto (l : label) := ((label_pos l 0 code).map fun t => (t.toNat,A)).toList
   match control i with
-  | some (.enter n) => next { A with frame := n.toNat, area := area code n.toNat, stale := false }
+  | some (.enter n) => next { A with
+      frame := n.toNat, area := area code n.toNat, stale := false, wide := A.wide.filter (·.1 ≠ rsp) }
   | some (.leave _) => next A.released
   | some (.jump l) => goto l
   | some (.branch _ l) => goto l ++ next A
@@ -166,9 +180,10 @@ def settleFacts (P : List Promise) (marks : Nat → Bool) (code : Asm.code) : Na
     | (facts,true) => settleFacts P marks code fuel facts
     | (facts,false) => facts
 
-def infer (P : List Promise) (marks : Nat → Bool) (given brief : List Reg) (code : Asm.code) : List (Option Abs) :=
+def infer (P : List Promise) (marks : Nat → Bool) (given brief : List Reg) (code : Asm.code)
+    (wide : List (Reg × Nat) := []) : List (Option Abs) :=
   (settleFacts P marks code (code.length + 32)
-    ((Array.replicate code.length none).setIfInBounds 0 (some (.entry given brief)))).toList
+    ((Array.replicate code.length none).setIfInBounds 0 (some (.entry given brief wide)))).toList
 
 inductive Goal where
   | function (id : Ident) | any | caller
@@ -193,6 +208,16 @@ def weaken (main : Ident) (taken : List Ident) (P : List Promise) (all : List (I
       !(decide (x.1 = .function p.id) || decide (x.1 = .any ∧ p.id ∈ taken)) || r ∈ x.2.2.clean
     brief := if p.id = main then [] else p.brief.filter fun r => all.all fun g => g.2.all fun x =>
       !(decide (x.1 = .function p.id) || decide (x.1 = .any ∧ p.id ∈ taken)) || r ∈ x.2.2.short
+    wide := if p.id = main then [] else p.wide.filterMap fun r =>
+      let least := all.foldl (fun n g => g.2.foldl (fun n x =>
+        if decide (x.1 = .function p.id) || decide (x.1 = .any ∧ p.id ∈ taken) then
+          match x.2.2.wide.find? fun y => decide (y.1 = r.1) with
+          | some y => min n y.2
+          | none => 0
+        else n) n) r.2
+      -- A range which shrinks a second time is given up, so that the
+      -- number of rounds stays bounded.
+      if least = 0 ∨ (least < r.2 ∧ r.2 ≠ unbounded) then none else some (r.1,least)
     result :=
       let holds (kind : Yield → Bool) (facts : Abs → List Reg) := kind p.result && all.all fun g =>
         g.1 ≠ p.id || g.2.all fun x => !x.2.1 ||
@@ -206,8 +231,10 @@ def fixpoint (marks : Ident → Nat → Bool) (main : Ident) (taken : List Ident
   | 0, P => P
   | fuel+1, P =>
     let P' := weaken main taken P (codes.map fun c =>
-      let (given,brief) := match P.find? fun p => decide (p.id = c.1) with | some p => (p.given,p.brief) | none => ([],[])
-      (c.1,leaves c.2 (infer P (marks c.1) given brief c.2)))
+      let (given,brief,wide) := match P.find? fun p => decide (p.id = c.1) with
+        | some p => (p.given,p.brief,p.wide)
+        | none => ([],[],[])
+      (c.1,leaves c.2 (infer P (marks c.1) given brief c.2 wide)))
     if P' = P then P else fixpoint marks main taken codes fuel P'
 
 /-- Bytes of stack arguments read through the back link. -/
@@ -230,6 +257,7 @@ structure Proposal where
   brief : List Reg
   result : Yield
   facts : List (Option Abs)
+  wide : List (Reg × Nat) := []
 
 /-- The code of all internal functions. -/
 def codes (p : Asm.program) : List (Ident × Asm.code) :=
@@ -257,17 +285,18 @@ def taken (p : Asm.program) : List Ident :=
 def outsiders (p : Asm.program) : List Promise :=
   p.prog_defs.filterMap fun d => match d.2 with
     | .Gfun (.External (.EF_external _ sg)) =>
-      some ⟨d.1,[],[],if sg.sig_res = .Xptr then {} else .outside,true⟩
-    | .Gvar g => if g.gvar_init.isEmpty then some ⟨d.1,[],[],{},true⟩ else none
+      some ⟨d.1,[],[],if sg.sig_res = .Xptr then {} else .outside,true,[]⟩
+    | .Gvar g => if g.gvar_init.isEmpty then some ⟨d.1,[],[],{},true,[]⟩ else none
     | _ => none
 
 def proposals (p : Asm.program) (marks : Ident → Nat → Bool := fun _ _ => false) : List Proposal :=
   let codes := codes p
   let all : List Reg := (List.finRange 16).filter (· ≠ rsp)
-  let P := fixpoint marks p.prog_main (taken p) codes (34 * codes.length + 1) (outsiders p ++ codes.map fun c => ⟨c.1,all,all,⟨true,true⟩,false⟩)
+  let P := fixpoint marks p.prog_main (taken p) codes (64 * codes.length + 1)
+    (outsiders p ++ codes.map fun c => ⟨c.1,all,all,⟨true,true⟩,false,all.map fun r => (r,unbounded)⟩)
   (P.filter (!·.outside)).map fun p => ⟨p.id,p.given,p.brief,p.result,
     match codes.find? fun c => decide (c.1 = p.id) with
-    | some c => infer P (marks p.id) p.given p.brief c.2
-    | none => []⟩
+    | some c => infer P (marks p.id) p.given p.brief c.2 p.wide
+    | none => [],p.wide⟩
 
 end LCC.Binary.Calls

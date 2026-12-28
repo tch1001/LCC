@@ -397,15 +397,51 @@ theorem Facts.small {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k pc A e 
   have := h.low
   omega
 
+/-- An address in the data of the frame, or a copy of an address in the data
+    of an active frame. -/
+theorem Facts.aims {E : Env} {ge : genv} {rs m s f k pc A e cs fn} {i : Asm.Instruction} {rs' m'}
+    (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (wide : Wide E rs m A e)
+    (hx : exec ge fn i rs m = .Next rs' m') :
+    ∀ x ∈ A.aims i, 0 < x.2 ∧ ∃ r : Ireg, num r = x.1 ∧ ∃ j lo hi : Int, rs' (.IR r) = .Vptr E.w.stk (ofs j) ∧
+      Active E.table m E.w.stk A (outer - ((e + A.frame : Nat) : Int)) lo hi ∧
+      lo ≤ outer - j ∧ outer - j + (x.2 : Int) ≤ hi := by
+  intro x hx'
+  unfold Abs.aims at hx'
+  split at hx'
+  · next d c =>
+    split at hx'
+    · next hc =>
+      obtain rfl := List.mem_singleton.mp hx'
+      cases hx
+      have hv := stack_address ge (d := (c : Int)) h.sp
+      have := formed.2.2.2.2.2.1
+      refine ⟨by dsimp only; omega,d,rfl,((e + A.frame : Nat) : Int) - (c : Int),_,_,?_,.here,?_,?_⟩
+      · change Pregmap.set (.IR d) _ rs (.IR d) = _
+        exact (if_pos rfl).trans hv
+      · omega
+      · dsimp only; omega
+    · exact nomatch hx'
+  · next d s' =>
+    obtain ⟨y,hy,rfl⟩ := List.mem_map.mp hx'
+    obtain ⟨hy,hs⟩ := List.mem_filter.mp hy
+    obtain ⟨pos,r,hr,q,lo,hi,hq,act,l1,l2⟩ := wide y hy
+    obtain rfl := num_inj (hr.trans (of_decide_eq_true hs))
+    cases hx
+    refine ⟨pos,d,rfl,q,lo,hi,?_,act,l1,l2⟩
+    change Pregmap.set (.IR d) (rs (.IR r)) rs (.IR d) = _
+    exact (if_pos rfl).trans hq
+  · exact nomatch hx'
+
 private theorem Facts.lowered_known {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc : Nat} {i : Asm.Instruction} {ops emits pc' rs' m'} (h : Facts E rs m s f k pc A e cs)
-    (flags : FlagRel rs s.flags)
+    (wide : Wide E rs m A e) (flags : FlagRel rs s.flags)
     (formed : A.Formed) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
     (sp : rsp ∉ touched i ops) (spots : Operands E.w i rs s.regs)
     (parted : ∀ a b, i = .Pcmpq_rr a b → Unjoined E.w (rs (.IR a)) (rs (.IR b)))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Facts E rs' m' t f (k+1) pc' (A.after i ops) e cs ∧
-      FlagRel rs' t.flags := by
+      FlagRel rs' t.flags ∧ Wide E rs' m' (A.after i ops) e := by
+  have hx' := hx
   have L := lower_sound (w := E.w) low hx (fun _ => ⟨good.fits,_,h.data⟩) spots parted h.regs flags h.floats
   have R : Runs (fun t => (RegRel E.w rs' t.regs ∧ FlagRel rs' t.flags ∧ FloatRel E.w rs' t.xmm) ∧ ∀ d ss, derived i = some (d,ss) →
       (∀ r ∈ ss, num r ∈ A.clean) → Clean E.w (rs' (.IR d)) (t.regs (num d))) ops s := by
@@ -429,10 +465,20 @@ private theorem Facts.lowered_known {E : Env} {ge : genv} (good : E.Good ge) {rs
   obtain ⟨t,ht,hrip,hmem,⟨⟨⟨hregs,hflags,hfloats⟩,hclean⟩,hshort⟩,hsame⟩ := run_ops good h.table hsmall code
     (R.short h.short) h.outside
     h.rip (hsub _ sp) h.rsp_eq choices
-  refine ⟨t,ht,?_,hflags⟩
   have spEq : rs' (.IR .RSP) = rs (.IR .RSP) := L.same .RSP sp
   have hm := L.mem
   subst hm
+  have hwide : Wide E rs' m' (A.after i ops) e := by
+    intro x hx
+    rcases List.mem_append.mp hx with hx | hx
+    · obtain ⟨pos,r,hr,q,lo,hi,hq,act,l1,l2⟩ := h.aims formed wide hx' x hx
+      exact ⟨pos,r,hr,q,lo,hi,hq,act.congr rfl rfl,l1,l2⟩
+    · obtain ⟨hx,hn⟩ := List.mem_filter.mp hx
+      obtain ⟨pos,r,hr,q,lo,hi,hq,act,l1,l2⟩ := wide x hx
+      refine ⟨pos,r,hr,q,lo,hi,?_,act.congr rfl rfl,l1,l2⟩
+      rw [L.same r (by rw [hr]; exact of_decide_eq_true hn)]
+      exact hq
+  refine ⟨t,ht,?_,hflags,hwide⟩
   refine ⟨h.table,?_,?_,hrip,hregs,fun _ => hflags,hfloats,?_,h.bounded,by rw [hmem]; exact h.data,?_,?_,h.low,?_,?_,?_,?_,?_,hshort⟩
   · rw [L.pc, h.pc, next_index]
   · rw [spEq]; exact h.sp
@@ -490,22 +536,22 @@ private theorem Facts.lowered_known {E : Env} {ge : genv} (good : E.Good ge) {rs
     be read. -/
 theorem Facts.lowered_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc : Nat} {i : Asm.Instruction} {ops emits pc' rs' m'} (h : Facts E rs m s f k pc A e cs)
-    (formed : A.Formed) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
+    (formed : A.Formed) (wide : Wide E rs m A e) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
     (sp : rsp ∉ touched i ops) (blind : A.stale = true → consults i = false)
     (spots : Operands E.w i rs s.regs)
     (parted : ∀ a b, i = .Pcmpq_rr a b → Unjoined E.w (rs (.IR a)) (rs (.IR b)))
-    (next : f.Reaches (k+1) (A.after i ops) pc')
+    (next : f.Flows (k+1) (A.after i ops) pc')
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   cases hA : A.stale with
   | false =>
-    obtain ⟨t,ht,hf,_⟩ := h.lowered_known good (h.flags hA) formed low code sp spots parted hx choices
-    exact ⟨t,ht,hf.arrive next⟩
+    obtain ⟨t,ht,hf,_,hw⟩ := h.lowered_known good wide (h.flags hA) formed low code sp spots parted hx choices
+    exact ⟨t,ht,hf.flow hw next⟩
   | true =>
     obtain ⟨rs₁,hx₁,ha,hc⟩ := wiped_exec low (blind hA) hx
     have h₀ : Facts E (wipe rs) m s f k pc A e cs := h.alike (wipe_alike rs) (b := A.stale) fun _ => wipe_flags rs _
-    obtain ⟨t,ht,hf,hfl⟩ := h₀.lowered_known good (wipe_flags rs _) formed low code sp spots parted hx₁ choices
-    refine ⟨t,ht,(hf.alike ha (b := (A.after i ops).stale) fun hb c n hn => hfl c n ?_).arrive next⟩
+    obtain ⟨t,ht,hf,hfl,hw⟩ := h₀.lowered_known good (wide.alike (wipe_alike rs) A.stale) (wipe_flags rs _) formed low code sp spots parted hx₁ choices
+    refine ⟨t,ht,(hf.alike ha (b := (A.after i ops).stale) fun hb c n hn => hfl c n ?_).flow (hw.alike ha _) next⟩
     have hb : (A.stale && retains i) = false := hb
     rw [hA, Bool.true_and] at hb
     rw [hc hb]
@@ -513,12 +559,12 @@ theorem Facts.lowered_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
 
 theorem Facts.plain_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc : Nat} {i : Asm.Instruction} {ops emits pc' rs' m'} (h : Facts E rs m s f k pc A e cs)
-    (formed : A.Formed) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
+    (formed : A.Formed) (wide : Wide E rs m A e) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
     (sp : rsp ∉ touched i ops) (blind : A.stale = true → consults i = false)
-    (integers : ∀ r ∈ scalars i, num r ∈ A.plain) (next : f.Reaches (k+1) (A.after i ops) pc')
+    (integers : ∀ r ∈ scalars i, num r ∈ A.plain) (next : f.Flows (k+1) (A.after i ops) pc')
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t :=
-  h.lowered_step good formed low code sp blind (.inl fun r hr => (h.plain r (integers r hr)).spot) (fun a b e => by
+  h.lowered_step good formed wide low code sp blind (.inl fun r hr => (h.plain r (integers r hr)).spot) (fun a b e => by
     subst e
     have := h.plain a (integers a (.head _))
     unfold Unjoined
@@ -553,18 +599,28 @@ private theorem Facts.enter_known {E : Env} {ge : genv} (good : E.Good ge) {rs m
     {pc size : Nat} {n : LCC.Int64} {area rs' m'} (h : Facts E rs m s f k pc A e cs)
     (flags : FlagRel rs s.flags) (formed : A.Formed)
     (code : f.fetch pc = some ⟨size,.alu true .sub rsp (.imm (I64.signed n))⟩)
-    (bare : A.frame = 0 ∧ A.saved = [] ∧ A.slot = none ∧ A.spill = [])
-    (next : f.Reaches (k+1) { A with frame := n.toNat, area := area, stale := false } (pc+size))
+    (bare : A.frame = 0 ∧ A.saved = [] ∧ A.slot = none ∧ A.spill = []) (wide : Wide E rs m A e)
+    (next : f.Flows (k+1) { A with
+      frame := n.toNat, area := area, stale := false, wide := A.wide.filter (·.1 ≠ rsp) } (pc+size))
     (hx : exec ge fn (.Psubq_ri .RSP n) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State rs' m') t := by
   have L := lower_sound (w := E.w) (i := .Psubq_ri .RSP n) rfl hx nofun (.inl nofun) nofun h.regs flags h.floats
   obtain ⟨t,ht,hrip,hmem,hregs,hflags,hfloats,hsame⟩ := h.single good formed code L choices
-  refine ⟨t,ht,Facts.arrive (e := e) (cs := cs) ?_ next⟩
   have other : ∀ r : Ireg, r ≠ .RSP → rs' (.IR r) = rs (.IR r) := fun r hr =>
     L.same r (by simpa [touched, Op.writes] using fun e => hr (num_inj e))
   have hm := L.mem
   subst hm
+  have hwide : Wide E rs' m' { A with
+      frame := n.toNat, area := area, stale := false, wide := A.wide.filter (·.1 ≠ rsp) } e := by
+    intro x hx
+    obtain ⟨hx,hn⟩ := List.mem_filter.mp hx
+    obtain ⟨pos,r,hr,q,lo,hi,hq,act,l1,l2⟩ := wide x hx
+    have hne : r ≠ .RSP := fun e => of_decide_eq_true hn (by rw [← hr, e]; rfl)
+    have := formed.2.2.2.2.2.1
+    refine ⟨pos,r,hr,q,lo,hi,(other r hne).trans hq,?_,l1,l2⟩
+    exact act.lifted (by omega) (by omega) (by dsimp only; omega)
+  refine ⟨t,ht,Facts.flow (e := e) (cs := cs) ?_ hwide next⟩
   refine ⟨h.table,?_,?_,hrip,hregs,fun _ => hflags,hfloats,?_,h.bounded,by rw [hmem]; exact h.data,?_,?_,h.low,?_,?_,?_,?_,?_,
     fun r hr hn => by rw [hsame r (by simpa [Op.writes] using hn)]; exact h.short r hr hn⟩
   · rw [L.pc, h.pc, next_index]
@@ -623,11 +679,12 @@ private theorem Facts.enter_known {E : Env} {ge : genv} (good : E.Good ge) {rs m
 theorem Facts.enter_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {n : LCC.Int64} {area rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (code : f.fetch pc = some ⟨size,.alu true .sub rsp (.imm (I64.signed n))⟩)
-    (bare : A.frame = 0 ∧ A.saved = [] ∧ A.slot = none ∧ A.spill = [])
-    (next : f.Reaches (k+1) { A with frame := n.toNat, area := area, stale := false } (pc+size))
+    (bare : A.frame = 0 ∧ A.saved = [] ∧ A.slot = none ∧ A.spill = []) (wide : Wide E rs m A e)
+    (next : f.Flows (k+1) { A with
+      frame := n.toNat, area := area, stale := false, wide := A.wide.filter (·.1 ≠ rsp) } (pc+size))
     (hx : exec ge fn (.Psubq_ri .RSP n) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t :=
-  Facts.enter_known good h.wiped (wipe_flags rs _) formed code bare next (wiped_clear rfl rfl rfl hx) choices
+  Facts.enter_known good h.wiped (wipe_flags rs _) formed code bare wide.wiped next (wiped_clear rfl rfl rfl hx) choices
 
 private theorem Facts.leave_known {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {n : LCC.Int64} {rs' m'} (h : Facts E rs m s f k pc A e cs)

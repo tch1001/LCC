@@ -74,6 +74,17 @@ private def exampleEnv : Env :=
 #guard run {} "#define F(...,x) x\n" == none
 #guard run {} "#define F(x) __VA_ARGS__\n" == none
 #guard run {} "#define F(__VA_ARGS__) 0\n" == none
+-- GNU C: variable arguments with a name.
+#guard run {} "#define F(x,rest...) f(x,rest)\nF(1,2,(3,4))\n" == run {} "#define F(x,...) f(x,__VA_ARGS__)\nF(1,2,(3,4))\n"
+#guard (run {} "#define F(x,rest...) f(x,rest)\nF(1,2,(3,4))\n").isSome
+#guard run {} "#define T(ret, args...) p (args); if (p (args) != ret) a ();\nT (5, \"%s\", \"hello\")\n" ==
+  run {} "#define T(ret, ...) p (__VA_ARGS__); if (p (__VA_ARGS__) != ret) a ();\nT (5, \"%s\", \"hello\")\n"
+#guard (run {} "#define T(ret, args...) p (args); if (p (args) != ret) a ();\nT (5, \"%s\", \"hello\")\n").isSome
+#guard run {} "#define Q(rest...) #rest\nQ(x,  y,z)\n" == some "\"x, y,z\"\n"
+#guard run {} "#define F(x,x...) x\n" == none
+#guard run {} "#define F(x,rest...) __VA_ARGS__\n" == none
+#guard run {} "#define F(rest...,x) x\n" == none
+#guard run {} "#define F(x,rest...) rest\nF(1)\n" == none
 #guard run {} "#define F(...) __VA_OPT__(,)\n" == none
 #guard run {} "#define S(x) x*x\n#define APPLY(m,x) m(x)\nAPPLY(S,2)\n" ==
   some "2 * 2\n"

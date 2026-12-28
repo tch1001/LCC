@@ -57,27 +57,31 @@ def readText (path : System.FilePath) : IO String := do
 /-- Read headers until no included name is new. The work list has a name with
     the directory of the file that includes it. A header that does not exist
     is left out. The key of a header is the spelled name, so one name cannot
-    stand for two files. The second list has the names of the files. -/
-partial def collect (dirs : List System.FilePath) :
-    List (String × System.FilePath) → List (String × System.FilePath × String) → IO (Headers × Headers)
-  | [], seen => return (seen.reverse.map fun (name, _, text) => (name, text),
+    stand for two files. The second list has the names of the files. The
+    first argument bounds the number of `#include` lines that are looked at;
+    beyond it there is an error, not an environment. -/
+def collect (dirs : List System.FilePath) :
+    Nat → List (String × System.FilePath) → List (String × System.FilePath × String) →
+      IO (Headers × Headers)
+  | _, [], seen => return (seen.reverse.map fun (name, _, text) => (name, text),
       seen.reverse.map fun (name, path, _) => (name, path.toString))
-  | (name, dir) :: todo, seen => do
+  | 0, _ :: _, _ => throw (IO.userError "too many #include lines in the headers")
+  | bound + 1, (name, dir) :: todo, seen => do
     let file := ((name.drop 1).dropEnd 1).toString
     let some (path, later) ← find file (if name.startsWith "\"" then dir :: dirs else dirs)
-      | collect dirs todo seen
+      | collect dirs bound todo seen
     match seen.lookup name with
     | some (old, _) =>
       if (← IO.FS.realPath old) != (← IO.FS.realPath path) then
         throw (IO.userError s!"{name} stands for {old} and {path}")
-      collect dirs todo seen
+      collect dirs bound todo seen
     | none =>
       -- A full path is found in the first directory, but its place is that of its directory.
       let later := if file.startsWith "/" then
         (dirs.dropWhile fun dir => !file.startsWith (dir.toString ++ "/")).drop 1 else later
       let text ← rewrite later (← readText path)
       let here := path.parent.getD "."
-      collect dirs ((included text).map (·, here) ++ todo) ((name, path, text) :: seen)
+      collect dirs bound ((included text).map (·, here) ++ todo) ((name, path, text) :: seen)
 
 /-- The directories which the host preprocessor searches, from its option
     `-v`. -/
@@ -97,7 +101,7 @@ def environment (config : Configuration.Config) (flags : Clflags) (path source :
     | throw (IO.userError "a predefined macro of the host preprocessor is not supported")
   let dirs := searchPath (← host "-v").stderr
   let here := (System.FilePath.mk path).parent.getD "."
-  let (headers, paths) ← collect dirs ((included source).map (·, here)) []
+  let (headers, paths) ← collect dirs 1000000 ((included source).map (·, here)) []
   -- The host leaves out the directory of the file if the path has none.
   let paths := if (System.FilePath.mk path).parent.isSome then paths else
     paths.map fun (key, name) => (key, if name.startsWith "./" then (name.drop 2).toString else name)
