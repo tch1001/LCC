@@ -291,7 +291,7 @@ Commands: `lake build LCC` (2498 jobs, passed), `lake env lean tests/X.lean`
 for `ObjectSemantics`, `ObjectDriverProof`, `ObjectLink`, `ObjectLocal`,
 `ObjectAtoms`, `ObjectTemp`, `ObjectBits`, `ObjectBuiltin`, `ObjectHeap`.
 
-### Next
+### Next (as of 24 December; see the round 3 section below)
 
 1. Two calls that only add to the same counter (corpus 37, 60, 69). The log
    needs an access that commutes with itself, and lane c2c needs the same in
@@ -300,3 +300,199 @@ for `ObjectSemantics`, `ObjectDriverProof`, `ObjectLink`, `ObjectLocal`,
    semantics of Asm has the same events, so all lanes are affected.
 3. Runs that do not end: `none` is now both a stuck run and a budget that is
    too small.
+
+## 2026-12-29 · Round 3: statements that count (`x++;`), updates in the logs
+
+Commits on `round3/typed`: 45fd79e (semantics and the simulations), bc2a7d8
+(locality), 4d26d03 (the same facts for bytes). Root build: 2500 jobs, passed.
+
+### What changed in the semantics
+
+A log entry has a fourth kind, `Touch.update`: the range is read and written
+by one step that adds a number. `Access.clash` lets two updates of the same
+range `b lo hi` pass; an update clashes with every other access that overlaps
+it, and with an update of another range that overlaps it.
+
+An update comes from one place only. `run` evaluates an expression statement
+with `discard`. If the expression `counts` (`++x`, `--x`, `x++`, `x--` where
+`x` is a plain variable of type `int` or `long`, signed or unsigned, not
+volatile), the two entries `read`, `pending` of the variable become one
+`update` (`fuse`). The value and the memory are those of the old rule.
+Everywhere else (`for` clauses, initializers, operands, `x += 1`, a member, an
+element, `*p`) nothing changed, and `declare` refuses a counting step in an
+initializer so that the hoisted statement cannot get an update that the
+source did not have.
+
+So `f() + f()` where `f` does `g++;` as a statement has a value. `f() - f()`
+with `return ++g;` has none, as before: the `++g` there is an operand of
+`return`, its log is read + write, and the two calls clash. That is the
+intended line: the first program has one result in every order, the second
+has two.
+
+### What is proved (semantic proofs, no validation involved)
+
+* `value_counts`, `counts_log`, `count_iff` (`LCC/Cparser/ObjectCount.lean`):
+  the closed form of a counting statement. It loads the variable, the loaded
+  value is an integer, it stores the integer plus or minus one, and the log
+  is `[.bytes .update b 0 size]`.
+* The simulations of 45fd79e: `discard_sim` (`ObjectSim.lean:875`),
+  `Temp.discard_simT` (`ObjectTempSim.lean:515`), and with them the driver
+  theorems keep their statements: `Temp.validate_runLinked`,
+  `transformWithDebug_results_exact`. A unit with counting statements that
+  the check accepts has, after the driver, the behaviour of the source and
+  no other.
+* Locality with updates (bc2a7d8, `ObjectLocal.lean`). `After` has nine
+  clauses; the first six are the old ones. New: (7) accesses that were in the
+  log stay in it (`Free L → Free X`); (8) a run from a memory in which
+  integers are moved by some amounts, in ranges that the log only updates or
+  does not touch, gives the same result and the same log, and leaves them
+  moved by the same amounts (`Near`); (9) a range of an old block that the
+  log leaves free is either an integer before and a stored integer after the
+  run (`Counted`), or unchanged and not written (`Still`).
+  `eval_local`, `evalArgs_local`, `run_local`, `resume_local`,
+  `runFun_local` (`ObjectLocalRun.lean:447`), `call_local` (`:592`),
+  `callWith_local` (`ObjectModel.lean:313`) have their old statements with
+  the nine clauses. The counting statement: `count_local`
+  (`ObjectCount.lean:305`), `drop_local` (`:454`).
+  Accessors: `After.updated` (`ObjectLocal.lean:985`), `After.near` (`:994`).
+  Logs: `apart_free`, `apart_writes`, `Access.clash_comm`.
+* The same in bytes (4d26d03, `ObjectUpdate.lean`): `After.shifted` — a run
+  whose log only updates a range, started from a memory that differs only in
+  the integer of that range (moved by `d`), has the same result and log, and
+  its memory differs from the first run's only in that range, where the
+  integer is again moved by `d`. `Mem.Near.one`, `Mem.Holds.put`,
+  `Mem.Holds.concrete`, `Mem.Stored.bytes`, `Mem.Counted.adds`.
+
+Premises, in plain words:
+
+* `After.updated`: the computation is local; the log has an update of the
+  range and no other access that clashes with it; the block existed before
+  the run; the range is not empty.
+* `After.shifted`: the same, and before the run the range has the bytes of
+  an integer; the other memory has the same blocks and permissions and the
+  same contents outside of the range.
+* `Model.Local` (a premise of every theorem about a library model) is
+  `∀ name sg vs, Local (X name sg vs) calm`, so it is **stronger** than in
+  round 2: a model must satisfy the three new clauses. For a model whose
+  logs have no update they follow from the old six (`After.of_plain`); the
+  models of the repository (`Library.local`, `Heap.malloc_local`,
+  `Heap.free_local`) are proved that way.
+* All theorems about the driver have the premises they had (the check
+  accepts; the model is local and honest).
+
+### Limits and what is false
+
+* Only expression statements on plain variables of `int` or `long`.
+* `Holds` is about the value that `Mem.load` gives, not about bytes. Eight
+  fragments of a `Vlong` load as that `long` (`decode_val`, `Mint64`), so a
+  counted range need not have the bytes of an integer before the run. No
+  store of the semantics writes such fragments, but `Local` speaks of every
+  memory and there is no theorem that the memories of a run are free of
+  them. Lane c2c stated its two facts about calls with `proj_bytes`; in that
+  form they are false for such a memory (board, 29 December). Way out that I
+  propose and have not done: `discard` does not fuse when the bytes before
+  are not `Byte`s; the solidity of the range then has to pass through
+  `discard_sim` and `Temp.discard_simT`.
+* The example in `tests/ObjectLocal.lean` (two operands without a new block
+  and without a conflict can change places) has a new premise: one of the
+  two logs has no update. Without it the round 2 statement is false: two
+  calls that both do `g++;` have logs without a conflict, and the second one
+  leaves another number in `g` when it runs first. The memories then differ
+  in `g` by the amount of the first call, which is what clause 8 says.
+* `discard_local` and `After.fused` of an earlier state of this branch are
+  gone for the same reason: the *value* of `x++` is not the same in a moved
+  memory. Only the statement, which drops the value, is local.
+* The proof that an expression has the same result in every evaluation
+  order is lane c2c's (`Den`, `Reach.both`). It did not build against
+  45fd79e (`apart` no longer gives disjoint writes). This lane gives the
+  clauses above for it; the order theorem with slots joined to the typed
+  semantics is not done in either lane as of this note.
+
+### The three target programs
+
+Run with `tests/object-programs.sh` (LIMIT 300) at 45fd79e:
+
+* `37_binarytrees`: the check accepts; the run was stopped after 300 s.
+  The cause is the runner, not a conflict: `Mem.retire` (called at every
+  function return) maps over the whole contents of the memory, so a run
+  costs calls × memory. A copy with depths 4 and 2 instead of the program's
+  (not in the repository; the test programs are unchanged) gives 81 in
+  3.2 s, the exit status and output of `ccomp`'s executable.
+* `60_recursion`: no value. `memo_fib(n-1) + memo_fib(n-2)` reads and
+  writes the same table in both calls; that is a conflict of the logs that
+  no update can remove, and both orders do give the same number only
+  because of what the table means.
+* `69_side_effect_lvalues`: no value, rightly: CompCert C has two
+  behaviours for it (traces `0 4` and `4 0`, from the two orders).
+
+### Volatile objects with static storage, variadic definitions (goal 2)
+
+Read off the Coq sources of CompCert 3.17; no typed semantics was added.
+
+* Volatile (tests/c 61, 63, 80). A load from a volatile global is
+  `deref_loc_volatile` (`cfrontend/Csem.v:65`), which is `volatile_load_vol`
+  (`common/Events.v:559`): the trace gets `Event_vload chunk id ofs ev` and
+  the value is **any** `ev` of the right type. A store is
+  `assign_loc_volatile` (`Csem.v:98`) with `Event_vstore`. So CompCert C
+  gives these programs one behaviour for every sequence of answers, each
+  with these events in its trace, and not one value. The numbers that the
+  three programs print are those of a world in which a load returns the last
+  store; `ccomp -interp` uses that world (`driver/Interp.ml:566`,
+  `world_program`), the semantics does not fix it. A typed semantics would
+  need the answer of each load from the model, as for input, and the events
+  in the trace down to Asm (lane elab: the machine has no counterpart yet).
+* Variadic definitions (22, 51, 65, 75, 76). A call is `step_call` with
+  `cast_arguments` (`Csem.v:194`), which has rules only for lists of the
+  same length (`Cexec.v:719`, `sem_cast_arguments`, the same), and
+  `bind_parameters` (`Csem.v:140`) likewise. A call with more arguments
+  than the definition has parameters is stuck. `va_start` and `va_arg`
+  become `__builtin_va_start` and helper calls in `C2C.ml:267-285, 353-400`;
+  as `EF_builtin` they are not standard builtins, so their meaning is
+  `external_functions_sem` (`Events.v:1486`), a parameter of the
+  development. CompCert C gives such programs no behaviour that ends, and
+  the check keeps refusing units with `fd_vararg`.
+* `main` with parameters has no initial state (`Csem.v:830`,
+  `initial_state` asks for the type `Tfunction nil type_int32s cc_default`),
+  as before.
+
+### Upstream findings
+
+* (Carried over from the round 2 text above, "What has no value or is
+  refused"; not run again in this session.) A compound literal that
+  initializes an object of the same type and reads that object through a
+  pointer: `struct S s = (struct S){ .a = n + 1, .b = p ? p->a : 0 };` with
+  `p == &s` after a `goto` back. The literal is an object of its own, so
+  `.b` should read the old `s.a` (result 12); CompCert writes into `s`
+  directly and returns 22, as gcc and clang do. Smallest program: in that
+  section.
+* None found in this session.
+
+### Tests of round 3
+
+* `lake build LCC`: 2500 jobs, passed (29 December, tip 4d26d03).
+* `lake env lean tests/ObjectCount.lean`: 19 `#print axioms` lines, all
+  within `propext`, `Classical.choice`, `Quot.sound`; 8 guards for units
+  that return a value in the source and after the driver (`f() + f()` with
+  `g++;`, `long`, `--`, a loop), 13 guards for units without a value
+  (`f() - f()` with `return ++g;`, `g++ + g++`, a read or an assignment of
+  `g` next to the call, a `char`, an element, `*p`, a `double`, a `for`
+  clause, the shape of tests/c/69). All pass.
+* `lake env lean tests/ObjectLocal.lean`, `ObjectSemantics`, `ObjectTemp`,
+  `ObjectAtoms`, `ObjectBits`, `ObjectBuiltin`, `ObjectHeap`, `ObjectLink`,
+  `ObjectDriverProof`: no error, axioms as above (24 December, at the state
+  of bc2a7d8).
+
+### Next
+
+1. With lane c2c: either its slots decode a range as `load` does, or
+   `discard` fuses only when the bytes before are `Byte`s (see Limits).
+   Then its order theorem builds against this branch and the integration
+   lane can take 45fd79e again.
+2. `return ++g;` and `g++` in a `for` clause are not updates. They could be
+   when the value is not used; `f() + f()` with `return ++g;` stays without
+   a value in any case.
+3. The runner: a `retire` that does not walk the whole memory, with the
+   proofs that use it, so that programs with many calls (37) run.
+4. From round 2, still open: an alignment on a typedef name, compound
+   literals in static initializers, runs that do not end (`none` is both a
+   stuck run and a budget that is too small), hints on pointer types.
