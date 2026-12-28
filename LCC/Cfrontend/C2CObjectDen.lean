@@ -26,9 +26,9 @@ structure Serves (S : Site) (K : Scope) (Γ : Ctx) (good : Mem → Prop)
   call : ∀ {b t vs m v m₁ Z}, closed m vs → Γ.call b t vs m = some (v, m₁, Z) →
     Reach S m (fun σ σ' X W R T => S.call b t vs σ v σ' X W R T) m₁ Z
   /-- A computation without a conflict does not know the blocks that were created before it. -/
-  unseen : ∀ {m m₁ m₂ X Y t e v}, good m → Past m m₁ X → rvalue Γ.names.toComposites t (CSemantics.Objects.eval Γ m₁ e) = some (v, m₂, Y) →
+  unseen : ∀ {m m₁ m₂ X Y t e v}, good m → Past m m₁ X → Shifts m m₁ X → rvalue Γ.names.toComposites t (CSemantics.Objects.eval Γ m₁ e) = some (v, m₂, Y) →
     apart X Y → Unseen m m₁ Y
-  unseenArgs : ∀ {m m₁ m₂ X Y es ts vs}, good m → Past m m₁ X → evalArgs Γ m₁ es ts = some (vs, m₂, Y) →
+  unseenArgs : ∀ {m m₁ m₂ X Y es ts vs}, good m → Past m m₁ X → Shifts m m₁ X → evalArgs Γ m₁ es ts = some (vs, m₂, Y) →
     apart X Y → Unseen m m₁ Y
   variant : ∀ {id : C.ident} {us a u t b vs m v m₁ Z}, K.variant id us = some (a, u) →
     Γ.find id.stamp = some b → Γ.call b t vs m = some (v, m₁, Z) →
@@ -150,8 +150,9 @@ theorem guard_inv {β : Type} {p : Prop} [Decidable p] {k : Unit → Option β} 
 /-- The use of a value has no effect. -/
 theorem Reach.look {P : Effect} {t : Ctypes.type} {v : Val} {Y : Log} (h : Reach S m P m₁ Y)
     (hl : CSemantics.Objects.look t v = some Z) : Reach S m P m₁ (Y ++ Z) :=
-  h.log (fun _ _ h => Reads.append.mpr (.inl h)) (fun _ _ h => Writes.append.mpr (.inl h))
-    (by rw [events_append, events_look hl, List.append_nil]) fun _ h => h
+  h.log (fun _ _ h => Reads.append.mpr (.inl h)) (fun _ _ h => Sets.append.mpr (.inl h))
+    (fun _ _ h => Writes.append.mpr (.inl h))
+    (by rw [events_append, events_look hl, List.append_nil]) fun _ h => Upd.append.mpr (.inl h)
 
 theorem Fine.load {N : Composites} {x : Side} {r : Option (Out Item)} {t : Ctypes.type} {v : Val}
     (h : Fine S j m x r) (ht : typeof x.value = t) (hr : load N (calm t) r = some (v, m₁, Z)) :
@@ -447,7 +448,7 @@ abbrev Later (S : Site) (good : Mem → Prop) (j : Val.Meminj) (y : Side)
 
 /-- The value of an operand that is evaluated later has nothing to do with new blocks. -/
 def Blind (good : Mem → Prop) (N : Composites) (r : Mem → Option (Out Item)) : Prop :=
-  ∀ {m m₁ m₂ X Y t v}, good m → Past m m₁ X → rvalue N t (r m₁) = some (v, m₂, Y) → apart X Y → Unseen m m₁ Y
+  ∀ {m m₁ m₂ X Y t v}, good m → Past m m₁ X → Shifts m m₁ X → rvalue N t (r m₁) = some (v, m₂, Y) → apart X Y → Unseen m m₁ Y
 
 /-- A test gives a truth value. -/
 theorem Truth.casts {σ : Cells} {L : Foot} {v : Val} {t : Ctypes.type} {b : Bool} (h : Truth σ L v t b) :
@@ -505,7 +506,7 @@ theorem binary_fine {op : C.binary_operator} {o p : Option Ctypes.type} {z z' : 
     cases hr
     have h₁ := h.value hx hv
     have h₂ := (hy m₁ (hg.value hv)).value hty hw
-    refine ⟨_, rfl, (h₁.both (PX v) (PY w) h₂ hap (hb hm h₁.past hw hap)).ask ?_⟩
+    refine ⟨_, rfl, (h₁.both (PX v) (PY w) h₂ hap (fun hs => hb hm h₁.past hs hw hap)).ask ?_⟩
     rintro σ _ _ _ _ _ hl ⟨σ₁, σ₂, A, B, C, D, R₁, R₂, T, U, ha, hb, hd, hk, rfl, rfl, rfl, rfl⟩
     refine .binop ha hb hd hk ?_
     rw [hx, hty, he]
@@ -543,7 +544,7 @@ theorem binary_fine {op : C.binary_operator} {o p : Option Ctypes.type} {z z' : 
       exact hap.1
     have h₃ := read_store (S := S) hi htg he hf ha
     refine ⟨_, rfl, Reach.log (((h₁.both (Proper.den hS (.LV g) l' _) (PY v) h₂ hap
-      (hb hm h₁.past hv hap)).then h₃).ask ?_) ?_ ?_ ?_ fun _ h => h⟩
+      (fun hs => hb hm h₁.past hs hv hap)).then h₃).ask ?_) ?_ ?_ ?_ ?_ ?_⟩
     · rintro σ σ₂ _ _ _ _ _ ⟨_, _, _, C, D, _, _, _, _, hl,
         ⟨σa, σb, A, B, A', B', R₁, R₂, T, U, ha, hb, hd, hk, rfl, rfl, rfl, rfl⟩,
         ⟨F, G, hF, hG, rfl, rfl, rfl⟩, _, rfl, rfl, rfl, rfl⟩
@@ -562,11 +563,14 @@ theorem binary_fine {op : C.binary_operator} {o p : Option Ctypes.type} {z z' : 
           obtain ⟨⟨p, rfl⟩, ht⟩ := update_pointer hop
             (fetch_bool hbool (fun x hx => by subst hx; cases hi) hf) hc
           exact ((rvalue_looked hv).right X).seen hM ht _ _ rfl
-    iterate 2
+    iterate 3
       intro c i
-      simp only [Reads.append, Writes.append]
+      simp only [Reads.append, Sets.append, Writes.append]
       tauto
-    simp only [events_append, fetch_events hf, List.nil_append, List.append_assoc]
+    · simp only [events_append, fetch_events hf, List.nil_append, List.append_assoc]
+    · intro r
+      simp only [Upd.append]
+      tauto
   cases op with
   | Oindex =>
     cases ht
@@ -579,7 +583,7 @@ theorem binary_fine {op : C.binary_operator} {o p : Option Ctypes.type} {z z' : 
     have h₁ := h.load hx hv
     have h₂ := (hy m₁ (hg.load hv)).value hty hw
     cases c <;> cases hi
-    refine ⟨_, _, _, _, rfl, rfl, trivial, (h₁.both (PX v) (PY w) h₂ hap (hb hm h₁.past hw hap)).ask ?_⟩
+    refine ⟨_, _, _, _, rfl, rfl, trivial, (h₁.both (PX v) (PY w) h₂ hap (fun hs => hb hm h₁.past hs hw hap)).ask ?_⟩
     rintro σ _ _ _ _ _ hl ⟨σ₁, σ₂, A, B, C, D, R₁, R₂, T, U, ha, hb, hd, hk, rfl, rfl, rfl, rfl⟩
     refine .deref (.binop ha hb hd hk ?_)
     rw [hx, hty, he]
@@ -640,7 +644,7 @@ theorem binary_fine {op : C.binary_operator} {o p : Option Ctypes.type} {z z' : 
     have h₂ := (hy m₁ (hg _ _ _ hp)).value hty hv
     rw [htg.item hi] at hw
     have h₃ := store_item (S := S) hi htg he ha
-    refine ⟨_, rfl, ((h₁.both (Proper.den hS (.LV g) l' _) (PY v) h₂ hap (hb hm h₁.past hv hap)).then h₃).ask ?_⟩
+    refine ⟨_, rfl, ((h₁.both (Proper.den hS (.LV g) l' _) (PY v) h₂ hap (fun hs => hb hm h₁.past hs hv hap)).then h₃).ask ?_⟩
     rintro σ σ₂ _ _ _ _ _ ⟨_, _, _, C, D, _, _, _, _, hl,
       ⟨σa, σb, A, B, A', B', R₁, R₂, T, U, ha, hb, hd, hk, rfl, rfl, rfl, rfl⟩,
       ⟨hG, rfl, rfl⟩, _, rfl, rfl, rfl, rfl⟩
@@ -728,7 +732,7 @@ theorem more_fine (hS : Local S) {e : Option (Out Item)}
     {el : exprlist} {ts : List Ctypes.type} {rs : Mem → Option (Out (List Val))}
     (h : Fine S j m x e) (hx : typeof x.value = s)
     (hg : Ends good e) (hs : ∀ m, good m → FineArgs S j m el ts (rs m))
-    (hb : ∀ {m₁ m₂ X Y vs}, Past m m₁ X → rs m₁ = some (vs, m₂, Y) → apart X Y → Unseen m m₁ Y) :
+    (hb : ∀ {m₁ m₂ X Y vs}, Past m m₁ X → Shifts m m₁ X → rs m₁ = some (vs, m₂, Y) → apart X Y → Unseen m m₁ Y) :
     FineArgs S j m (.Econs x.value el) (t :: ts) (evalMore (converted N.toComposites (calm s) t e) rs) := by
   intro vs m' Z hr
   obtain ⟨⟨w, m₁, X⟩, hw, hr⟩ := bind_inv hr
@@ -742,7 +746,7 @@ theorem more_fine (hS : Local S) {e : Option (Out Item)}
     cases hw
     exact hg.operand hv
   have h₂ := hs _ hg' _ _ _ hws
-  refine (h₁.both (Proper.den hS .RV x.value v) (Proper.args hS el ts ws) h₂ hap (hb h₁.past hws hap)).ask ?_
+  refine (h₁.both (Proper.den hS .RV x.value v) (Proper.args hS el ts ws) h₂ hap (fun hs => hb h₁.past hs hws hap)).ask ?_
   rintro σ _ _ _ _ _ hl ⟨σ₁, σ₂, A, B, C, D, R₁, R₂, T, U, ha, hb, hd, hk, rfl, rfl, rfl, rfl⟩
   refine .cons ha ?_ hb hd hk
   rw [hx]
@@ -756,7 +760,7 @@ theorem call_fine {φ : Oracle} (hS : Local S)
     (hg : Ends good f)
     (ha : ∀ {m ts vs m₁ Z}, good m → args m ts = some (vs, m₁, Z) → closed m₁ vs)
     (hs : ∀ m ts, good m → FineArgs S j m el ts (args m ts))
-    (hb : ∀ {m₁ m₂ X Y ts vs}, Past m m₁ X → args m₁ ts = some (vs, m₂, Y) → apart X Y → Unseen m m₁ Y) :
+    (hb : ∀ {m₁ m₂ X Y ts vs}, Past m m₁ X → Shifts m m₁ X → args m₁ ts = some (vs, m₂, Y) → apart X Y → Unseen m m₁ Y) :
     Fine S j m (.right (.Ecall x.value el u)) (evalCall N.toComposites φ (calm t) f args) := by
   intro i m' Z hr
   obtain ⟨⟨v, m₁, X⟩, hv, hr⟩ := bind_inv hr
@@ -776,7 +780,7 @@ theorem call_fine {φ : Oracle} (hS : Local S)
     have h₁ := h.load hx hv
     have h₂ := hs _ _ (hg.load hv) _ _ _ hvs
     refine ⟨_, rfl, ((h₁.both (Proper.den hS .RV _ _) (Proper.args hS _ _ _) h₂ hap
-      (hb h₁.past hvs hap)).seq (hφ (ha (hg.load hv) hvs) hw) ?_).settle⟩
+      (fun hs => hb h₁.past hs hvs hap)).seq (hφ (ha (hg.load hv) hvs) hw) ?_).settle⟩
     rintro σ _ σ₂ _ _ C D _ _ _ _ _ ⟨σa, σb, A, B, A', B', R₁, R₂, T, U, ha, hb, hd, hk, rfl, rfl, rfl, rfl⟩ hG hd'
     exact .call ha (by rw [hx]; exact hc) hb hd hk hG hd'
   | _ => contradiction
@@ -849,7 +853,7 @@ theorem wide_fine (T : Serves S K Γ good closed) (hm : good m) {id : C.ident}
       rwa [join_no] at this
   have h₂ := hs _ _ hm _ _ _ hvs
   refine ⟨_, rfl, ((h₁.both (Proper.den T.local_ .RV _ _) (Proper.args T.local_ _ _ _) h₂ hap
-    (T.unseenArgs hm h₁.past hvs hap)).seq (T.call (T.args hm hvs).2 hw') ?_).settle⟩
+    (fun hs => T.unseenArgs hm h₁.past hs hvs hap)).seq (T.call (T.args hm hvs).2 hw') ?_).settle⟩
   rintro σ _ σ₂ _ _ C D _ _ _ _ _ ⟨σa, σb, A, B, A', B', R₁, R₂, T, U, ha, hb, hd, hk, rfl, rfl, rfl, rfl⟩ hG hd'
   exact .call ha rfl hb hd hk hG hd'
 
@@ -892,7 +896,7 @@ theorem absolute_fine (T : Serves S K Γ good closed) (hm : good m) {f : C.exp}
   split at hg <;> try contradiction
   rename_i a hta
   cases hg
-  refine ⟨_, rfl, ((ha _ _ hm _ _ _ hvs).map ?_).log ?_ ?_ ?_ fun _ h => h⟩
+  refine ⟨_, rfl, ((ha _ _ hm _ _ _ hvs).map ?_).log ?_ ?_ ?_ ?_ ?_⟩
   · intro σ σ' A B R T hd
     cases hd with
     | cons hd hc hn _ hk =>
@@ -910,9 +914,15 @@ theorem absolute_fine (T : Serves S K Γ good closed) (hm : good m) {f : C.exp}
     simp only [List.nil_append, Reads.append, Reads.settle]
     exact .inl h
   · intro b o h
+    simp only [List.nil_append, Sets.append, Sets.settle]
+    exact .inl h
+  · intro b o h
     simp only [List.nil_append, Writes.append, Writes.settle]
     exact .inl h
   · simp only [List.nil_append, events_append, events_settle, hZ, List.append_nil]
+  · intro r h
+    simp only [List.nil_append, Upd.append, Upd.settle]
+    exact .inl h
 
 /-! ## Expressions -/
 

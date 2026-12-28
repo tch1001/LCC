@@ -225,6 +225,68 @@ theorem Carried.look (C : Carried σ σ' τ τ' X W R) (L : Foot) : Carried σ �
   ⟨C.frame, C.same, fun r d hr hd hc =>
     C.moved r d hr hd (hc.imp id fun h => h.mono (fun _ _ => .inl) fun _ h => h)⟩
 
+/-- The cells after, where the integers of the slots have not moved. -/
+theorem Carried.merged (hcov : ∀ b o, covers R b o → W b o)
+    (hm : ∀ r, R r → Clean X R r → ∃ f, On r σ' (bump r f σ)) (hτ : ∀ r, R r → On r τ σ) :
+    Carried σ σ' τ (merge W σ' τ) X W R := by
+  refine ⟨fun b o h => by simp only [merge, if_neg h], fun b o h _ => by simp only [merge, if_pos h],
+    fun r d hr hd hc b o hb => ?_⟩
+  simp only [merge, if_pos (hcov b o ⟨r, hr, hb⟩)]
+  have key : On r (bump r 0 σ) (bump r d σ) := by rw [bump_zero]; exact (hτ r hr).symm.trans hd
+  rcases hc with rfl | hc
+  · rw [bump_zero]
+  · obtain ⟨f, hf⟩ := hm r hr hc
+    have := On.alike key hf b o hb
+    rwa [bump_zero] at this
+
+open Classical in
+/-- There are cells after, whatever the amounts in the slots are. -/
+theorem Carried.exists (hcov : ∀ b o, covers R b o → W b o)
+    (hm : ∀ r, R r → Clean X R r → ∃ f, On r σ' (bump r f σ)) (τ : Cells) :
+    ∃ τ', Carried σ σ' τ τ' X W R := by
+  let P : Block → Int → Slot × Int → Prop := fun b o x =>
+    R x.1 ∧ x.1.has b o ∧ On x.1 τ (bump x.1 x.2 σ) ∧ (x.2 = 0 ∨ Clean X R x.1)
+  let τ' : Cells := fun b o =>
+    if W b o then (if h : ∃ x, P b o x then bump (choose h).1 (choose h).2 σ' b o else σ' b o) else τ b o
+  refine ⟨τ', fun b o h => if_neg h, fun b o h hc => ?_, fun r d hr hd hc b o hb => ?_⟩
+  · show (if W b o then _ else _) = _
+    rw [if_pos h, dif_neg fun ⟨x, hx⟩ => hc ⟨x.1, hx.1, hx.2.1⟩]
+  · have hw := hcov b o ⟨r, hr, hb⟩
+    have hx : ∃ x, P b o x := ⟨(r, d), hr, hb, hd, hc⟩
+    show (if W b o then _ else _) = _
+    rw [if_pos hw, dif_pos hx]
+    obtain ⟨hq, hqb, hqd, hqc⟩ := choose_spec hx
+    generalize choose hx = x at hq hqb hqd hqc
+    obtain ⟨q, e⟩ := x
+    by_cases he : q = r
+    · subst he
+      have key : On q (bump q e σ) (bump q d σ) := hqd.symm.trans hd
+      by_cases hcl : Clean X R q
+      · obtain ⟨f, hf⟩ := hm q hr hcl
+        exact On.alike key hf b o hb
+      · cases hc.resolve_right hcl
+        cases hqc.resolve_right hcl
+        rfl
+    · cases hc.resolve_right fun c => he (c.2 q hq ⟨b, o, hb, hqb⟩)
+      cases hqc.resolve_right fun c => he (c.2 r hr ⟨b, o, hqb, hb⟩).symm
+      show bump q 0 σ' b o = bump r 0 σ' b o
+      rw [bump_zero, bump_zero]
+
+/-- The same evaluation from cells that are near the first ones. -/
+theorem Carried.rebase {σ₀ σ₀' : Cells} (C₁ : Carried σ₀ σ₀' σ σ' X W R) (C₂ : Carried σ₀ σ₀' τ τ' X W R)
+    (hn : ∀ r, R r → ∃ d, On r σ (bump r d σ₀) ∧ (d = 0 ∨ Clean X R r)) : Carried σ σ' τ τ' X W R := by
+  refine ⟨C₂.frame, fun b o h hc => (C₂.same b o h hc).trans (C₁.same b o h hc).symm, fun r d hr hd hc => ?_⟩
+  obtain ⟨d₀, h₀, c₀⟩ := hn r hr
+  have h₁ := C₂.moved r (d₀ + d) hr (h₀.next hd) (by
+    rcases c₀ with rfl | c₀
+    · rcases hc with rfl | hc
+      · exact .inl rfl
+      · exact .inr hc
+    · exact .inr c₀)
+  have h₂ := (C₁.moved r d₀ hr h₀ c₀).shift d
+  rw [bump_add] at h₂
+  exact h₁.trans h₂.symm
+
 /-- A byte with the same contents in both, in no slot that is moved, has the
     same contents after. -/
 theorem Carried.keep (C : Carried σ σ' τ τ' X W R) (F : Fact σ σ' X W R) {b : Block} {o : Int}

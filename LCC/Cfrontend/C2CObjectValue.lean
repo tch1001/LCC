@@ -106,32 +106,61 @@ theorem Active.mono (hw : w ≤ u) (h : Active X K Λ' code' n Γ' w Γ) : Activ
   ⟨h.rel.mono hw, let ⟨c, hg, hc⟩ := h.code; ⟨c, hg.mono hw, hc⟩⟩
 
 /-- The site of a full expression that starts in the world `w`. The number
-    `k` is below the offsets of its log. -/
+    `k` is below the offsets of its log. A call has a typed run from a
+    memory `u.left`. The cells `σ` of the caller agree with it on the bytes
+    that the run reads or writes; in the slots that the run updates, the
+    caller may have the integers moved: by any amount, if the run only
+    updates the slot. The cells after the call are those of the typed run,
+    with the integers of the slots moved alike. -/
 def site (ge : genv) (e : env) (w : World) (Γ : Ctx) (k : Int) : Site where
   mark := k
   env := Γ.names.env
   find a t b := ∃ b', w.map b = some (b', 0) ∧ Finds ge e a t b'
   call b t vs σ v σ' X W R T := ∃ (u : World) (vs₀ : List Val) (L₁ : Mem) (Z : Log), w ≤ u ∧
-    ListRel u vs vs₀ ∧ Γ.call b t vs u.left = some (v, L₁, Z) ∧
-    (∀ c i, valid_block u.left c → Touches Z c i → σ c i = view u.left c i) ∧
-    σ' = merge (Wr u.left L₁ Z) (view L₁) σ ∧ X = Rd u.left L₁ Z ∧ W = Wr u.left L₁ Z ∧ R = idle ∧
-    T = events Z
+    ListRel u vs vs₀ ∧ Γ.call b t vs u.left = some (v, L₁, Z) ∧ Low k Z ∧ Shifts u.left L₁ Z ∧
+    (∀ c i, valid_block u.left c → Reads Z c i ∨ Sets Z c i → σ c i = view u.left c i) ∧
+    (∀ r, R r → ∃ d, On r σ (bump r d (view u.left)) ∧ (d = 0 ∨ Clean X R r)) ∧
+    Carried (view u.left) (view L₁) σ σ' X W R ∧
+    X = Rd u.left L₁ Z ∧ W = Wr u.left L₁ Z ∧ R = Ups u.left Z ∧ T = events Z
 
 variable {k : Int}
 
 omit [ExternalCalls] in
 theorem site_local (hk : k < 0) : Local (site ge e w Γ k) := by
   refine ⟨hk, ?_, ?_, ?_⟩
-  · rintro b t vs σ v σ' X W R T ⟨u, vs₀, L₁, Z, _, _, _, _, rfl, rfl, rfl, rfl, rfl⟩
-    exact Fact.plain (fun c i h => h.imp_left fun h => ⟨h.1, .inr h.2⟩) fun c i h => if_neg h
-  · rintro b t vs σ v σ' X W R T ⟨u, vs₀, L₁, Z, _, _, _, _, _, _, _, rfl, _⟩ c ⟨_, h, _⟩
-    exact h
-  · rintro b t vs σ v σ' X W R T ⟨u, vs₀, L₁, Z, h₁, h₄, h₅, h₆, rfl, rfl, rfl, rfl, rfl⟩ τ ht
-    refine ⟨_, ⟨u, vs₀, L₁, Z, h₁, h₄, h₅, fun c i hv hr => ?_, rfl, rfl, rfl, rfl, rfl⟩,
-      fun c i h => by simp only [merge, if_neg h], fun c i h _ => by simp only [merge, if_pos h],
-      fun _ _ h => h.elim⟩
-    rw [ht.same c i (.inl ⟨hv, hr⟩)]
-    exact h₆ c i hv hr
+  · rintro b t vs σ v σ' X W R T ⟨u, vs₀, L₁, Z, _, _, _, _, hs, _, hn, C, rfl, rfl, rfl, rfl⟩
+    refine ⟨Ups.sub, Ups.cov, C.frame, fun r hc => ?_⟩
+    by_cases hR : Ups u.left Z r
+    · obtain ⟨d, hd, _⟩ := hn r hR
+      obtain ⟨f, hf⟩ := hs r hR.1 (Ups.only hc hR.1)
+      have h₁ := C.moved r d hR hd (.inr hc)
+      have a := hf.shift d
+      have b := hd.shift f
+      rw [bump_add] at a b
+      rw [Int.add_comm f d] at a
+      exact ⟨f, h₁.trans (a.trans b.symm)⟩
+    · refine ⟨0, fun c i hx => ?_⟩
+      rw [bump_zero]
+      refine C.frame c i fun hw => ?_
+      rcases Ups.sub c i hw with h | ⟨q, hq, hqx⟩
+      · exact hc.1 c i hx h
+      · exact hR (hc.2 q hq ⟨c, i, hx, hqx⟩ ▸ hq)
+  · rintro b t vs σ v σ' X W R T ⟨u, vs₀, L₁, Z, _, _, _, hlow, _, _, _, _, _, _, rfl, _⟩ c
+    exact Ups.high hlow c
+  · rintro b t vs σ v σ' X W R T ⟨u, vs₀, L₁, Z, h₁, h₂, h₃, hlow, hs, hσ, hn, C, rfl, rfl, rfl, rfl⟩ τ ht
+    obtain ⟨τ', C'⟩ := Carried.exists (σ := view u.left) (σ' := view L₁) (τ := τ) (X := Rd u.left L₁ Z)
+      (Ups.cov (m₁ := L₁)) fun r hr hc => hs r hr.1 (Ups.only hc hr.1)
+    refine ⟨τ', ⟨u, vs₀, L₁, Z, h₁, h₂, h₃, hlow, hs,
+      fun c i hv hr => (ht.same c i (.inl ⟨hv, hr⟩)).trans (hσ c i hv hr), fun r hr => ?_, C', rfl, rfl, rfl, rfl⟩,
+      C.rebase C' hn⟩
+    obtain ⟨d₀, h₀, c₀⟩ := hn r hr
+    obtain ⟨d, hd, c⟩ := ht.moved r hr
+    refine ⟨d₀ + d, h₀.next hd, ?_⟩
+    rcases c₀ with rfl | c₀
+    · rcases c with rfl | c
+      · exact .inl rfl
+      · exact .inr c
+    · exact .inr c₀
 
 /-- Memories that the evaluation reaches. -/
 def Met (w : World) (m : Mem) : Prop := ∃ u : World, w ≤ u ∧ u.left = m
@@ -162,12 +191,12 @@ theorem site_serves (hk : k < 0) (A : Active X K Λ' code' n Γ' w Γ) :
     obtain ⟨⟨vs₀, _, _⟩, _, v, hv, hl, _, _, hvs⟩ := evalArgs_sim es ts u Γ Γ' (A.rel.mono hu) _ h
     exact ⟨⟨v, w.le_trans hu hv, hl.symm⟩, v, vs₀, w.le_trans hu hv, hl.symm, hvs⟩
   unseen := by
-    rintro m m₁ m₂ X' Y t a v ⟨u, hu, rfl⟩ hp h hap
-    exact unseen_of (c' := fun m => rvalue _ t (eval Γ' m a)) (rvalue_local (eval_local (A.oracle T.local_ T.flat) a)) hp h hap fun z hz =>
+    rintro m m₁ m₂ X' Y t a v ⟨u, hu, rfl⟩ hp hsh h hap
+    exact unseen_of (c' := fun m => rvalue _ t (eval Γ' m a)) (rvalue_local (eval_local (A.oracle T.local_ T.flat) a)) hp hsh h hap fun z hz =>
       rvalue_sim (eval_sim a z Γ Γ' (A.rel.mono (w.le_trans hu hz)))
   unseenArgs := by
-    rintro m m₁ m₂ X' Y es ts vs ⟨u, hu, rfl⟩ hp h hap
-    exact unseen_of (c' := fun m => evalArgs Γ' m es ts) (evalArgs_local (A.oracle T.local_ T.flat) es ts) hp h hap fun z hz =>
+    rintro m m₁ m₂ X' Y es ts vs ⟨u, hu, rfl⟩ hp hsh h hap
+    exact unseen_of (c' := fun m => evalArgs Γ' m es ts) (evalArgs_local (A.oracle T.local_ T.flat) es ts) hp hsh h hap fun z hz =>
       evalArgs_sim es ts z Γ Γ' (A.rel.mono (w.le_trans hu hz))
   local_ := site_local hk
   names := T.names.trans A.rel.names.symm
@@ -181,9 +210,16 @@ theorem site_serves (hk : k < 0) (A : Active X K Λ' code' n Γ' w Γ) :
   call := by
     rintro b t vs m v m₁ Z ⟨u, vs₀, hu, rfl, hvs⟩ hc
     have hp := local_past (A.oracle T.local_ T.flat b t vs) hc
-    refine ⟨hp.next, hp.same, fun _ σ hσ => ⟨_, _, _, _, ⟨u, vs₀, m₁, Z, hu, hvs, hc,
-      fun c i hv _ => hσ c i hv, rfl, rfl, rfl, rfl, rfl⟩, fun c i hv => ?_, fun _ _ h => h, fun _ _ h => h,
-      fun _ h => h.elim⟩⟩
+    have hs : Shifts u.left m₁ Z := by
+      obtain ⟨code, hg, hcall⟩ := A.code
+      rw [hcall] at hc
+      exact call_shifts T.local_ (hg.flat T.flat) hc
+    refine ⟨hp.next, hp.same, fun hlow σ hσ => ⟨merge (Wr u.left m₁ Z) (view m₁) σ, _, _, _,
+      ⟨u, vs₀, m₁, Z, hu, hvs, hc, hlow, hs, fun c i hv _ => hσ c i hv,
+        fun r hr => ⟨0, by rw [bump_zero]; exact fun c i hx => hσ c i (hx.1 ▸ hr.1), .inl rfl⟩,
+        Carried.merged Ups.cov (fun r hr hc => hs r hr.1 (Ups.only hc hr.1))
+          fun r hr c i hx => hσ c i (hx.1 ▸ hr.1), rfl, rfl, rfl, rfl⟩,
+      fun c i hv => ?_, fun _ _ h => h, fun _ _ h => h, fun _ h => h.2⟩⟩
     unfold merge
     split
     · rfl
@@ -245,17 +281,38 @@ theorem site_arena (hk : k < 0) (A : Active X K Λ' code' n Γ' w Γ) : Arena (s
   still := T.still
   find h := h
   call := by
-    rintro j σ m b t vs v σ' X W R T' b' vs' hm ⟨u, vs₀, L₁, Z, hu, hvs, hc, hσ, rfl, rfl, rfl, rfl, rfl⟩ hb hv
+    rintro j σ m b t vs v σ' X W R T' b' vs' hm ⟨u₀, vs₀, L₀, Z, hu₀, hvs₀, hc₀, _, _, hσ₀, hn, C, rfl, rfl, rfl, rfl⟩
+      hb hv
     obtain ⟨code, hg, hcall⟩ := A.code
-    rw [hcall] at hc
-    obtain ⟨vs₂, v₂, M₁, Z', hvs₂, hM, hZ, back⟩ := call_moved hm T.natural T.local_ T.flat hu hg hvs hv hb hc hσ
+    rw [hcall] at hc₀
+    -- the typed run from the integers that the caller has in the slots
+    obtain ⟨u, L₁, hmap, hu, hc, hσ, hv₁, hv₂, hfin⟩ :=
+      call_bumped T.local_ (hg.flat T.flat) hu₀ hc₀ hσ₀ hn C
+    have hvs : ListRel u vs vs₀ := by
+      unfold ListRel CSemantics.Objects.World.rel at hvs₀ ⊢
+      rwa [hmap]
+    have hW : Wr u.left L₁ Z = Wr u₀.left L₀ Z := by
+      funext c i; unfold Wr; rw [hv₁, hv₂]
+    have hfinal : ∀ c i, (σ' c i).perm = (merge (Wr u₀.left L₀ Z) (view L₁) σ c i).perm ∧
+        (σ' c i).all = (merge (Wr u₀.left L₀ Z) (view L₁) σ c i).all ∧
+        ((merge (Wr u₀.left L₀ Z) (view L₁) σ c i).may .Cur .Readable →
+          (σ' c i).val = (merge (Wr u₀.left L₀ Z) (view L₁) σ c i).val) := by
+      intro c i
+      unfold merge
+      split
+      · exact hfin c i ‹_›
+      · rw [C.frame c i ‹_›]; exact ⟨rfl, rfl, fun _ => rfl⟩
+    obtain ⟨vs₂, v₂, M₁, Z', hvs₂, hM, hZ, back⟩ :=
+      call_moved (k₀ := k) hm T.natural T.local_ T.flat hu hg hvs hv hb hc hσ
+    rw [hW] at back
     have hown := hg.own (m := m) fun h => hm.right h
     have hb' : (own m).maps b' b' := if_pos (hm.valid hb)
     obtain ⟨fd, h₁, h₂, h₃⟩ := T.calls (own m) Λ' code' b' b' t vs₂ vs' v₂ M₁ Z' hown hb' hvs₂ hM
     refine ⟨fd, h₁, h₂, fun hroom k O hk next => h₃ k O hk fun z v₃ hz hzl hv₃ => ?_⟩
     obtain ⟨j', hj, hnew, hv', hm'⟩ := back z v₃ hz hzl hv₃ hroom
     rw [hZ]
-    exact next j' v₃ z.right hj hnew hv' hm'
+    exact next j' v₃ z.right hj hnew hv'
+      (hm'.cong (fun c i => ⟨(hfinal c i).1, (hfinal c i).2.1⟩) fun c i => (hfinal c i).2.2)
 
 /-- A full expression with a typed value, in any evaluation order. -/
 theorem expr_runs (A : Active X K Λ' code' n Γ' w Γ) {a : C.exp} {x : Side} {v : Val}
