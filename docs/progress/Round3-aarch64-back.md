@@ -6,7 +6,9 @@ A second agent took the lane over on 24 December 2026. `lake build LCC` at the t
 Its work is in the sections `The model against other tools`, `What the theorems assume of Linux`, `Premises of the process
 theorems`, `Upstream findings`, five rows of the test table, and the table at the end; in Lean, the theorems `linux_*_signal`,
 `linux_*process*` and `*_starts`, and the interpreter of the model in `tests/AArch64Process.lean`. The session of 29 December
-2026 (two hours) added the comparison of the model with Linux at the exact size of the stack.
+2026 (two hours) added the comparison of the model with Linux at the exact size of the stack, `linux_program` and its variants
+(one premise: the compiler wrote the file), the proofs that such a process exists, and the theorems for a static stack bound on
+Linux pages (`linux_bounded` and its variants, for any stack of at least the bound).
 
 The verified AArch64 range now ends at a Linux process: C (or, with the front end of `aarch64-front`,
 the raw source text), CompCert's passes, expansion of all pseudo-instructions, branch relaxation,
@@ -580,6 +582,9 @@ Suspected defects of CompCert 3.17 for AArch64. Nothing was reported, and neithe
   `Elf.startable f (N + G + P)` can become `N + G + P ≤ 2 ^ 46` with `Elf.starts`, `Elf.write_pages` and `Elf.write_room`, and a
   theorem from the raw text with the one premise of `linux_program` (the compiler wrote the file) and the premise about the text
   (it has an execution that writes these bytes) would follow in the same way.
+- For the 61 texts of `tests/c` with a static stack bound, lane `aarch64-front` could state the theorem on Linux pages without an
+  early end, from `Executable.linux_bounded` (a process with at least the bound, whatever else is mapped) and
+  `linux_bounded_exists`; today its theorems on Linux pages are the two for any stack.
 - The model of the processor rests on one emulator (QEMU's, also inside Unicorn). A second source for `Machine.exec` would be the
   machine-readable Arm specification (ASL, or its translation to Sail): its interpreter is large, but it also has the alignment check
   of SP and the unpredictable cases, which no test here reaches.
