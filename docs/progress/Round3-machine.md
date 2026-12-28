@@ -198,24 +198,24 @@ In namespace `LCC.Binary.Calls`:
   size of 16 bytes or more exists for everything accepted.
 * `Waits.assisted` (Helper.lean): the code of the three conversion functions of libcompcert.a, as said in
   item 14, for every choice of undefined flags.
-* `Image.Table.boots` (Loader.lean:225): for a checked image, a state as a loader leaves it (`Booted`, a statement
+* `Image.Table.boots` (Loader.lean:227): for a checked image, a state as a loader leaves it (`Booted`, a statement
   about the PT_LOAD segments, the relocations of the dynamic section and the symbols of the file) is a caller in the
   sense of all theorems above. `checkImage_boots`, `checkImageRun_boots`, `checkImageRaw_boots`,
-  `checkImageServed_boots` (Loader.lean:371 to 388) say this for each checker, `checkImageRaw_runs`
-  (Loader.lean:401) and `checkImageServed_runs` (Loader.lean:415) restate the two image theorems with `Booted` in
-  place of `Caller`, and `Loaded.exists` and `Booted.exists` (Loader.lean:316, 345) show that such states exist for
+  `checkImageServed_boots` (Loader.lean:373 to 390) say this for each checker, `checkImageRaw_runs`
+  (Loader.lean:403) and `checkImageServed_runs` (Loader.lean:417) restate the two image theorems with `Booted` in
+  place of `Caller`, and `Loaded.exists` and `Booted.exists` (Loader.lean:318, 347) show that such states exist for
   every loadable file.
-* `checkImageRaw_launches`, `checkImageRawWith_launches`, `checkImageWrites_launches` (Loader.lean:661, 671, 681):
-  the three statements of `Perform.lean` from the loaded file. The conclusion `Launches` (Loader.lean:643) has
+* `checkImageRaw_launches`, `checkImageRawWith_launches`, `checkImageWrites_launches` (Loader.lean:663, 673, 683):
+  the three statements of `Perform.lean` from the loaded file. The conclusion `Launches` (Loader.lean:645) has
   neither a table of the checker nor a premise about the C library: for every `Booted` state with RSP = 8 modulo 16
   and every region `[A, A+N)` of 16 bytes or more that is apart from the segments of the file and from the stack
   region and has `A + 16` in its first word, there are external functions that obey the contract, and with them the
   bytes run to the return address of main's caller with the events and the result of the Asm, or to a call of
-  `malloc` for which the region is too small. The steps: `Starts` and `checkImage*_starts` (Loader.lean:438 to 464,
-  `Performs` with `Booted`), `Image.Table.arena` (Loader.lean:585, the premise `Arena` from the segments),
-  `Starts.launches`. `checkImageRaw_bootable` and `checkImageServed_bootable` (Loader.lean:529, 539): such states
+  `malloc` for which the region is too small. The steps: `Starts` and `checkImage*_starts` (Loader.lean:440 to 466,
+  `Performs` with `Booted`), `Image.Table.arena` (Loader.lean:587, the premise `Arena` from the segments),
+  `Starts.launches`. `checkImageRaw_bootable` and `checkImageServed_bootable` (Loader.lean:531, 541): such states
   with an arena exist for every accepted image.
-* `Loaded.expects` and `Loaded.of_expected` (Loader.lean:155, 172): the function `Loaded.expected`, which the test
+* `Loaded.expects` and `Loaded.of_expected` (Loader.lean:157, 174): the function `Loaded.expected`, which the test
   of the loader evaluates, is exactly what `Loaded` says. See "The premises of `Answers`, one by one".
 
 `#print axioms` reports subsets of `propext`, `Classical.choice`, `Quot.sound`.
@@ -303,15 +303,15 @@ program has the behavior `Terminates tr n`. What each premise says, and what bec
 | `Obeys` | every external function returns to its caller, keeps the callee-saved registers and the stack above its return address, writes only its own memory (and what its `Writer` says), and gives the value and the events of its meaning; `malloc` gives a new block or null | **removed** in `Performs` and `Starts`: functions that obey exist (`Answers.allocator`, `Answers.strings`). That the real C library obeys stays an assumption |
 | `choices` | undefined flags and the answers of the library | universally quantified, no premise |
 
-`Booted u bias depth s` (Loader.lean:213) is the new form of `Caller`. It does not mention the lists of functions and
+`Booted u bias depth s` (Loader.lean:215) is the new form of `Caller`. It does not mention the lists of functions and
 variables that the checker made, only the file and the names of the program:
 
-* `loaded` (`Loaded`, Loader.lean:32): for every PT_LOAD segment and every *settled* address `a` in it (`p_memsz`
+* `loaded` (`Loaded`, Loader.lean:34): for every PT_LOAD segment and every *settled* address `a` in it (`p_memsz`
   bytes from `p_vaddr`), memory at `bias + a` holds the byte of the file, or zero behind `p_filesz`, unless an entry
   of DT_RELA or DT_JMPREL covers `a`. If an entry of type R_X86_64_RELATIVE covers it, memory holds the corresponding
   byte of `bias + addend`. Nothing is said about the eight bytes of other entries (GLOB_DAT, JUMP_SLOT: they get
   addresses from other files) and nothing about memory outside the segments. Settled (`Image.Settled`,
-  Loader.lean:20) are all addresses of a segment that is not writable, and in a writable segment those inside an
+  Loader.lean:22) are all addresses of a segment that is not writable, and in a writable segment those inside an
   object symbol which carries the name of an identifier of the program.
 * `still`, `mapped`, `rip`, `room`, `high`, `apart` as in the table.
 * All registers but RIP and RSP, all flags and all other memory are arbitrary.
