@@ -198,12 +198,19 @@ In namespace `LCC.Binary.Calls`:
   size of 16 bytes or more exists for everything accepted.
 * `Waits.assisted` (Helper.lean): the code of the three conversion functions of libcompcert.a, as said in
   item 14, for every choice of undefined flags.
-* `Image.Table.boots` (Loader.lean:170): for a checked image, a state as a loader leaves it (`Booted`, a statement
-  about the PT_LOAD segments and the DT_RELA entries of the file) is a caller in the sense of all theorems above.
-  `checkImage_boots`, `checkImageRun_boots`, `checkImageRaw_boots`, `checkImageServed_boots` say this for each
-  checker, `checkImageRaw_runs` (Loader.lean:343) and `checkImageServed_runs` (Loader.lean:357) restate the two
-  image theorems with `Booted` in place of `Caller`, and `Loaded.exists` and `Booted.exists` show that such states
-  exist for every loadable file. See "The premises of `Answers`, one by one".
+* `Image.Table.boots` (Loader.lean:183): for a checked image, a state as a loader leaves it (`Booted`, a statement
+  about the PT_LOAD segments, the relocations of the dynamic section and the symbols of the file) is a caller in the
+  sense of all theorems above. `checkImage_boots`, `checkImageRun_boots`, `checkImageRaw_boots`,
+  `checkImageServed_boots` say this for each checker, `checkImageRaw_runs` (Loader.lean:359) and
+  `checkImageServed_runs` (Loader.lean:373) restate the two image theorems with `Booted` in place of `Caller`, and
+  `Loaded.exists` and `Booted.exists` show that such states exist for every loadable file.
+* `checkImageRaw_starts`, `checkImageRawWith_starts`, `checkImageWrites_starts` (Loader.lean:404, 413, 422): the
+  same for `Performs`. The conclusion `Starts` (Loader.lean:396) has neither a table of the checker nor a premise
+  about the C library: for every `Booted` state with RSP = 8 modulo 16 and every arena of free memory there are
+  external functions that obey the contract, and with them the bytes run to the return address of main's caller
+  with the events and the result of the Asm, or to a call of `malloc` for which the arena is too small.
+  `checkImageRaw_bootable` and `checkImageServed_bootable` (Loader.lean:487, 497): such states with an arena exist
+  for every accepted image. See "The premises of `Answers`, one by one".
 
 `#print axioms` reports subsets of `propext`, `Classical.choice`, `Quot.sound`.
 
@@ -284,29 +291,53 @@ program has the behavior `Terminates tr n`. What each premise says, and what bec
 | `Caller.still` | a file of type ET_EXEC with absolute addresses in its code is at bias 0 | now `Booted.still`: every ET_EXEC file is at bias 0, read from the header (`e_type` = 2) |
 | `Caller.range`, `Caller.extent` | no function, constant or variable wraps around 2^64 | **proved** from `Booted.mapped` (no segment wraps) |
 | `Caller.room`, `Caller.high` | RSP is above `depth`, and RSP + 8 does not wrap | assumed, unchanged (`Booted.room`, `Booted.high`) |
-| `Caller.apart`, `Caller.clear` | the `depth` bytes below RSP and the return slot meet no function, constant or variable | **proved** from `Booted.apart`: they meet no segment of the file |
+| `Caller.apart`, `Caller.clear` | the `depth` bytes below RSP and the return slot meet no function, constant or variable | **proved** from `Booted.apart`: they meet no segment of the file (tested, see below) |
 | `depth` | bytes of stack below the return slot that the program may use | without a run 8388600 (`External.Enough.full`: the stack block of the expanded Asm semantics, 8 MiB, less the return slot), with a run the depth that the checker measured (8 to 1032 bytes in the programs of `tests/binary-calls.sh`) |
-| `D.Fits` | the memory of the library is apart from the stack region, from code and from the variables of the program, and RSP is 8 modulo 16 at the entry | assumed; `Performs` (Perform.lean) replaces `D` by an arena `[A, A+N)` of free memory |
-| `Obeys` | every external function returns to its caller, keeps the callee-saved registers and the stack above its return address, writes only its own memory (and what its `Writer` says), and gives the value and the events of its meaning; `malloc` gives a new block or null | **removed** by `Performs`: functions that obey exist (`Answers.allocator`, `Answers.strings`). That the real C library obeys stays an assumption |
+| `D.Fits` | the memory of the library is apart from the stack region, from code and from the variables of the program, and RSP is 8 modulo 16 at the entry | `Performs` and `Starts` replace `D` by an arena `[A, A+N)` of free memory; the alignment stays assumed (tested, see below) |
+| `Obeys` | every external function returns to its caller, keeps the callee-saved registers and the stack above its return address, writes only its own memory (and what its `Writer` says), and gives the value and the events of its meaning; `malloc` gives a new block or null | **removed** in `Performs` and `Starts`: functions that obey exist (`Answers.allocator`, `Answers.strings`). That the real C library obeys stays an assumption |
 | `choices` | undefined flags and the answers of the library | universally quantified, no premise |
 
-`Booted u bias depth s` (Loader.lean:158) is the new form of `Caller`. It does not mention the lists of functions and
-variables that the checker made, only the file:
+`Booted u bias depth s` (Loader.lean:171) is the new form of `Caller`. It does not mention the lists of functions and
+variables that the checker made, only the file and the names of the program:
 
-* `loaded`: for every PT_LOAD segment and every address `a` in it (`p_memsz` bytes from `p_vaddr`), memory at
-  `bias + a` holds the byte of the file, or zero behind `p_filesz`, unless an entry of DT_RELA covers `a`. If an
-  entry of type R_X86_64_RELATIVE covers it, memory holds the corresponding byte of `bias + addend`. Nothing is said
-  about the eight bytes of other entries (GLOB_DAT, JUMP_SLOT, COPY: they get addresses from other files) and nothing
-  about memory outside the segments.
+* `loaded` (`Loaded`, Loader.lean:32): for every PT_LOAD segment and every *settled* address `a` in it (`p_memsz`
+  bytes from `p_vaddr`), memory at `bias + a` holds the byte of the file, or zero behind `p_filesz`, unless an entry
+  of DT_RELA or DT_JMPREL covers `a`. If an entry of type R_X86_64_RELATIVE covers it, memory holds the corresponding
+  byte of `bias + addend`. Nothing is said about the eight bytes of other entries (GLOB_DAT, JUMP_SLOT: they get
+  addresses from other files) and nothing about memory outside the segments. Settled (`Image.Settled`,
+  Loader.lean:20) are all addresses of a segment that is not writable, and in a writable segment those inside an
+  object symbol which carries the name of an identifier of the program.
 * `still`, `mapped`, `rip`, `room`, `high`, `apart` as in the table.
 * All registers but RIP and RSP, all flags and all other memory are arbitrary.
 
-`Image.Table.boots` proves `Caller` from it. The work is in `Loaded.plain` (a range that no relocation touches holds
-the bytes of the file) and `Loaded.data` (a range in which only RELATIVE entries lie holds `relocated (relative exe)
-bias ...`, which is how `Image.parts` describes a variable), and in the facts `Image.Fn.untouched`, `Image.Var.at_`
-and `Image.pool` that the image checker already established. `Booted.exists`: for a file with `Loadable`, every bias
+A false statement and its counterexample: the first form of `Loaded` (638020d) said this of every byte of every
+segment. For a real process that is wrong, so the premise could not have been met. glibc 2.35 rewrites entries of the
+dynamic section in place (in a PIE it adds the bias to the values of DT_GNU_HASH, DT_STRTAB, DT_SYMTAB, DT_PLTGOT,
+DT_JMPREL, DT_RELA, DT_VERNEED and DT_VERSYM, and in every file it fills DT_DEBUG), and with lazy binding it fills the
+second and third word of the table at DT_PLTGOT. Smallest case: `tests/c/01_return42.c` as PIE, 30 to 36 bytes of
+`.dynamic` differ from the file at `main`, the first at link-time address 0x3e79; as ET_EXEC with `printf`, 6 bytes
+of `.dynamic` and 12 of `.got.plt`. All of them are in the writable segment and in no symbol, which is why `Settled`
+leaves that part open. Found by `tests/binary-loaded.sh` (below) before it had the restriction, and kept there as the
+control that the comparison can fail.
+
+Test of these premises against real processes: `tests/binary-loaded.sh` compiles every program of `tests/c` with
+`lcc` as PIE and as ET_EXEC, starts it under gdb with a random load bias, stops at the first instruction of `main`
+and compares the memory of the segments with the file (`tests/binary-loaded.py`, which repeats the definition by
+hand and checks more: all object symbols of the symbol table, not only those of the program). It also checks that
+RSP is 8 modulo 16, that 8388600 bytes below RSP reach no segment, that the direction flag is clear and that MXCSR
+is 0x1f80. Result on 2026-12-29 (glibc 2.35, gdb 12.1): 168 images, no difference; the control over all bytes
+differs. This is a test on one system, not a proof about the loader.
+
+`Image.Table.boots` proves `Caller` from it. The work is in `Loaded.plain` (a settled range that no relocation
+touches holds the bytes of the file) and `Loaded.data` (a settled range in which only RELATIVE entries lie holds
+`relocated (relative exe) bias ...`, which is how `Image.parts` describes a variable), and in facts that the image
+checker already established: a function is in a segment with flags R+X (`Image.Fn.executable`) and no relocation
+touches it, a constant of the pool is in a segment that is not writable (`Image.pool`), and a variable is an object
+symbol with the name of its identifier (`Image.Var.at_`). `Booted.exists`: for a file with `Loadable`, every bias
 (0 for ET_EXEC) and every `sp` with `depth < sp`, `sp + 8 < 2^64` and all segments below `sp - depth` there is a
-`Booted` state, so the theorems are not empty. Kind of evidence: semantic proof, for all files; no test is involved.
+`Booted` state, so the theorems are not empty. `Image.Table.bootable` adds an arena above the stack for `Starts`.
+Kind of evidence: `boots`, `runs`, `starts` and the existence statements are semantic proofs, for all files. That
+real loaders produce `Booted` states is an assumption, supported by the test above.
 
 What is still assumed about the start, and why it cannot be proved here:
 
@@ -390,6 +421,9 @@ except redundant encodings, which run to the same result, and so is every change
 relocations, symbols and stubs on which variables and imports depend. The library calls
 are answered by an executable console, which overwrites the free stack and all caller-saved registers.
 
+`tests/binary-loaded.sh` (about 3 minutes, needs gdb) is the test of the premise about the loader described under
+"The premises of `Answers`, one by one": 168 images, status 0.
+
 Not accepted: 22, 51, 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67 and 82
 (`bsr`), 49 (a call through a pointer in a structure of the caller's frame), 50 (`qsort`).
 44, 72 and others have accepted certificates, but their runs are too long or have no behavior in the semantics.
@@ -463,6 +497,40 @@ run       2  string move                                     68 77
 run       3  code of __compcert_i64_dtou or _utod            55 57 79
 ```
 
+Counted again on 2026-12-29 at 0d81cd6 (the checkers are unchanged since 385d0c3): the same numbers and the same
+lines. The script now also says what each program with a run would need at once, where "index" stands for the two
+classes with an index, "pointer" for loads, stores, copies of bytes and string moves through other pointers, and
+"library code" for the conversion functions:
+
+```
+needs     5  index                                                   09 30 44 54 66
+needs     5  index + pointer                                         36 45 46 62 68
+needs     3  comparison + index + pointer                            27 71 77
+needs     3  comparison + pointer                                    10 12 50
+needs     2  call through a register                                 31 81
+needs     1  call through a register + comparison                    70
+needs     1  call through a register + pointer                       78
+needs     1  comparison + index                                      58
+needs     1  comparison + library code                               55
+needs     1  index + library code                                    57
+needs     1  library code                                            79
+needs     1  pointer                                                 53
+```
+
+So no single class with a small rule is left: every remaining program needs bounds on an index, facts about
+pointers kept in memory, calls through tables, or definedness of an argument. The largest step is the index. In
+09, 54 and 66 every guarded line is in a counted loop of one shape (read off the assembly):
+`xorl r, r; L: ... movslq r, i; access c(base, i, scale) ...; leal 1(r), r; cmpl $N, r; jl L` with `base` a range
+of the own frame. 30 (`itoa10`: the number of digits bounds the index) and 44 (bounds that are variables) are not of
+this shape. What the rule needs, none of it done: a fact "the Asm value of r is `Vint n` with `0 ≤ n < N`" in `Abs`
+(it speaks of the Asm state only, unlike a range), set by `xorl r, r` and `movl $c, r`, moved by `mov` and by
+`leal c(r)` without overflow, kept on callee-saved registers over external calls (54 calls `printf` in the loop),
+dropped when the register is written; a fact about the flags after `cmpl $N, r` which lets the taken edge of `jl`
+lower the bound to `N` (needs `eval_testcond` on `compare_ints`); `movslq` to a 64-bit bound; `Abs.Aimed` with an
+index (`c + (N-1)*scale + size` within the range); and in the inference a widening to the constants of the
+compare instructions of the function, because the bound at the loop head is found only if it is guessed. Expected
+effect: 09, 54 and 66 static, 51 in all.
+
 52 became static with the first step, 11, 21 and 39 with the second. No image went the other way: the two outputs
 were compared line by line (168 images). In the programs that still need a run the guarded lines became fewer
 (10: 6 to 2, 78: 19 to 5, 53: 6 to 3, 45: 52 to 44).
@@ -533,6 +601,9 @@ What each class would need:
 
 ## Next steps
 
+0. Bounds of indices in counted loops, as described at the end of "Static acceptance" (09, 54, 66). Then a static
+   bound of the stack for programs without recursion, which would replace the 8 MiB of the static theorems, and a
+   check that `_start` passes the address of the symbol `main` to `__libc_start_main`.
 1. Addresses of locals in variables and in blocks of `malloc`, and function pointers read from local
    structures (49). Both limits come from `Clean`: today nothing is known of a code pointer in a register, because it
    may be a return address read from old stack contents. In Asm a function pointer has offset 0 and a return address another offset,
@@ -600,8 +671,14 @@ What each class would need:
   lists are repaired.
 * 2026-12-24 18:30 · Stopped by the user in the middle of the loader step. The full `tests/binary-calls.sh` at 385d0c3
   was stopped with it after 17 sources, all passing up to there; no status.
-* 2026-12-29 01:00 · Resumed. 638020d: `Loader.lean` (`Loaded`, `Booted`, `Image.Table.boots`, `Booted.exists`,
+* 2026-12-29 00:50 · Resumed. 638020d: `Loader.lean` (`Loaded`, `Booted`, `Image.Table.boots`, `Booted.exists`,
   `checkImageRaw_runs`, `checkImageServed_runs`). `lake build LCC`: "Build completed successfully (3027 jobs)".
   `tests/BinaryCalls.lean` passes, 102 axiom lines, all within `propext`, `Classical.choice`, `Quot.sound`. The
   external functions that write memory (goal 2): the exact statement of `checkImageWrites_terminates` and the check
   that lane elab composes it from raw text are on the board, entry of 2026-12-24 16:42.
+* 2026-12-29 01:00 · 3073c60: `Starts`, `checkImageRaw_starts`, `checkImageRawWith_starts`, `checkImageWrites_starts`,
+  `Booted.arena`, `Image.Table.bootable`. `lake build LCC lcc` status 0, `tools/check-proof-boundary.sh` passes,
+  `tests/BinaryCalls.lean` passes (109 axiom lines).
+* 2026-12-29 01:15 · 773ecd3, 0d81cd6: the first `Loaded` was false of real processes (the dynamic section and the
+  table at DT_PLTGOT, see the counterexample above); now it speaks of settled bytes only. `tests/binary-loaded.sh`:
+  168 images, status 0. `tests/binary-survey.sh -lines` again: 48 static, 25 with a run, 11 refused, as before.
