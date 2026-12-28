@@ -1,7 +1,9 @@
 # Round 3: audit of the headline statements
 
-Lane `integration`, written on 2026-12-29 for the tree at the second merge
-(`round3/integration` 83c84de: all lanes of 24 December, without lane typed's 45fd79e).
+Lane `integration`, written on 2026-12-29. Entries 1 to 5 are for the tree at the second
+merge (`round3/integration` 83c84de: all lanes of 24 December, without lane typed's
+45fd79e). Entry 6 is for theorems that came with the fourth merge of 29 December.
+`tests/Round3Audit.lean` elaborates on the fourth merge with all entries.
 
 Each entry says in plain words what a theorem states, lists every hypothesis and typeclass
 parameter with the instance that exists for it, shows one unchanged C file going through,
@@ -15,7 +17,7 @@ A verdict is one of: **holds as summarised**, **holds with caveats** (listed), *
 
 | What | Where | Result |
 | --- | --- | --- |
-| Axioms of 29 theorems; closed forms of the x86-64 and AArch64 theorems; a proof that the ARM start state exists | `tests/Round3Audit.lean` (`lake env lean tests/Round3Audit.lean`) | elaborates; every theorem depends on `propext`, `Classical.choice`, `Quot.sound` only |
+| Axioms of 36 theorems (29 at the second merge, 7 more for entry 6); closed forms of the x86-64 and AArch64 theorems; the ARM start state (the proof was written here and is now in `LCC/ARM/Machine/Elf.lean`) | `tests/Round3Audit.lean` (`lake env lean tests/Round3Audit.lean`) | elaborates; every theorem depends on `propext`, `Classical.choice`, `Quot.sound` only |
 | One unchanged C file end to end for each target, and the cases in which an accepted program does something else | `tests/round3-audit.sh`, programs in `tests/audit/` | output quoted in the entries |
 | Changed copies of accepted x86-64 images | `tests/audit-mutants.sh`, `tests/audit-mutants.py` | table in entry 2 |
 
@@ -32,6 +34,7 @@ elaborating, this audit is out of date.
 | 3 | AArch64, CompCert C to Asm and expanded Asm: `AArch64.Compiler.transf_c_program_correct`, `AArch64.ExpandedCompiler.*` | holds as summarised |
 | 4 | AArch64, raw text to a Linux process: `process_exact`, `process_linux`, `Source.compileExecutable_correct`, `translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` | holds with caveats |
 | 5 | ARM, CompCert C to a Linux process: `ARM.ExpandedC.build_backward`, `ARM.Pipeline.executable_correct`, `hosted_correct` | holds with caveats |
+| 6 | x86-64, raw text to a loaded file: `Source.translateImageRaw_starts`, `translateHeapImageStatic_starts`, `translateHeapImageWith_starts`, `translateWriterImage_starts` | holds with caveats; it narrows the second caveat of entry 2 and leaves the first |
 
 ## 1. x86-64: from the raw text to expanded Asm
 
@@ -459,8 +462,112 @@ another library function, 5 because they define variadic functions. None fails.
 4. Programs must be complete without a C library: 30 of the 84 programs.
 5. A32 words for little-endian ARM state only, in the lane's machine model.
 
+## 6. x86-64: from the raw text to a loaded file
+
+`LCC.Integration.Source.translateImageRaw_starts`
+(`LCC/Driver/Integration/TextStarts.lean:41`), `translateHeapImageStatic_starts` (:54),
+`translateHeapImageWith_starts` (:72), `translateWriterImage_starts` (:97), with
+`translateImageRaw_bootable` (:125) and `translateWriterImage_bootable` (:136). They rest on
+lane machine's `LCC/X86/Binary/Calls/Loader.lean`: `Loaded` (:32), `Booted` (:171),
+`Image.Table.boots` (:183), `Booted.exists` (:303), `checkImageRaw_runs` (:359), `Starts`
+(:396), `checkImageRaw_starts` (:404). They came with the third and fourth merge; the third
+merge had a first form of `Loaded` that lane machine itself found to be false of real
+processes and corrected (below).
+
+**Statement.** As in entry 2, `exe` is a linked ELF file. If
+
+1. `translateImageRaw opts env name source candidate exe temps = some i` (the same checker
+   as in entry 2),
+2. `shareable i.imports = true`: two imports of the file share an entry only if they are
+   the same function (a computation on the file),
+3. the text returns: `Returns (linked Console.library.model temps) env name source (r, t)`,
+
+then `i.exe = exe` and there is a list of addresses `pcs` with `Starts … i stackDepth pcs t
+r`. `Starts` says: for every load bias and every machine state `s` that is `Booted` for the
+file, with RSP equal to 8 modulo 16, for every `Arena` of free memory and every choice of
+the undefined flags, *there are* external functions that obey the contract of the library,
+and with them the bytes run from the first instruction of `main` along `pcs` with the
+events `t` to the return address of the caller of `main` with the result `r`, or up to a
+call of `malloc` that returned null.
+
+The other three theorems are the same for units with `malloc` (static bound, no `free`),
+with `malloc` and `free` after one run of the expanded Asm, and with library functions that
+write memory.
+
+**The hypotheses.**
+
+| Hypothesis | What it is | Can it be met |
+| --- | --- | --- |
+| 1, 3 | as in entries 1 and 2 | as there; `Honest` and `Plain` are discharged inside for `Console.library` |
+| `shareable` | a computation on the imports that the checker found | `TextCorpus` computes it and says so when it fails |
+| `Booted i bias depth s` | about the file and the state alone: every *settled* byte of a PT_LOAD segment is in memory at `bias +` its address as the file has it (zero behind the file's part; `bias + addend` under a relocation of type RELATIVE); RIP is at the symbol `main`; a file of type ET_EXEC is at bias 0; no segment wraps; `depth` bytes below RSP and 8 above meet no segment. Settled are all bytes of a segment that is not writable, and in a writable one the bytes of object symbols with the name of a variable of the program | yes, proved: `Booted.exists` for every loadable file, and `translateImageRaw_bootable` for every accepted image with a stack pointer above 2^46 and an arena above it. Whether the state of a real process at `main` is `Booted` is not proved; see below |
+| RSP is 8 modulo 16 | the alignment at a call | the closed form below takes such an `sp` |
+| `Arena` | a region of free memory apart from the program and the stack, with its own start in its first word | `translateImageRaw_bootable` gives one |
+
+`tests/Round3Audit.lean` has the closed form `LCC.Audit.X86.starts` (premise 3 replaced by
+a value of the evaluator, as in entry 2) and `LCC.Audit.X86.started`: for an accepted image
+and numbers `sp`, `A`, `N` with the stated inequalities there is a state that is `Booted`
+with that stack pointer, and external functions that obey the contract for it. So the
+premises hold together and the conclusion is used. Both elaborate; axioms as everywhere.
+
+**What is new against entry 2, and what is not.**
+
+- The start of `main` is now stated on the file. `Caller` of entry 2 spoke of the lists of
+  functions, constants and variables that the checker made; `Image.Table.boots` proves it
+  from `Booted`. A reader no longer has to trust a table of the checker in a premise.
+- The premise about the C library is gone from the *statement*, but not from what one
+  needs for a real process. `Starts` says that obeying functions exist, as `Performs` did.
+  It says nothing about what the bytes do with glibc. For that the form with "for all
+  functions that obey" is the one to use (`checkImageRaw_runs`, Loader.lean:359), and
+  there `Obeys` is a premise again. The cases of entry 2 in which glibc does not obey
+  (`%hhd`, buffering, a full device) are untouched by this entry.
+- That `execve` and the dynamic loader leave a `Booted` state is an assumption about the
+  kernel and `ld.so`. Lane machine tests it: `tests/binary-loaded.sh` starts each image
+  under gdb with a random bias, stops at the first instruction of `main` and compares
+  memory with what `Loaded` says, and checks the alignment of RSP and the room below it.
+  Rerun here on the fourth merge: 168 images (84 programs, PIE and ET_EXEC), all as the file says; its control over all bytes finds 36 differing bytes in the first image.
+
+**Tried to break it.**
+
+- *Code before `main`.* The image of entry 2 that links `13_globals_init.c` with a
+  constructor storing 50 into `g1` is still accepted by the checker (it reads the file).
+  `tests/binary-loaded.py` on it: `1 different first at 0x404028: memory 32, file 07`
+  (ET_EXEC), and the same byte at `0x4010` in the PIE. So `Booted` is false for that
+  process, and the theorem says nothing about it, which is right: it exits with 54, not
+  68. The same image without the constructor: 1818 bytes (ET_EXEC) and 2282 bytes (PIE) as
+  the file says, none different. So this caveat of entry 2 is now a premise that one can
+  test on a process, not something outside of the statement.
+- *The first `Loaded`.* The form in the third merge asked for every byte of every segment.
+  glibc rewrites entries of the dynamic section and of the table at DT_PLTGOT, so no real
+  process met the premise; lane machine found this with its own test and restricted the
+  premise to settled bytes. The control of `tests/binary-loaded.sh` (`--all`) still shows
+  the difference. This is the kind of premise that makes a theorem empty for the real
+  system without making it false, and it was caught by testing the premise, not by the
+  proof.
+- *What is not settled.* Bytes of a writable segment outside the program's variables are
+  left open, and so are the places of relocations other than RELATIVE (the table of
+  imported addresses). The proof does not need them: a call of an imported function is
+  the arrival at its entry, and what happens then is `Obeys`. So a file whose table of
+  imported addresses is wrong at run time is covered by nothing here; in entry 2 the
+  copies with a changed name of an import were refused by the checker, and those with
+  changed tables of the dynamic linker were accepted and ran differently.
+- *`Starved`* cannot be chosen freely by the existing functions: it needs the arrival at
+  an entry of `malloc` on the path (`Calls/Environment.lean:248`), so for a program that
+  does not import `malloc` the first case holds.
+
+**Verdict: holds with caveats.** The statement is what the lane says. Its premises are on
+the file and the machine state, they hold together (`started`), and the one about the
+loader is tested against real processes and fails where it should. The caveat is the
+reading: "there are functions that obey" is a proof that the contract is not empty, not a
+statement about the C library of the system, so for a real process the library caveats of
+entry 2 stay as they are.
+
 ## Not reached
 
+- Lane elab's `Answers.until` (`TextExit.lean`, programs that end in `exit`), lane
+  aarch64-back's process theorems whose only premise is that the compiler wrote the file
+  (commits of 29 December), and lane arm's first state for volatile variables came with
+  the third and fourth merge and were not read.
 - The lanes' statements below the headline ones were not audited one by one
   (`translateWriterImage_*` for functions that write memory, the AArch64 heap forms beyond
   their statements, `ARM.Pipeline.Units.*`).

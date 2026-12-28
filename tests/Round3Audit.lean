@@ -44,6 +44,13 @@ open LCC
 #print axioms LCC.Integration.Source.translateImageRaw_performs
 #print axioms LCC.Integration.Source.translateHeapImageWith_performs
 #print axioms LCC.Integration.Source.translateWriterImage_performs
+#print axioms LCC.Integration.Source.translateImageRaw_starts
+#print axioms LCC.Integration.Source.translateHeapImageStatic_starts
+#print axioms LCC.Integration.Source.translateHeapImageWith_starts
+#print axioms LCC.Integration.Source.translateWriterImage_starts
+#print axioms LCC.Integration.Source.translateImageRaw_bootable
+#print axioms LCC.Binary.Calls.checkImageRaw_runs
+#print axioms LCC.Binary.Calls.Booted.exists
 
 /-! ## 2. x86-64: from the raw text to the image -/
 
@@ -84,6 +91,38 @@ theorem text {opts : Pipeline.Options} {env : Cparser.Preprocess.Env} {name sour
 #check @Answers.console
 #print axioms checkImageRaw_inhabited
 #print axioms Answers.console
+
+/-- **Closed form of `translateImageRaw_starts`.** Beside the two
+    computations, what is left is that the imports can be served together. -/
+theorem starts {opts : Pipeline.Options} {env : Cparser.Preprocess.Env} {name source candidate : String}
+    {exe : ByteArray} {temps : Bool} {i : Image} {n : Nat} {r : Int32} {t : Trace}
+    (checked : translateImageRaw opts env name source candidate exe temps = some i)
+    (shared : shareable i.imports = true)
+    (value : observe (linked Cparser.CSemantics.Objects.Console.library.model temps) env name source n = some (r, t)) :
+    i.exe = exe ∧ ∃ pcs, Starts (AsmexpandProof.Open.meaning Cparser.CSemantics.Objects.Console.library) i
+      stackDepth pcs t r :=
+  translateImageRaw_starts checked shared (observe_sound value)
+
+/-- **The premises of `Starts` hold together for an accepted image**, so its
+    conclusion is used: for a stack pointer that is 8 modulo 16, above 2^46
+    and above the segments, and an arena above it, there is a state after
+    loading, and with it external functions that obey the contract. -/
+theorem started {opts : Pipeline.Options} {env : Cparser.Preprocess.Env} {name source candidate : String}
+    {exe : ByteArray} {temps : Bool} {i : Image} {n : Nat} {r : Int32} {t : Trace}
+    (checked : translateImageRaw opts env name source candidate exe temps = some i)
+    (shared : shareable i.imports = true)
+    (value : observe (linked Cparser.CSemantics.Objects.Console.library.model temps) env name source n = some (r, t))
+    {sp A N : Nat} (below : ∀ g ∈ segments i.exe, 0 + g.addr + g.size ≤ sp - stackDepth)
+    (room : 2^46 + stackDepth ≤ sp) (aligned : sp % 16 = 8) (above : sp + 8 ≤ A) (size : 16 ≤ N)
+    (high : A + N < 2^64) (s₀ : State) (flags : Nat → Flags) :
+    ∃ s, Booted i 0 stackDepth s ∧ (s.regs rsp).toNat = sp ∧
+      ∃ call, Obeys (AsmexpandProof.Open.meaning Cparser.CSemantics.Objects.Console.library) i.parts (arena A N)
+        0 stackDepth s call := by
+  obtain ⟨-, pcs, h⟩ := starts checked shared value
+  obtain ⟨s, b, ar, hsp⟩ := translateImageRaw_bootable checked (bias := 0) (depth := stackDepth)
+    (fun _ => rfl) (by omega) below room above size high s₀
+  obtain ⟨call, obeys, -⟩ := h 0 s b (by rw [hsp]; exact aligned) A N ar flags
+  exact ⟨s, b, hsp, call, obeys⟩
 
 end LCC.Audit.X86
 
