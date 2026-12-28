@@ -10,6 +10,7 @@ import LCC.Cparser.ObjectConsole
 import LCC.Cparser.ObjectCount
 import LCC.Cparser.ObjectUpdate
 import LCC.Cparser.ObjectSolid
+import LCC.Cparser.ObjectEither
 
 namespace LCC.Cparser.CSemantics.Objects.CountTests
 open Driver.FrontendHook
@@ -27,6 +28,9 @@ open Driver.FrontendHook
 #print axioms After.shifted
 #print axioms After.shiftedAll
 #print axioms After.reruns
+#print axioms After.either
+#print axioms After.seen
+#print axioms Mem.Near.symm
 #print axioms Mem.Near.one
 #print axioms Mem.Near.bytes
 #print axioms Mem.Holds.put

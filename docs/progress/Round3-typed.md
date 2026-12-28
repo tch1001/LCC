@@ -306,8 +306,9 @@ for `ObjectSemantics`, `ObjectDriverProof`, `ObjectLink`, `ObjectLocal`,
 Commits on `round3/typed`: 45fd79e (semantics and the simulations), bc2a7d8
 (locality), 4d26d03 (the same facts for bytes), e5af406 and 9ff3ce9 (an
 update only where the variable has the bytes of an integer), 0df9bb2 and the
-commit after it (`After.shiftedAll`, `After.reruns`, the check result of a
-stopped run in the test script, this note). Root build: 2501 jobs, passed.
+commit after it, ebdb9c4 (`After.shiftedAll`, `After.reruns`, the check
+result of a stopped run in the test script, this note), and the commit with
+`ObjectEither.lean` (`After.either`). Root build: 2502 jobs, passed.
 
 **0df9bb2 does not build at the root**: its new theorem had the name
 `After.moved`, which `ObjectMove.lean` of round 2 already has; the module
@@ -394,6 +395,16 @@ has two.
   for on its board at 01:32 (ranges that the log updates in old blocks, the
   bytes `bs` of the first memory named). `Mem.Near.one`, `Mem.Near.bytes`,
   `Mem.Holds.put`, `Mem.Stored.bytes`, `Mem.Counted.adds`.
+* Two operands in either order (`ObjectEither.lean`, this lane's own
+  soundness statement for updates). `After.either` (`:106`): `c` and `d`
+  are local computations, `c` runs from `m` and gives `(a, m₁, X)`, `d` runs
+  from `m₁` and gives `(b, m₂, Y)`, neither makes a new block, and the logs
+  have no conflict (`apart X Y`, which lets both update the same integers).
+  Then `d` run from `m` gives `b` and `Y`, and `c` run after it gives `a` and
+  `X`. So the two values and the two logs are the same in both orders, also
+  for two calls that count in the same variable. `After.seen` (`:60`): what
+  one run changes, seen from the other log, is only the integers that both
+  update. `Mem.Near.symm` (`:21`), `apart_symm` (`:45`).
 
 Premises, in plain words:
 
@@ -414,6 +425,14 @@ Premises, in plain words:
   updated by the log, free in it, in a block that existed before, and not
   empty; the other memory as above, with the bytes of `decode_int bs + d`
   where the first memory has the bytes `bs`.
+* `After.either`: both computations are local (calls are:
+  `callWith_local`); the first run does not change `nextblock`, the second
+  one neither; `apart X Y` for the logs of the run in the order of the
+  program. **Not in the conclusion:** that the memories at the end of the
+  two orders are equal (the theorem gives `Near` between the memories in
+  between), and operands that make new blocks, which is every call of a
+  function with parameters or local variables. The order proof for those
+  renames blocks and is lane c2c's.
 * `count_local` has one more premise than at bc2a7d8: the plain evaluation
   of the same expression is local (used where the range is not solid).
   `drop_local` supplies it from `value_local`.
@@ -532,8 +551,9 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
   (`After.moved`, see the remark on 0df9bb2 at the top of this section).
   `lake build LCC` at the tip, with `After.shiftedAll` and `After.reruns`:
   2501 jobs, passed (01:54).
-* `lake env lean tests/ObjectCount.lean` (01:54, at the tip): exit status
-  0; 28 `#print axioms` lines, all within `propext`, `Classical.choice`,
+* `lake build LCC` with `ObjectEither.lean`: 2502 jobs, passed (01:58).
+* `lake env lean tests/ObjectCount.lean` (01:58, at the tip): exit status
+  0; 31 `#print axioms` lines, all within `propext`, `Classical.choice`,
   `Quot.sound`; 4 guards for the memory with the fragments of a `long` (it
   loads as that `long` and is not `solid`; after a store with `Mint64` it
   is). 8 guards for units
@@ -568,11 +588,11 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
    `Mem.Counted.before`; `call_bumped`/`Reruns` from `After.reruns`). Then
    the integration lane can take this branch again. If c2c wants
    `After.reruns` in another form, change it here; it is 40 lines.
-2. A theorem in this lane that needs no other lane: two local computations
-   whose logs have no conflict give the same values in the other order, and
-   memories that are equal (`Moves.swap` of `ObjectMoves.lean` is that for
-   logs without updates; with updates it follows the same plan with
-   `After.shiftedAll` for the second computation).
+2. `After.either` gives the values and logs of two operands in the other
+   order when neither makes a new block. Still to do in this lane: the
+   memories at the end are equal where there is a permission (from the two
+   `Near` facts of the theorem and clause 9), and new blocks (`Moves.swap`
+   of `ObjectMoves.lean` has equal memories for logs without updates).
 3. `return ++g;` and `g++` in a `for` clause are not updates. They could be
    when the value is not used; `f() + f()` with `return ++g;` stays without
    a value in any case.

@@ -382,6 +382,7 @@ import LCC.Cparser.ObjectCount
 import LCC.Cparser.ObjectUpdate
 import LCC.Cparser.ObjectSolid
 import LCC.Cparser.ObjectMove
+import LCC.Cparser.ObjectEither
 import LCC.Cparser.ObjectAtoms
 import LCC.Cparser.ObjectAtomsRun
 import LCC.Cparser.ObjectLink
