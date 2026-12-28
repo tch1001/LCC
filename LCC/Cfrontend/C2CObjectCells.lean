@@ -64,10 +64,49 @@ open Classical in
     modifies `W` and gives `σ`. -/
 noncomputable def merge (W : Foot) (σ τ : Cells) : Cells := fun b o => if W b o then σ b o else τ b o
 
+/-! ## Ranges that hold an integer
+
+  A function that counts in an object (`n++;` as a statement) moves the
+  integer in a range of bytes by an amount. Two such updates of the same
+  range have the same effect in both orders. A slot is such a range. -/
+
+/-- A range of bytes: `n` bytes from the offset `lo` of the block `b`. -/
+structure Slot where
+  b : Block
+  lo : Int
+  n : Nat
+
+abbrev Slots := Slot → Prop
+
+/-- The bytes of a slot. -/
+def Slot.has (r : Slot) : Foot := fun b o => b = r.b ∧ (r.lo : Int) ≤ o ∧ o < r.lo + r.n
+
+@[reducible] def idle : Slots := fun _ => False
+
+@[reducible] def also (R Q : Slots) : Slots := fun r => R r ∨ Q r
+
+/-- The bytes of all slots. -/
+def covers (R : Slots) : Foot := fun b o => ∃ r, R r ∧ r.has b o
+
+/-- Two states of the cells are equal in a slot. -/
+def On (r : Slot) (σ τ : Cells) : Prop := ∀ b o, r.has b o → σ b o = τ b o
+
+def Meets (r q : Slot) : Prop := ∃ b o, r.has b o ∧ q.has b o
+
+/-- Slots of two sides with a byte in common are the same slot. -/
+def Compat (R Q : Slots) : Prop := ∀ r q, R r → Q q → Meets r q → r = q
+
+/-- A slot that a description with the footprint `X` and the slots `R` at
+    most updates as a whole: it touches none of its bytes otherwise, and
+    updates no other slot that has a byte of it. -/
+def Clean (X : Foot) (R : Slots) (r : Slot) : Prop :=
+  (∀ b o, r.has b o → ¬ X b o) ∧ ∀ q, R q → Meets r q → q = r
+
 /-- Neither side modifies a byte that the other one touches, and not both
-    emit events. -/
-def Apart (X W Y V : Foot) (T U : Trace) : Prop :=
-  (∀ b o, W b o → ¬ Y b o) ∧ (∀ b o, V b o → ¬ X b o) ∧ (T = [] ∨ U = [])
+    emit events. Both may update the same slots. `W` and `V` contain the
+    bytes of the slots. -/
+def Apart (X W : Foot) (R : Slots) (Y V : Foot) (Q : Slots) (T U : Trace) : Prop :=
+  (∀ b o, W b o → ¬ Y b o) ∧ (∀ b o, V b o → ¬ X b o) ∧ Compat R Q ∧ (T = [] ∨ U = [])
 
 def bytes : Nat → Int → (Int → Memval) → List Memval
   | 0, _, _ => []
@@ -154,12 +193,13 @@ theorem storebytes_view {m m' : Mem} {b : Block} {o : Int} {vs : List Memval}
 /-- What stays fixed during a full expression. Nothing is written at the
     offset `mark`: a footprint contains it for the blocks that a call
     creates. `find` gives the blocks of names and `call` the effects of
-    functions with their events. -/
+    functions with their events: the bytes touched, those modified, and the
+    slots updated. -/
 structure Site where
   mark : Int
   env : composite_env
   find : Ident → Ctypes.type → Block → Prop
-  call : Block → Ctypes.type → List Val → Cells → Val → Cells → Foot → Foot → Trace → Prop
+  call : Block → Ctypes.type → List Val → Cells → Val → Cells → Foot → Foot → Slots → Trace → Prop
 
 /-- The type of a bit-field, with any attributes. -/
 def Bits (ty : Ctypes.type) (sz : intsize) (sg : signedness) (pos width : Int) : Prop :=
@@ -333,5 +373,202 @@ theorem Store.cong (h : Store ce ty σ b o f v w σ' X W) (ht : ∀ c i, X c i �
     rw [he]
     exact .copy c q h₁ h₂ h₃ h₄ (h₅.cong fun i h₁ h₂ => ht c i (.inl ⟨rfl, h₁, h₂⟩))
       (h₆.cong fun i h₁ h₂ => ht b i (.inr ⟨rfl, h₁, h₂⟩))
+
+/-! ## Moving the integer in a slot -/
+
+theorem bytes_getD (n : Nat) (o : Int) (c : Int → Memval) (k : Nat) (h : k < n) :
+    (bytes n o c).getD k .Undef = c (o + k) := by
+  induction n generalizing o k with
+  | zero => omega
+  | succ n ih =>
+    cases k with
+    | zero => simp [bytes]
+    | succ k =>
+      simp only [bytes, List.getD_cons_succ]
+      rw [ih (o + 1) k (by omega)]
+      congr 1; omega
+
+theorem bytes_put (σ : Cells) (b : Block) (o : Int) (vs : List Memval) :
+    bytes vs.length o (data (put σ b o vs) b) = vs := by
+  induction vs generalizing o with
+  | nil => rfl
+  | cons v vs ih =>
+    simp only [List.length_cons, bytes]
+    congr 1
+    · show (put σ b o (v :: vs) b o).val = v
+      unfold put
+      rw [if_pos ⟨rfl, Int.le_refl _, by simp only [List.length_cons]; omega⟩]
+      simp
+    · refine Eq.trans (bytes_congr fun i h₁ h₂ => ?_) (ih (o + 1))
+      show (put σ b o (v :: vs) b i).val = (put σ b (o + 1) vs b i).val
+      unfold put
+      rw [if_pos ⟨rfl, by omega, by simp only [List.length_cons]; omega⟩, if_pos ⟨rfl, by omega, by omega⟩]
+      have : (i - o).toNat = (i - (o + 1)).toNat + 1 := by omega
+      simp only [this, List.getD_cons_succ]
+
+theorem put_put (σ : Cells) (b : Block) (o : Int) (vs ws : List Memval) (h : vs.length = ws.length) :
+    put (put σ b o vs) b o ws = put σ b o ws := by
+  funext c i
+  simp only [put, h]
+  split <;> rfl
+
+theorem put_self (σ : Cells) (b : Block) (o : Int) (n : Nat) : put σ b o (bytes n o (data σ b)) = σ := by
+  funext c i
+  simp only [put, bytes_length]
+  split
+  · rename_i h
+    obtain ⟨rfl, h₁, h₂⟩ := h
+    apply Cell.ext
+    · show (bytes n o (data σ c)).getD (i - o).toNat .Undef = (σ c i).val
+      rw [bytes_getD _ _ _ _ (by omega)]
+      simp only [data]; congr 2; omega
+    · rfl
+    · rfl
+  · rfl
+
+theorem bytes_of_int_of_bytes (l : List Byte) : bytes_of_int l.length (int_of_bytes l) = l := by
+  induction l with
+  | nil => rfl
+  | cons b l ih =>
+    simp only [List.length_cons, bytes_of_int, int_of_bytes]
+    have hb := b.isLt
+    congr 1
+    · apply BitVec.eq_of_toNat_eq
+      rw [BitVec.toNat_ofInt]
+      have : (2 : Nat) ^ 8 = 256 := rfl
+      omega
+    · rw [show ((b.toNat : Int) + int_of_bytes l * 256) / 256 = int_of_bytes l by omega]
+      exact ih
+
+theorem encode_decode_int (bs : List Byte) : encode_int bs.length (decode_int bs) = bs := by
+  unfold encode_int decode_int
+  have := bytes_of_int_of_bytes (rev_if_be bs)
+  rw [rev_if_be_length] at this
+  rw [this, rev_if_be_involutive]
+
+theorem encode_int_congr {n : Nat} {x y : Int} (h : x % 2 ^ (n * 8) = y % 2 ^ (n * 8)) :
+    encode_int n x = encode_int n y := by
+  unfold encode_int; rw [bytes_of_int_mod n x y h]
+
+theorem encode_int_inj {n : Nat} {x y : Int} (h : encode_int n x = encode_int n y) :
+    x % 2 ^ (n * 8) = y % 2 ^ (n * 8) := by
+  rw [← decode_encode_int, ← decode_encode_int, h]
+
+/-- The integer in a slot, moved by `d`. Cells that do not hold the bytes
+    of an integer stay as they are. -/
+def bump (r : Slot) (d : Int) (σ : Cells) : Cells :=
+  match proj_bytes (bytes r.n r.lo (data σ r.b)) with
+  | some bs => put σ r.b r.lo (inj_bytes (encode_int r.n (decode_int bs + d)))
+  | none => σ
+
+section
+variable {r : Slot} {σ τ ρ : Cells} {d e : Int}
+
+theorem On.refl (r : Slot) (σ : Cells) : On r σ σ := fun _ _ _ => rfl
+
+theorem On.symm (h : On r σ τ) : On r τ σ := fun b o hb => (h b o hb).symm
+
+theorem On.trans (h : On r σ τ) (h' : On r τ ρ) : On r σ ρ := fun b o hb => (h b o hb).trans (h' b o hb)
+
+theorem On.listed (h : On r σ τ) : bytes r.n r.lo (data σ r.b) = bytes r.n r.lo (data τ r.b) :=
+  bytes_congr fun i h₁ h₂ => congrArg Cell.val (h r.b i ⟨rfl, h₁, h₂⟩)
+
+theorem bump_of {bs : List Byte} (h : proj_bytes (bytes r.n r.lo (data σ r.b)) = some bs) (d : Int) :
+    bump r d σ = put σ r.b r.lo (inj_bytes (encode_int r.n (decode_int bs + d))) := by
+  unfold bump; rw [h]
+
+theorem bump_none (h : proj_bytes (bytes r.n r.lo (data σ r.b)) = none) (d : Int) : bump r d σ = σ := by
+  unfold bump; rw [h]
+
+theorem bump_out {b : Block} {o : Int} (h : ¬ r.has b o) (d : Int) (σ : Cells) : bump r d σ b o = σ b o := by
+  cases hp : proj_bytes (bytes r.n r.lo (data σ r.b)) with
+  | none => rw [bump_none hp]
+  | some bs =>
+    rw [bump_of hp]
+    simp only [put, inj_bytes, List.length_map, encode_int_length]
+    exact if_neg h
+
+theorem bump_perm (r : Slot) (d : Int) (σ : Cells) (b : Block) (o : Int) :
+    (bump r d σ b o).perm = (σ b o).perm ∧ (bump r d σ b o).all = (σ b o).all := by
+  cases hp : proj_bytes (bytes r.n r.lo (data σ r.b)) with
+  | none => rw [bump_none hp]; exact ⟨rfl, rfl⟩
+  | some bs => rw [bump_of hp]; exact put_perm ..
+
+/-- The contents of the slot after a move. -/
+theorem bump_bytes {bs : List Byte} (h : proj_bytes (bytes r.n r.lo (data σ r.b)) = some bs) (d : Int) :
+    bytes r.n r.lo (data (bump r d σ) r.b) = inj_bytes (encode_int r.n (decode_int bs + d)) := by
+  rw [bump_of h]
+  have := bytes_put σ r.b r.lo (inj_bytes (encode_int r.n (decode_int bs + d)))
+  simpa only [inj_bytes, List.length_map, encode_int_length] using this
+
+theorem On.shift (h : On r σ τ) (d : Int) : On r (bump r d σ) (bump r d τ) := by
+  intro b o hb
+  have e := h.listed
+  unfold bump; rw [← e]
+  cases proj_bytes (bytes r.n r.lo (data σ r.b)) with
+  | none => exact h b o hb
+  | some bs => simp only [put]; rw [h b o hb]
+
+theorem bump_add (r : Slot) (d e : Int) (σ : Cells) : bump r e (bump r d σ) = bump r (d + e) σ := by
+  cases hp : proj_bytes (bytes r.n r.lo (data σ r.b)) with
+  | none => rw [bump_none hp, bump_none hp, bump_none hp]
+  | some bs =>
+    have hb := bump_bytes hp d
+    rw [bump_of (by rw [hb]; exact proj_inj_bytes _) e, bump_of hp, bump_of hp,
+      put_put _ _ _ _ _ (by simp only [inj_bytes, List.length_map, encode_int_length])]
+    congr 2
+    apply encode_int_congr
+    rw [decode_encode_int, Int.emod_add_emod, Int.add_assoc]
+
+theorem bump_zero (r : Slot) (σ : Cells) : bump r 0 σ = σ := by
+  cases hp : proj_bytes (bytes r.n r.lo (data σ r.b)) with
+  | none => exact bump_none hp 0
+  | some bs =>
+    rw [bump_of hp, Int.add_zero]
+    have hi := inj_proj_bytes _ _ hp
+    have hl : bs.length = r.n := by
+      have := congrArg List.length hi
+      simpa only [bytes_length, inj_bytes, List.length_map] using this.symm
+    rw [← hl, encode_decode_int, ← hi]
+    exact put_self σ r.b r.lo r.n
+
+/-- A move and the opposite move. -/
+theorem On.back (h : On r τ (bump r d σ)) : On r σ (bump r (-d) τ) := by
+  have := h.shift (-d)
+  rw [bump_add, Int.add_right_neg, bump_zero] at this
+  exact this.symm
+
+/-- One move after another. -/
+theorem On.next (h : On r τ (bump r d σ)) (h' : On r ρ (bump r e τ)) : On r ρ (bump r (d + e) σ) := by
+  have := h.shift e
+  rw [bump_add] at this
+  exact h'.trans this
+
+private theorem mod_shift {M x y d e : Int} (h : (x + d) % M = (x + e) % M) : (y + d) % M = (y + e) % M := by
+  rw [Int.emod_eq_emod_iff_emod_sub_eq_zero] at h ⊢
+  rwa [show y + d - (y + e) = x + d - (x + e) by omega]
+
+/-- Two amounts that move one state of a slot to the same contents do so
+    for every state that came from it by a move. -/
+theorem On.alike {σ' : Cells} {f : Int} (h : On r (bump r d σ) (bump r e σ)) (h' : On r σ' (bump r f σ)) :
+    On r (bump r d σ') (bump r e σ') := by
+  cases hp : proj_bytes (bytes r.n r.lo (data σ r.b)) with
+  | none =>
+    rw [bump_none hp] at h'
+    have hq : proj_bytes (bytes r.n r.lo (data σ' r.b)) = none := by rw [h'.listed, hp]
+    rw [bump_none hq, bump_none hq]
+    exact On.refl _ _
+  | some bs =>
+    have h₁ := h.listed
+    rw [bump_bytes hp, bump_bytes hp] at h₁
+    have h₂ := congrArg proj_bytes h₁
+    rw [proj_inj_bytes, proj_inj_bytes] at h₂
+    have hx := encode_int_inj (Option.some.inj h₂)
+    have hq : proj_bytes (bytes r.n r.lo (data σ' r.b)) = some (encode_int r.n (decode_int bs + f)) := by
+      rw [h'.listed, bump_bytes hp]; exact proj_inj_bytes _
+    rw [bump_of hq, bump_of hq, encode_int_congr (mod_shift hx)]
+    exact On.refl _ _
+
+end
 
 end LCC.Cfrontend.C2CProof.Objects

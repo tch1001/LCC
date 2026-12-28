@@ -31,6 +31,28 @@ structure Realizes (w : World) (j : Val.Meminj) (σ : Cells) (m : Mem) : Prop wh
 
 variable {w : World} {j : Val.Meminj} {σ σ' : Cells} {m m' : Mem} {b b' : Block}
 
+/-- Only the permissions of the cells and the contents that can be read
+    say something about a memory. -/
+theorem Realizes.cong {τ : Cells} (h : Realizes w j σ m)
+    (hp : ∀ b o, (τ b o).perm = (σ b o).perm ∧ (τ b o).all = (σ b o).all)
+    (hv : ∀ b o, (σ b o).may .Cur .Readable → (τ b o).val = (σ b o).val) : Realizes w j τ m where
+  ren := h.ren
+  incr := h.incr
+  fresh := h.fresh
+  valid := h.valid
+  right := h.right
+  keeps := h.keeps
+  whole {b x} hb o := by rw [(hp b _).2, (hp b o).1]; exact h.whole hb o
+  perm {b b' o k p} hb hc := h.perm hb (by unfold Cell.may at hc ⊢; rwa [← (hp b o).1])
+  inv {b b' o k p} hb hc := by
+    have := h.inv hb hc
+    unfold Cell.may at this ⊢
+    rwa [(hp b o).1]
+  read {b b' o} hb hc := by
+    have hc' : (σ b o).may .Cur .Readable := by unfold Cell.may at hc ⊢; rwa [← (hp b o).1]
+    rw [hv b o hc']
+    exact h.read hb hc'
+
 theorem add_zero (o : Ptrofs) : POfs.add o (POfs.repr 0) = o := by
   simp [POfs.add, POfs.repr, I64.add, I64.repr]
 
