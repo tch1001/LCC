@@ -12,7 +12,9 @@
 # R_X86_64_RELATIVE are free, as in the definition. It also checks the
 # premises on registers at that point: RSP is 8 modulo 16, there are 8 MiB
 # between the stack pointer and the segments, the direction flag is clear and
-# MXCSR is 0x1f80.
+# MXCSR is 0x1f80. And it reads the start-up code off the file: the entry
+# point has the instructions of glibc's _start, which pass the address of the
+# symbol main to __libc_start_main.
 # With --all every byte of every segment is compared, which is not what the
 # definition says and fails: the dynamic loader changes the dynamic section
 # and the table at DT_PLTGOT. This is the control that the comparison can fail.
@@ -49,7 +51,7 @@ def check(exe):
         if ta in tags and tn in tags:
             for i in range(tags[tn]//24):
                 a = tags[ta] + 24*i
-                r = (lword(a+8) % 2**32, lword(a), lword(a+16))
+                r = (lword(a+8) % 2**32, lword(a), lword(a+16), lword(a+8) >> 32)
                 for k in range(8): cover.setdefault(r[1]+k, r)
     # the symbol table: main, and the object symbols
     shoff, shentsize, shnum = w(40, 8), w(58, 2), w(60, 2)
@@ -65,6 +67,28 @@ def check(exe):
             if name == 'main': main = w(e+8, 8)
             if w(e+4, 1) % 16 == 1 and w(e+6, 2) != 0 and w(e+16, 8) != 0: objects.append((w(e+8, 8), w(e+16, 8)))
     if main is None: return 'no symbol main'
+    # The start-up code, read off the file: at the entry point are the
+    # instructions of glibc's _start, which put the address of main into RDI
+    # and call __libc_start_main through a word that the loader fills.
+    entry = w(24, 8)
+    code = bytes(fbyte(entry+i) for i in range(38))
+    if code[:24] != bytes.fromhex('f30f1efa31ed4989d15e4889e24883e4f050544531c031c9'):
+        return 'the code at the entry point is not the known _start'
+    if code[24:27] == bytes.fromhex('488d3d'):             # lea rel32(%rip), %rdi
+        passed = entry + 31 + int.from_bytes(code[27:31], 'little', signed=True)
+    elif code[24:27] == bytes.fromhex('48c7c7'):           # mov $imm32, %rdi
+        passed = int.from_bytes(code[27:31], 'little')
+    else:
+        return '_start does not load RDI as expected'
+    if passed != main: return '_start passes 0x%x, main is at 0x%x' % (passed, main)
+    if code[31:33] != b'\xff\x15' or code[37] != 0xf4: return '_start does not call through a word'
+    slot = cover.get(entry + 37 + int.from_bytes(code[33:37], 'little', signed=True))
+    if slot is None or slot[0] != 6 or 5 not in tags or 6 not in tags: return 'the word that _start calls through has no GLOB_DAT relocation'
+    at = tags[5] + lword(tags[6] + 24*slot[3]) % 2**32
+    called = b''
+    while fbyte(at) != 0:
+        called += bytes([fbyte(at)]); at += 1
+    if called != b'__libc_start_main': return '_start calls %r' % called
     work = tempfile.mkdtemp()
     script = os.path.join(work, 'dump.py')
     with open(script, 'w') as f:
@@ -75,8 +99,11 @@ def check(exe):
         for k, (flags, off, addr, filed, size) in enumerate(segs):
             f.write('open(%r, "wb").write(bytes(gdb.selected_inferior().read_memory(bias + %d, %d)))\n'
                     % (os.path.join(work, 'seg%d' % k), addr, size))
+    # `break main` may stop behind the first instructions, so the process is
+    # stopped at its first instruction, where the file is mapped, and the
+    # breakpoint is set at the address of main itself.
     cmds = ['set pagination off', 'set confirm off', 'set disable-randomization off',
-            'break *%d' % main if w(16, 2) == 2 else 'break main', 'run', 'source ' + script]
+            'starti', 'break *main', 'continue', 'source ' + script]
     gdb = ['gdb', '-q', '-nx', '-batch']
     for c in cmds: gdb += ['-ex', c]
     subprocess.run(gdb + [exe], capture_output=True, stdin=subprocess.DEVNULL)
@@ -85,6 +112,7 @@ def check(exe):
     except OSError:
         return 'gdb did not reach main'
     if w(16, 2) == 2 and bias != 0: return 'ET_EXEC at bias %d' % bias
+    if bias % 4096 != 0: return 'not stopped at main: bias 0x%x' % bias
     # The other premises about the first state: the stack pointer is 8 modulo
     # 16 and above all segments with 8 MiB between, the direction flag is
     # clear, and MXCSR has its default value.

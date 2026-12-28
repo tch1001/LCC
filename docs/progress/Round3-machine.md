@@ -334,8 +334,11 @@ prove that this function is `Loaded` for settled addresses. `tests/binary-loaded
 time by hand and requires the two to agree. Which addresses are settled is decided by the script, and it checks
 more than the definition claims: all object symbols of the symbol table, not only those of the program. It also
 checks that RSP is 8 modulo 16, that 8388600 bytes below RSP reach no segment, that the direction flag is clear
-and that MXCSR is 0x1f80. Result on 2026-12-29 (glibc 2.35, gdb 12.1): 168 images, no difference; the control over
-all bytes differs. This is a test on one system, not a proof about the loader.
+and that MXCSR is 0x1f80, and it reads the start-up code off the file (see below). The process is stopped at its
+first instruction and then at the address of `main` itself, so that no instruction of `main` has run. Result on
+2026-12-29 (glibc 2.35, gdb 12.1): the 168 images of `tests/c` and the 34 of `tests/binary`, no difference; the
+control over all bytes differs, and an image with a changed operand in `_start` is refused (by hand). This is a
+test on one system, not a proof about the loader.
 
 `Image.Table.boots` proves `Caller` from it. The work is in `Loaded.plain` (a settled range that no relocation
 touches holds the bytes of the file) and `Loaded.data` (a settled range in which only RELATIVE entries lie holds
@@ -367,8 +370,11 @@ What is still assumed about the start, and why it cannot be proved here:
   DT_RELA with R_X86_64_RELATIVE) that the theorems need.
 * *The start-up code.* `_start` of the start-up object (crt1.o or Scrt1.o) is in the image, but it reaches `main` only through
   `__libc_start_main` in libc.so, which gets the address of `main` in RDI and calls it. So `rip` at `main`, the
-  alignment of RSP and the stack below it are properties of the C library. A check that `_start` passes the address
-  of the symbol `main` (decode `e_entry`) is possible and not done.
+  alignment of RSP and the stack below it are properties of the C library. Tested, not proved:
+  `tests/binary-loaded.sh` reads off every image that the entry point has the instructions of glibc's `_start`,
+  that their operand for RDI is the address of the symbol `main`, and that the call goes through a word with a
+  GLOB_DAT relocation for `__libc_start_main`. The machine model has no `push`, `pop` and `and` on RSP, so there is
+  no statement about running these instructions.
 * *The stack.* The premise says that `depth` bytes below RSP belong to nothing else. The model has no pages, so it
   does not say that they are mapped. Without a run `depth` is 8388600: a process with the usual limit of 8 MiB has less
   below `main` (arguments, environment and the frames of the start-up code take part of it), so for real processes
@@ -644,8 +650,8 @@ What each class would need:
 ## Next steps
 
 0. Bounds of indices in counted loops, as described at the end of "Static acceptance" (09, 54, 66). Then a static
-   bound of the stack for programs without recursion, which would replace the 8 MiB of the static theorems, and a
-   check that `_start` passes the address of the symbol `main` to `__libc_start_main`.
+   bound of the stack for programs without recursion, which would replace the 8 MiB of the static theorems, and
+   `push`, `pop` and `and` on RSP in the machine model, so that the run of `_start` up to its call is a statement.
 1. Addresses of locals in variables and in blocks of `malloc`, and function pointers read from local
    structures (49). Both limits come from `Clean`: today nothing is known of a code pointer in a register, because it
    may be a return address read from old stack contents. In Asm a function pointer has offset 0 and a return address another offset,
@@ -732,9 +738,14 @@ What each class would need:
   `lake build LCC` status 0, `tests/BinaryCalls.lean` passes (117 axiom lines).
 * 2026-12-29 01:52 · `tests/binary-check.sh`, `tests/binary-loop.sh`, `tests/loop-trace.sh`: status 0 each. The full
   `tests/binary-calls.sh` at 638020d was stopped by a time limit of 60 minutes on a loaded machine after 127 of its
-  151 images, all passing in order (everything up to `strings.c` as PIE). The rest (`-write`, `-static`, `-refused`,
+  150 images, all passing in order (everything up to `strings.c` as PIE). The rest (`-write`, `-static`, `-refused`,
   `-unsafe`) was started again by itself; see the next entry. `tests/binary-calls.sh -run-print N` for 54, 66, 57,
   62, 50: status 1, "expanded Asm did not return"; for 44: stopped after 5 minutes.
+* 2026-12-29 02:08 · The rest of `tests/binary-calls.sh` (`-write strings.c declared.c -static 37 38 40 41 42 43 47 60
+  -refused jump_upper.c -unsafe overflow.c`, 24 images): status 0. With the 127 images before, every image of the
+  default lists passed once at the checkers of the tip, in two runs. `tests/binary-loaded.sh tests/c/*.c
+  tests/binary/*.c` with the check of the start-up code: 202 images, status 0. An upstream finding about
+  bit-fields of local structures is under its heading.
 
 ## Coverage of the 84 programs of `tests/c`
 
