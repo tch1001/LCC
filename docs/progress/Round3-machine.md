@@ -711,7 +711,7 @@ What each class would need:
   its bytes from the Lean definition (`tests/BinaryLoaded.lean`). `tests/binary-loaded.sh`: 168 images, status 0.
   `lake build LCC` status 0, `tests/BinaryCalls.lean` passes (117 axiom lines).
 * 2026-12-29 01:52 · `tests/binary-check.sh`, `tests/binary-loop.sh`, `tests/loop-trace.sh`: status 0 each. The full
-  `tests/binary-calls.sh` at 3073c60 was stopped by a time limit of 60 minutes on a loaded machine after 127 of its
+  `tests/binary-calls.sh` at 638020d was stopped by a time limit of 60 minutes on a loaded machine after 127 of its
   151 images, all passing in order (everything up to `strings.c` as PIE). The rest (`-write`, `-static`, `-refused`,
   `-unsafe`) was started again by itself; see the next entry. `tests/binary-calls.sh -run-print N` for 54, 66, 57,
   62, 50: status 1, "expanded Asm did not return"; for 44: stopped after 5 minutes.
