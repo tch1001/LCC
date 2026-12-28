@@ -1,4 +1,17 @@
-# LCC — current state (2026-12-14)
+# LCC — current state (2026-12-29)
+
+**Update 2026-12-29 (round 3).** Branch `round3/integration` merges the seven
+lanes of round 3; [its record](progress/Round3-integration.md) has the merges,
+the gates with their numbers, the comparison of the production theorem with
+the base of round 2, and eight defects of LCC that are fixed. The
+[audit](progress/Round3-audit.md) reads the statements of the new headline
+theorems one by one and gives a verdict for each. The deployed compiler and
+the five principal theorems are unchanged in their statements. What is new
+is optional and sits beside them: on x86-64 a theorem from the unchanged text
+of a C file to the bytes of the linked image, for 54 of the 84 programs of
+`tests/c`; a compiler theorem and an executable file for AArch64; a static
+executable for 32-bit ARM. Section 3a has the facts with their evidence.
+Sections written earlier describe earlier checkpoints.
 
 **Update 2026-12-14.** The [post-parity receipts](progress/PostParity-integration.md)
 record the first combined build. The [round 2 record](progress/Round2-integration.md)
@@ -396,6 +409,40 @@ untested beyond what Csmith generates (docs/progress/Wave1205-Csmith.md).
 Verification limits: see §2; the source scan covers the canonical closure only,
 not dependencies or toolchain overrides (docs/production-readiness.md item 6).
 
+## 3a. Verified facts, 2026-12-29 (round 3, branch `round3/integration`)
+
+Every row was run or read on the branch for this page. The branch has four
+merges of the lanes; "second merge" is the tree of commit 83c84de
+(24 December), "fourth merge" that of 7185535 (29 December, 01:33). The
+record with the commands and the numbers of every merge is
+[Round3-integration.md](progress/Round3-integration.md).
+
+| Fact | Evidence |
+|---|---|
+| The fourth merge has lanes elab 73e1145, c2c 5015943, machine cfaaab7, aarch64-front 8870291, aarch64-back 0587a8e and arm 47cd732, and lane typed at e0ab996. Lane typed's later commits (45fd79e and after) are not merged: lane c2c's order proof does not follow them yet. Commits of the lanes after 01:21 on 29 December are not merged either | Round3-integration.md section 1; `git log --merges` |
+| Root `LCC` and the eight executables build: 6084 jobs, exit 0 (fourth merge) | `lake build LCC lcc clightgen lcc-aarch64 lcc-arm aarch64-run aarch64-source aarch64-elf aarch64-process` |
+| The five principal theorems depend on `propext`, `Classical.choice`, `Quot.sound` only; proof closure 157 modules (second and fourth merge) | `tools/check-proof-boundary.sh` |
+| Their statements reach no declaration that changed since fd4977a (9,419 constants in the closure of the statements), and the Mach semantics, which gained a class `Origin`, equals the old one at the default instance | `tests/MachOrigin.lean`; Round3-integration.md section 2 |
+| No axiom beyond the three in the library: 1797 library modules, 299,009 declarations, 155,333 of them theorems (fourth merge) | `tools/check-lcc-axioms.sh` |
+| `tests/run.sh`: 84 of 84 assembly files byte-identical to `ccomp`, 84 of 84 runs equal (fourth merge) | Round3-integration.md section 3 |
+| Upstream regression 94 of 94; interpreter regression 45 of 45 (fourth merge) | `tests/upstream-regression.sh`, `tests/interpreter-regression.sh` |
+| Eight defects of LCC that CompCert 3.17 does not have are fixed, each with a regression test (fresh identifiers in two C-to-C passes, two orders of evaluation, a call without declaration, named operands of `asm`, bytes from 128 on and the alternate octal form in the interpreter's `printf`): 5 of 5, 4 of 4 (fourth merge) | `tests/fresh-identifiers.sh`, `tests/frontend-defects.sh`, `tests/RegallocOrder.lean`; Round3-integration.md section 4 |
+| Ten suspected defects of CompCert 3.17 are written down and left alone; nothing is reported upstream | [Upstream-findings.md](progress/Upstream-findings.md) |
+| x86-64, from the unchanged C file under the system headers (fourth merge, 4 minutes for each file): 54 of 84 programs to the bytes of both images (`-pie` and `-no-pie`) with a text that has a value; 7 more to the expanded Asm (for 6 of them the check did not end in the time); 9 pass every check but their text has no value under the model of the library, so no theorem has a case; 14 refused. An earlier count of 61 included accepted images of texts without a value | `tests/integration/text-coverage.sh`; table in Round3-integration.md section 6 |
+| AArch64 (second and fourth merge alike): 71 of 84 programs from the text to an executable file (61 with a static bound on the stack, 10 for any stack), 9 more from the C program, 4 refused; of the 71 files 67 run as the gcc build, 2 as x86-64 CompCert, 2 are not compared, none differs. The programs are compiled together with the lane's own small C library | `tests/aarch64-coverage.sh`, `tests/aarch64-executable.sh` |
+| 32-bit ARM, static executable (fourth merge): 72 of 84 programs pass, run by the test's own loader on the Unicorn emulator and compared with a clang build (63 plain, 3 without a checked stack, 3 with one more C file of library functions, 3 with volatile globals as ordinary memory); 9 are refused, 2 have no reference, 1 is undefined. On the second merge 30 passed: the test now compiles a `printf` written in C with the program | `tests/arm-static.py` |
+| Audit of the statements, six entries: AArch64 compiler theorems hold as summarised; x86-64 raw text to expanded Asm, x86-64 raw text to a loaded file, AArch64 process and ARM hold with caveats; x86-64 raw text to image bytes holds with caveats and is overstated if read as a statement about the whole process. 41 theorems on the three axioms; no premise without a witness | [Round3-audit.md](progress/Round3-audit.md); `tests/Round3Audit.lean`, `tests/round3-audit.sh`, `tests/audit-mutants.sh` |
+| `tools/check-post-parity.sh`: on the fourth merge its scan, its builds and 237 Lean test files pass; the first full run then stopped at a fault of the gate itself (corrected in a425660), and the second had not ended when this was written | Round3-integration.md section 3 |
+
+What the x86-64 raw-text theorems do not cover, from the audit: the C library
+is a model (`printf` ignores `h` lengths as CompCert's interpreter does;
+`write` always succeeds; no buffering), and the theorems without a premise
+about the library say that obeying functions exist, not that glibc obeys.
+Code that runs before `main` is outside unless it leaves the program's
+variables as the file has them (the premise `Booted`, which a test can
+check on a process). The checker of the image reads the program's own
+bytes, not the entry point or the rights of the segments.
+
 ## 10. History
 
 | Date | Milestone | Source |
@@ -411,8 +458,16 @@ not dependencies or toolchain overrides (docs/production-readiness.md item 6).
 | 2026-10-07 | Wave 133 (25 workers): 2,133 jobs, 71/72, bounded interpreter, GNU DWARF, Coq-checked export | PROGRESS.md "Wave 133" |
 | 2026-10-08 | Wave 134 (19 workers): allocator fix (`48_vm` 0.58 s), lexer/parser scaling, 84/84 corpus, 94/94 upstream, candidate `7b3f15a` passes all 11 gates | PROGRESS.md "Wave 134"; Wave134-Integration.md |
 | 2026-11-03 | Baseline re-verified (1,888 jobs, standard axioms, 84/84); new wave in flight | PROGRESS.md "Wave 2026-11-03" |
+| 2026-12-05 | Wave 2026-12-05 accepted at `d089794` (11/11 gates) | section 3 |
+| 2026-12-14 | Round 2: optional source and linked checks, AArch64 from Linear to assembly | progress/Round2-integration.md |
+| 2026-12-24 … 29 | Round 3: seven lanes merged on `round3/integration`; raw text to image bytes on x86-64, AArch64 and ARM executables, audit of the statements | progress/Round3-integration.md, progress/Round3-audit.md |
 
 ## 11. In flight
+
+As of 2026-12-29: round 3 is on the branches `round3/*`; nothing of it is
+merged into `master`. Open on `round3/integration`: lane typed's update logs
+(commits 45fd79e, bc2a7d8, 4d26d03) wait for lane c2c's order proof; see
+Round3-integration.md section 7.
 
 Nothing is in flight as of 2026-12-05. The 2026-11-03 wave (string-literal
 numbering, Csmith campaign, upstream benchmarks, interpreter-mode regression,

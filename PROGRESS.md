@@ -5208,3 +5208,31 @@ theorem still ends at pre-expansion Asm. Next extend the source grammar
 and machine semantics beyond this checked integer fragment, and the
 AArch64 backend before Linear and beyond unexpanded Asm. Optimization
 remains deferred. See [the full receipt](docs/progress/Round2-integration.md).
+
+## 2026-12-29 · Round 3 integration
+
+Branch `round3/integration` holds four merges of the seven lanes of
+round 3 (24 and 29 December). The last has elab 73e1145, c2c 5015943,
+machine cfaaab7, aarch64-front 8870291, aarch64-back 0587a8e, arm 47cd732
+and typed e0ab996; lane typed's later commits wait for lane c2c's order
+proof. On that tree `LCC` and eight executables build (6084 jobs), the
+five principal theorems are on the three standard axioms with their
+statements unchanged since round 2 (`tests/MachOrigin.lean`), the axiom
+inventory covers 1797 library modules and 299,009 declarations,
+`tests/run.sh` gives 84 of 84 byte-identical assembly files and equal
+runs, and the upstream and interpreter regressions pass 94 of 94 and 45
+of 45. `tools/check-post-parity.sh` passes its scan, its builds and 237 Lean
+test files on that tree; its run to the end is in the record.
+
+Eight defects of LCC that CompCert 3.17 does not have were fixed with
+regression tests; ten suspected defects of CompCert are written down in
+`docs/progress/Upstream-findings.md` and not reported. The audit of the
+new headline statements, `docs/progress/Round3-audit.md`, has six
+entries: the AArch64 compiler theorems hold as summarised, the others
+hold with caveats, and the x86-64 theorem from the raw text to the bytes
+of the image would be overstated as a statement about the whole process
+(the C library is a model, code before `main` is outside, the checker
+reads the program's own bytes). Record and numbers:
+[Round3-integration.md](docs/progress/Round3-integration.md). Next: lane
+c2c follows lane typed's update logs, then typed is merged again; the
+audit reads the theorems of 29 December that it did not reach.

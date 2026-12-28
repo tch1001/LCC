@@ -26,6 +26,38 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
+**Status, 2026-12-29 (round 3, branch `round3/integration`).** The compiler
+that is deployed and the five theorems above are as before: their statements
+reach nothing that changed since round 2 (`tests/MachOrigin.lean`), and
+`tests/run.sh` gives 84 of 84 assembly files byte-identical to `ccomp`.
+Beside them there are now optional theorems that go further for the programs
+they accept:
+
+- x86-64: from the unchanged text of a C file, read under the system headers,
+  to the bytes of the linked image. 54 of the 84 programs of `tests/c` reach
+  the bytes of both the `-pie` and the `-no-pie` image with a text that has a
+  value, 7 more the expanded Asm, 9 pass every check but have no value under
+  the model of the C library, 14 are refused.
+- AArch64: a compiler theorem from CompCert C to assembly, and an executable
+  file written without assembler and linker. 71 of the 84 programs get a file
+  from their text, compiled together with a small C library of the project;
+  67 of the files run as the gcc build and none differs.
+- 32-bit ARM: a static executable with a theorem that starts at CompCert C
+  (the front end before it is not verified for ARM). 72 of the 84 programs
+  pass on an emulator against a clang build, 9 are refused.
+
+Read [the audit](docs/progress/Round3-audit.md) before quoting any of these:
+it states each theorem in plain words with its premises and a verdict. The
+x86-64 theorem to the image holds with caveats and would be overstated as a
+statement about the whole process: the C library is a model, code that runs
+before `main` is outside unless it leaves the program's variables alone, and
+the checker reads the program's own bytes only.
+[The record of the branch](docs/progress/Round3-integration.md) has the
+merges, the gates with their numbers, eight fixed defects of LCC that
+CompCert does not have, and what is open: lane typed's newest commits are
+not merged, and `tools/check-post-parity.sh` has not yet run to its end on the merged
+branch.
+
 [Round 2 source checks](docs/progress/Round2-integration.md) cover four
 unchanged programs through loaded AMD64 execution, including structured
 loops. `LCC.Integration.LoopSource.check_returns` equates the checked
