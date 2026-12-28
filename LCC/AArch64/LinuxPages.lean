@@ -22,6 +22,9 @@
   `Elf.starts`: a first state as `Elf.Started` describes it exists for each
   file that the writer accepts and each stack of at most `2 ^ 46` bytes
   (`executable_starts` and the same for the other three compilers).
+  `executable_margin`: each program that is compiled has a margin. So
+  `linux_program` and `linux_heap_program` have one premise, that the compiler
+  wrote the file.
 -/
 import LCC.AArch64.LinuxProcess
 
@@ -222,6 +225,119 @@ theorem linux_heap_run (h : transf_c_heap syms size p check = .ok f) (free : mar
     ∃ b, ProgramBehaves (ending (Csem.semantics p)) b ∧ behavior_prefix t b :=
   run_begins safe (linux_heap h free al started rights) run
 
+/-! ## The margin exists
+
+`margin syms p = some G` is a premise of the theorems for any stack. It is not
+an assumption: the compiler computes `G`, and it does so for every program
+that it compiles. -/
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem forall2_mem {A B : Type} {R : A → B → Prop} {l : List A} {l' : List B} (h : ListForall2 R l l') {y : B} (hy : y ∈ l') :
+    ∃ x ∈ l, R x y := by
+  induction h with
+  | nil => cases hy
+  | cons r _ ih =>
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact ⟨_, List.mem_cons_self, r⟩
+    · obtain ⟨x, hx, r⟩ := ih hy
+      exact ⟨x, List.mem_cons_of_mem _ hx, r⟩
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+/-- Stacking gives no function a negative frame. -/
+theorem stacked_size {a : Archi.AbiKind} {q : Linear.program} {mp : Mach.program}
+    (stacked : Stacking.transf_program (abi := ⟨a⟩) q = .ok mp) {id : Ident} {g : Mach.Function}
+    (mem : (id, Globdef.Gfun (.Internal g)) ∈ mp.prog_defs) : 0 ≤ g.fn_stacksize := by
+  obtain ⟨⟨_, d⟩, -, -, m⟩ := forall2_mem (match_transform_partial_program _ _ _ stacked).1 mem
+  cases m with
+  | @fun_def _ fd _ _ h =>
+    cases fd with
+    | External ef => cases h
+    | Internal g₀ =>
+      cases e : Stacking.transf_function (abi := ⟨a⟩) g₀ with
+      | error _ => simp [Stacking.transf_fundef, transf_partial_fundef, e, bind, Res.bind] at h
+      | ok g₁ =>
+        simp [Stacking.transf_fundef, transf_partial_fundef, e, bind, Res.bind] at h
+        subst h
+        unfold Stacking.transf_function at e
+        dsimp only at e
+        split at e
+        · cases e
+        · split at e
+          · cases e
+          · cases e
+            have := Stacklayout.frame_env_range (Bounds.function_bounds (abi := ⟨a⟩) g₀)
+            have := (Bounds.function_bounds (abi := ⟨a⟩) g₀).bound_stack_data_pos
+            dsimp only at *
+            omega
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem largestFrame_some {a : Archi.AbiKind} {mp : Mach.program}
+    (pos : ∀ id g, (id, Globdef.Gfun (.Internal g)) ∈ mp.prog_defs → 0 ≤ g.fn_stacksize) : ∃ F, largestFrame a mp = some F := by
+  unfold largestFrame
+  generalize mp.prog_defs = l at pos
+  induction l with
+  | nil => exact ⟨0, rfl⟩
+  | cons d l ih =>
+    obtain ⟨F, hF⟩ := ih fun id g m => pos id g (List.mem_cons_of_mem _ m)
+    rw [List.foldr_cons, hF]
+    obtain ⟨id, d⟩ := d
+    cases d with
+    | Gvar v => exact ⟨F, rfl⟩
+    | Gfun fd =>
+      cases fd with
+      | External ef => exact ⟨F, rfl⟩
+      | Internal g =>
+        have := pos id g List.mem_cons_self
+        have extra : 0 ≤ Expand.extra a g.fn_sig := by
+          rcases Expand.extra_cases a g.fn_sig with e | e <;> rw [e] <;> decide
+        exact ⟨_, by dsimp only; rw [if_pos (by omega)]; rfl⟩
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem stacked_margin {a : Archi.AbiKind} {q : Linear.program} {mp : Mach.program}
+    (stacked : Stacking.transf_program (abi := ⟨a⟩) q = .ok mp) : ∃ G, linearMargin a q = some G := by
+  obtain ⟨F, hF⟩ := largestFrame_some (a := a) fun id g m => stacked_size stacked m
+  exact ⟨_, by simp only [linearMargin, stacked, hF]; rfl⟩
+
+theorem linear_margin {q : Linear.program} (h : ofLinear syms size q check = .ok f) : ∃ G, linearMargin abi.kind q = some G := by
+  obtain ⟨xp, r, h, -, -⟩ := ofLinear_ok.mp h
+  obtain ⟨code, -⟩ := MachineBackend.compile_parts h
+  obtain ⟨mp, tp, stacked, -⟩ := ExpandedBackend.compile_inv code
+  exact stacked_margin stacked
+
+theorem linear_heap_margin {q : Linear.program} (h : ofLinearHeap syms size q check = .ok f) :
+    ∃ G, linearMargin abi.kind q = some G := by
+  obtain ⟨xp, r, h, -, -⟩ := ofLinearHeap_ok.mp h
+  obtain ⟨code, -⟩ := MachineBackend.compile_parts h
+  obtain ⟨mp, tp, stacked, -⟩ := ExpandedBackend.compile_inv code
+  exact stacked_margin stacked
+
+/-- **Each program that is compiled has a margin.** -/
+theorem executable_margin (h : transf_c_executable syms size p check = .ok f) : ∃ G, margin syms p = some G := by
+  obtain ⟨q, lowered, h⟩ := Target.bind_ok.mp h
+  obtain ⟨G, hG⟩ := linear_margin h
+  exact ⟨G, by simp only [margin, lowered]; exact hG⟩
+
+theorem heap_margin (h : transf_c_heap syms size p check = .ok f) : ∃ G, margin syms p = some G := by
+  obtain ⟨q, lowered, h⟩ := Target.bind_ok.mp h
+  obtain ⟨G, hG⟩ := linear_heap_margin h
+  exact ⟨G, by simp only [margin, lowered]; exact hG⟩
+
+theorem units_margin {ps : NList Csyntax.program} (h : transf_c_units syms size ps check = .ok f) (linked : link_list ps = some p) :
+    ∃ G, unitsMargin syms ps = some G := by
+  obtain ⟨q, lowered, h, -⟩ := units_linear h linked
+  obtain ⟨G, hG⟩ := linear_margin h
+  exact ⟨G, by simp only [unitsMargin, lowered]; exact hG⟩
+
+theorem units_heap_margin {ps : NList Csyntax.program} (h : transf_c_units_heap syms size ps check = .ok f)
+    (linked : link_list ps = some p) : ∃ G, unitsMargin syms ps = some G := by
+  obtain ⟨q, lowered, h, -⟩ := units_linear_heap h linked
+  obtain ⟨G, hG⟩ := linear_heap_margin h
+  exact ⟨G, by simp only [unitsMargin, lowered]; exact hG⟩
+
 /-! ## The process that Linux makes
 
 The theorems of `LinuxProcess` are about any rights that satisfy `Rights`.
@@ -353,6 +469,64 @@ theorem linux_units_heap_process (h : transf_c_units_heap syms size ps check = .
       Cut (Elf.linux P f N top s.sp other) symbols s
         (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
   linux_units_heap_signal h linked free al (started_less started (Nat.le_add_right ..)) (linux_rights (units_heap_pages h linked) page started above aside) hb
+
+/-- **From the compiler to the process, with no other premise.** The compiler
+    wrote `f` for the C program `p`. Then `p` has a margin `G`; Linux can start
+    `f` with any stack of at most `2 ^ 46` bytes; and each process that it
+    starts, with `N` bytes of stack and pages of `P` bytes, does what `p` does,
+    with fewer undefined behaviors, or the beginning of that up to an
+    instruction that needs one of the `G` bytes below its stack. -/
+theorem linux_program (h : transf_c_executable syms size p check = .ok f) :
+    ∃ G, margin syms p = some G ∧ (∀ M ≤ 2 ^ 46, ∃ s, Elf.Started f M s) ∧
+      ∀ (P N top : Nat) (s : MState) (other : Zones) (symbols : Senv.T) (b : ProgramBehavior),
+        PageSize P → N % 16 = 0 → Elf.Started f (N + G + P) s → s.sp.toNat ≤ top → Aside N G s.sp other →
+        ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b →
+        ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+          Cut (Elf.linux P f N top s.sp other) symbols s
+            (fun u => Overflows f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  let ⟨G, free⟩ := executable_margin h
+  ⟨G, free, fun _ le => executable_starts h le, fun _ _ _ _ _ _ _ page al started above aside hb =>
+    linux_process h free page al started above aside hb⟩
+
+/-- **The same for a program that calls `malloc` and `free`**: or the process
+    ends in `malloc`, when the arena is full. -/
+theorem linux_heap_program (h : transf_c_heap syms size p check = .ok f) :
+    ∃ G, margin syms p = some G ∧ (∀ M ≤ 2 ^ 46, ∃ s, Elf.Started f M s) ∧
+      ∀ (P N top : Nat) (s : MState) (other : Zones) (symbols : Senv.T) (b : ProgramBehavior),
+        PageSize P → N % 16 = 0 → Elf.Started f (N + G + P) s → s.sp.toNat ≤ top → Aside N G s.sp other →
+        ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b →
+        ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+          Cut (Elf.linux P f N top s.sp other) symbols s
+            (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  let ⟨G, free⟩ := heap_margin h
+  ⟨G, free, fun _ le => heap_starts h le, fun _ _ _ _ _ _ _ page al started above aside hb =>
+    linux_heap_process h free page al started above aside hb⟩
+
+/-- The same for units that are compiled one by one and linked: `p` is their
+    link in the sense of CompCert. -/
+theorem linux_units_program (h : transf_c_units syms size ps check = .ok f) (linked : link_list ps = some p) :
+    ∃ G, unitsMargin syms ps = some G ∧ (∀ M ≤ 2 ^ 46, ∃ s, Elf.Started f M s) ∧
+      ∀ (P N top : Nat) (s : MState) (other : Zones) (symbols : Senv.T) (b : ProgramBehavior),
+        PageSize P → N % 16 = 0 → Elf.Started f (N + G + P) s → s.sp.toNat ≤ top → Aside N G s.sp other →
+        ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b →
+        ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+          Cut (Elf.linux P f N top s.sp other) symbols s
+            (fun u => Overflows f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  let ⟨G, free⟩ := units_margin h linked
+  ⟨G, free, fun _ le => units_starts h linked le, fun _ _ _ _ _ _ _ page al started above aside hb =>
+    linux_units_process h linked free page al started above aside hb⟩
+
+theorem linux_units_heap_program (h : transf_c_units_heap syms size ps check = .ok f) (linked : link_list ps = some p) :
+    ∃ G, unitsMargin syms ps = some G ∧ (∀ M ≤ 2 ^ 46, ∃ s, Elf.Started f M s) ∧
+      ∀ (P N top : Nat) (s : MState) (other : Zones) (symbols : Senv.T) (b : ProgramBehavior),
+        PageSize P → N % 16 = 0 → Elf.Started f (N + G + P) s → s.sp.toNat ≤ top → Aside N G s.sp other →
+        ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b →
+        ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+          Cut (Elf.linux P f N top s.sp other) symbols s
+            (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed (Elf.linux P f N top s.sp other) u) b b' :=
+  let ⟨G, free⟩ := units_heap_margin h linked
+  ⟨G, free, fun _ le => units_heap_starts h linked le, fun _ _ _ _ _ _ _ page al started above aside hb =>
+    linux_units_heap_process h linked free page al started above aside hb⟩
 
 /-- **At any time**, what the process has done is the beginning of what the
     program does, if the program has no undefined behavior: also for programs
