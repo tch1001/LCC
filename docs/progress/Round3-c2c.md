@@ -541,6 +541,17 @@ and leaves them moved alike). Three steps remain in this lane:
    old step 3 (the memory with the caller's integers, the world for the run, the cells after it) is
    proved in `call_rerun` and `Reruns.of_bytes` and does not change.
 
+**Open point for steps 2 and 3, found by reading typed 9ff3ce9 (not built): entries with an empty range.**
+The order proof describes what an operand touches by bytes (`Reads`, `Writes` at an offset) and derives
+"the log touches this slot only by the update" from that (`Ups.only`, `C2CObjectReach.lean:270`, used in
+`C2CObjectValue.lean` and in `call_rerun`). Typed's `After.updated` and `After.near` ask for `Free Z b lo hi`,
+which is stated with `Access.clash`, and `clash` compares only `lo < hi'` and `lo' < hi`. An entry
+`.bytes k b l l` with `lo < l < hi` (from `span` with size 0, if an object of size 0 can be accessed)
+clashes with the update of `lo … hi` and touches no byte. So the bytewise condition does not give `Free`
+unless such entries cannot occur or do not clash. Asked on the board (entry of 01:55): typed makes
+`clash` false for an empty range, or proves that logs of runs have none. Otherwise this lane has to
+carry `Free` through the descriptions (`Clean`, `Near`, the site), which is a larger change.
+
 **Blocker found by typed, confirmed here; removed by typed at 9ff3ce9 (01:23), not merged here.** Facts 2
 and 3 are false for bc2a7d8 as stated: a `long` whose eight bytes are fragments of one `Vlong` can be loaded, so `g++;` runs and logs an update, but
 `bump` sees no integer bytes there. Restricting the facts to ranges that hold bytes is not enough:
