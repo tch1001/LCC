@@ -66,7 +66,7 @@ def preprocess (abi : Archi.AbiKind) (s : Pipeline.Session) (source output : Str
     (cfg := { verbose := s.flags.option_v, responseFileStyle := style })
   if status ≠ 0 then
     if output ≠ "-" then Driveraux.safe_remove ⟨output⟩
-    throw (.userError s!"preprocessing of {source} failed")
+    Driveraux.command_error "preprocessor" status
 
 def options (abi : Archi.AbiKind) (s : Pipeline.Session) : AArch64.Pipeline.Options :=
   { abi, flags := s.flags, diagnostics := s.state.common.diagnostics, argv := s.argv }

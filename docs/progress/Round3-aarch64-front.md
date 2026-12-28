@@ -137,6 +137,7 @@ previous section, with the options and heuristics of the driver
 | `AnyStack.lean` (lane aarch64-back), `translateAny_every`, `translateAny_linux`, `translateHeapAny_linux` | the two rows without a bound for every size of the stack at once, and with the rights to memory that Linux gives page by page |
 | `Signal.lean`, `translateAny_signal`, `translateHeapAny_signal` | the same with the way in which the process stops early: at an instruction that accesses memory without the right (`¬ Allowed`), for which Linux sends a signal; never at a system call with a buffer that the process may not use, where the kernel would return an error that the model does not describe. By `Rights.overflows_access` and `Rights.exhausted_access` of lane aarch64-back. `LinuxSignal.linux`: it implies the row above |
 | `LinuxText.lean`, `translateAny_process`, `translateHeapAny_process` | the strongest form (`OnLinux`): the process has the rights `Elf.linux`, that is the pages of the file, the stack, and whatever else the kernel maps (the vDSO and its data) as long as it is not at address 0 and not in the margin just below the stack (`Aside`, of lane aarch64-back). The premise `Elf.startable`, a check of the file, is gone: Linux can start each file that `translateAny` writes with any stack of at most `2 ^ 46` bytes (`translateAny_startable`, from the writer's `checkPages` and `checkRoom`). Left as premises: the text returns `r` with events `t`, the page size is 4, 16 or 64 KiB, `N` is a multiple of 16, and `N + G + P ≤ 2 ^ 46` |
+| `LinuxText.lean`, `translateExecutable_process`, `translateHeapExecutable_process` | the same step for texts with a static bound for the stack (`RunsOnLinux`, `RunsHeapOnLinux`): each process that Linux starts from the file, with the rights `Elf.linux` for any other memory at all, has exactly one behavior, to write the bytes of the text and to exit with its status; with `malloc`, or the beginning of it up to a call that finds no room, where a store at address 0 ends the process (then nothing else may be writable at address 0). Premises: the text returns `r` with events `t`, the page size, and `N + P ≤ 2 ^ 46`. From `translateExecutable_correct`, `pages_rights` and the writer's two checks |
 
 So each accepted text has a theorem from its characters to the process. In the
 semantics of the text `malloc` always succeeds, as in CompCert. That it does
@@ -288,6 +289,35 @@ have the fixes, as listed edits; the x86-64 sources still have the defects:
   variables from 1. With `-fstruct-passing` a new `_res` can be taken for a
   global variable `_res`, which gives wrong code.
 
+The comparison on GCC's torture programs (2026-12-29) showed five more
+differences. All are in the shared front end and the same in `lcc` for
+x86-64 against `ccomp` for x86-64. None changes the code: the assembly is
+identical for all 839 programs that both accept. They are on the board for the
+integration lane, and not changed here.
+
+* A source file with a byte that is not UTF-8 is refused (`Tried to read from
+  handle containing non UTF-8 data`). Upstream warns (`-Winvalid-utf8`) and
+  compiles. `char t[] = "\377";` with the byte itself in place of the escape.
+  This is the one program that upstream accepts and LCC does not.
+* A variable or a type name declared with an unknown attribute gives the
+  warning `unknown attribute ... ignored` again at each use. Upstream warns at
+  the declaration only. `int b __attribute__((foo)); int main(void) { return
+  b; }` has one warning there and two here. In 13 of the 16 accepted programs
+  with other messages.
+* A function type without a prototype is not taken as compatible with one
+  that has a prototype: `void g(void); void (*f)() = g;` gives `incompatible
+  conversion` here and no warning upstream, and `f == g` gives `comparison of
+  distinct pointer types`. In the other 3 of the 16.
+* After `illegal use of reserved keyword` LCC prints `Fatal error; compilation
+  aborted.`, upstream does not; and upstream goes on after `size of array is
+  too large` and reports `sizeof(...) overflows` for each use, where LCC stops
+  with the one error. Programs that both refuse.
+* The texts for syntax errors are those of the pre-parser's automaton
+  (`unexpected LBRACE, expected SEMICOLON`), not the explanations that
+  CompCert writes by hand for Menhir (`Up to this point, a list of
+  declarators has been recognized ...`). The first line, with the position,
+  is the same. 195 of the 225 refused programs with other messages.
+
 `Val.sign_ext` and `zero_ext` with a width of 0 or less give 0 in LCC. So they
 do in CompCert 3.17: `Zsign_ext` in `lib/Zbits.v` ends in
 `if Z.odd x && zlt 0 n then -1 else 0`. An earlier version of this note said
@@ -382,7 +412,9 @@ All of them compile C or RTL programs and run or compare the results.
   `lcc-aarch64` against upstream `ccomp` built for AArch64, byte for byte, with
   the same command line from the C file, on tests/c, tests/aarch64-upstream/c
   and CompCert's own test directory (c, compression, raytracer, regression,
-  spass).
+  spass), or on the files given. A program that both accept is compared in
+  its assembly also when the warnings differ (class `WARNINGS`, since
+  2026-12-29); `MESSAGES` are programs that both refuse with other texts.
 * `tests/aarch64-callconv.py DIR FIRST LAST` writes C files for the calling
   conventions: functions with up to 14 parameters of random scalar types and
   small structures, their calls, calls of external functions and of variadic
@@ -446,6 +478,7 @@ The other rows are the first agent's:
 | calling conventions, 300 generated files (2400 functions, 7200 calls) | all identical | all identical |
 | instruction selection, 300 generated files (12000 functions, 3500 calls of the 25 builtin functions with a semantics) | assembly identical, also with `-O0`, `-Os`, `-Obranchless` and 4 other sets of options; all 15 files of the intermediate programs identical | assembly and intermediate programs identical |
 | intermediate programs, the same 301 files | RTL, LTL, Mach: all files of the 297 accepted programs identical. Front end: 209 programs agree up to line breaks, 85 also differ by the two known defects of the shared printers (81 names of structures, 7 cases of a `switch`), 3 by upstream's single-precision initializers, none otherwise | the same numbers |
+| GCC's `gcc.c-torture/execute`, 1679 files (GCC at 9bf2a58, January 2026), run on 2026-12-29 | 839 accepted by both: assembly identical for all. 839 rejected by both, 225 of them with other messages. 1 accepted by upstream only (a byte that is not UTF-8) | 838 accepted by both: 837 identical, 1 corrected prologue. 840 rejected by both, 225 with other messages. The same 1 |
 | Csmith, 440 programs for Linux, 400 for macOS | all identical | 93 identical, 307 with the corrected prologue |
 | Csmith, intermediate programs, seeds 1 to 200 (`DUMPS=1`) | all 15 files of each program identical | the same |
 | emulator, 91 programs | all agree with a reference | all agree with a reference |
@@ -507,11 +540,11 @@ Commands (Lean ones through `lean-job`):
 
 ## Coverage of tests/c
 
-Output of `tests/aarch64-front-coverage.sh` on 2026-12-24 (about 8 minutes;
-first on the tip 1ab34b9, and again with the same numbers on 6ac496a, after
-the merges of lanes aarch64-back 35744fa and elab 8bad480). The emulator is
-Unicorn as a Python module, with clang and lld as assembler and linker;
-nothing was installed for it.
+Output of `tests/aarch64-front-coverage.sh` (6 to 8 minutes). Run on
+2026-12-24 on the tips 1ab34b9 and 6ac496a, and on 2026-12-29 on 4a8a4d8,
+after the merges of lanes elab 9e3e24d, c2c 0cedd75 and aarch64-back 48b7eca:
+the same numbers each time. The emulator is Unicorn as a Python module, with
+clang and lld as assembler and linker; nothing was installed for it.
 
 | 84 programs | Linux | macOS |
 |---|---|---|
@@ -536,6 +569,11 @@ text (61 with the exact conclusion, 10 with the two weaker ones); none is
 accepted only with a run; 13 are refused, by the constructs in the table of
 limits above. Of the 71 files, 67 do in the emulator what gcc's build does, 2
 what CompCert's does where gcc refuses the program, and 2 convert numbers out
-of range, which C leaves undefined, and are not compared. The rows for macOS
+of range, which C leaves undefined, and are not compared. The theorems of
+the 71, in their form for the process that Linux makes
+(`Integration/LinuxText.lean`): `translateExecutable_process` for the 61,
+`translateAny_process` for the 8, `translateHeapAny_process` for the 2. The
+script decides acceptance by running the compilers of these theorems
+(`translateExecutable`, `translateAny`, `translateHeapAny`). The rows for macOS
 that are empty have no counterpart: the process theorems are for Linux, and
 `tests/aarch64-source.sh` covers Apple's ABI up to expanded assembly.
