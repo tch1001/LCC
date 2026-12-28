@@ -49,6 +49,11 @@ while IFS= read -r -d '' path; do
     LCCMain.lean|ClightgenMain.lean)
       sources+=("$path")
       ;;
+    AArch64Main.lean|ARMMain.lean)
+      # The roots of lcc-aarch64 and lcc-arm. They are scanned like the other
+      # sources and their executables are built below.
+      sources+=("$path")
+      ;;
     tests/integration/Axioms.lean) ;;
     tests/*.lean) tests+=("$path") ;;
     tools/*.lean) tests+=("$path"); sources+=("$path") ;;
@@ -57,7 +62,8 @@ while IFS= read -r -d '' path; do
 done < "$work/files"
 (( ${#modules[@]} > 0 && ${#tests[@]} > 0 ))
 printf 'Explicitly building %s changed library modules\n' "${#modules[@]}"
-lake build "${modules[@]}" "${entry[@]}" "${export_entry[@]}" LCC LCCMain ClightgenMain lcc clightgen
+lake build "${modules[@]}" "${entry[@]}" "${export_entry[@]}" LCC LCCMain ClightgenMain lcc clightgen \
+  lcc-aarch64 lcc-arm
 bash tools/check-proof-boundary.sh --extra-sources "${sources[@]}"
 TMPDIR="$PWD/$work" bash tests/proof-boundary-selftest.sh
 LCC_AUDIT_MODULES="LCC.Cparser.Parser ${modules[*]}" \

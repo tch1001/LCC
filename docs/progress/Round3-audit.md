@@ -335,7 +335,7 @@ library; the file contains `bl main` and the system call that ends the process.
 | --- | --- | --- |
 | `[ABI]` | Linux or macOS conventions; the file is for Linux | data only |
 | `compileExecutable … = some …` | a computation: the checks of entry 1 on the text, the evaluation of the text, the compiler of entry 3, the loader, the ELF writer, and a parse of the finished file | yes, by running `aarch64-source` |
-| `how = .assumed → FitsStack …` | the stack premise of entry 3 | empty for `how = .bound` (a static bound) and `how = .run steps` (a run of the Mach program); `tests/Round3Audit.lean` has the closed form `LCC.Audit.AArch64.executable` with no premise but the computation |
+| `how = .assumed → FitsStack …` | the stack premise of entry 3 | empty for `how = .bound` (a static bound) and `how = .run steps` (a run of the program before the stack is laid out); `tests/Round3Audit.lean` has the closed form `LCC.Audit.AArch64.executable` with no premise but the computation |
 | `Elf.Started f N s` (inside `Runs`) | what the kernel has done when the process starts: the segments of the file are in memory, the program counter is the entry point, the stack pointer is a multiple of 16 with `N` bytes above every segment | `Runs.starts` is part of the conclusion (`Elf.started_exists`, `SourceExecutable.lean:49`); on the real files below `Elf.startable` evaluates to true |
 | `Returns …`, `outcome r t = some (bytes, status)` (the forms without a run) | as entry 1; the events must be calls of `putchar` and at most one final `exit` | yes, by `observe` |
 
