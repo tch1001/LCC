@@ -4,7 +4,9 @@ Branch `round3/aarch64-back`. New modules in `LCC/AArch64`, on top of the lane `
 
 A second agent took the lane over on 24 December 2026. `lake build LCC` at the takeover: 3050 jobs, no error; the same number now.
 Its work is in the sections `The model against other tools`, `What the theorems assume of Linux`, `Premises of the process
-theorems`, `Upstream findings`, three rows of the test table, and the table at the end.
+theorems`, `Upstream findings`, five rows of the test table, and the table at the end; in Lean, the theorems `linux_*_signal`,
+`linux_*process*` and `*_starts`, and the interpreter of the model in `tests/AArch64Process.lean`. The session of 29 December
+2026 (two hours) added the comparison of the model with Linux at the exact size of the stack.
 
 The verified AArch64 range now ends at a Linux process: C (or, with the front end of `aarch64-front`,
 the raw source text), CompCert's passes, expansion of all pseudo-instructions, branch relaxation,
@@ -172,6 +174,12 @@ with CompCert's passes from C:
   theorems for any time. `Elf.starts`: a first state as `Elf.Started` describes it exists for each written file and each stack of at most
   `2 ^ 46` bytes (`executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts`); for this the writer now checks that the
   segments end below `2 ^ 46` (`Elf.checkRoom`), which changed none of the test files. So these theorems are not empty.
+  `executable_margin`, `heap_margin`, `units_margin`, `units_heap_margin`: each program that is compiled has a margin, since Stacking
+  gives no function a negative frame (`stacked_size`). **`linux_program` and `linux_heap_program`** put all of it into one statement
+  whose only premise is that the compiler wrote the file `f` for the C program `p`: there is a margin `G`; Linux can start `f` with any
+  stack of at most `2 ^ 46` bytes; and each process that it starts, with pages of 4, 16 or 64 KiB, `N` bytes of stack and `G` bytes and a
+  page free below them, does what `p` does, with fewer undefined behaviors, or the beginning of that up to an instruction that needs
+  one of the `G` bytes (or, with a heap, up to the store at address 0 in `malloc`).
 - `Integration/AnyStack.lean`: the file does not depend on the number of bytes of stack that the compiler was told (`translateAny_stack`),
   so the theorems hold for the stack that a process happens to have. `translateAny_linux` and `translateHeapAny_linux` put this together:
   if the text writes `bytes` and exits with `status`, each process that Linux makes from the file, with its pages and any
@@ -236,6 +244,8 @@ single encodings with LLVM's.
 | `tests/aarch64-forms.py WORK 300 7 3`: each form of `Machine.Inst` against GNU as and ld, LLVM mc and lld, three disassemblers and Unicorn (see `The model against other tools`) | 226,200 instructions of 754 forms: 165,338 words equal those of both assemblers, 0 differ; 450,737 executions equal Unicorn's, 0 differ; 0 problems |
 | `STACKS=16384 tests/aarch64-linux.py .lake/aarch64-elf NAME=...`: the 91 files of the first row on Linux 5.15, 6.8 and 6.17 (pages of 4 KiB) and 6.8 with pages of 64 KiB, in `qemu-system-aarch64`, each with three stack limits | 1,092 runs: 1,066 with the output and status of the first row, 25 with the beginning of the output and SIGSEGV (16 KiB of stack, or `heapfull`), 1 that the kernel cannot start (16 KiB of stack and pages of 64 KiB), 0 with a problem; the first state and the system calls are as assumed in all 1,091 processes |
 | `tests/aarch64-coverage.sh`: classes of the 84 programs of `tests/c` (table at the end) | 71 from the raw text, 9 more from CompCert C, 4 refused |
+| `LIMIT=20000000 tests/aarch64-process.py .lake/aarch64-elf NAME=...`: the 91 files of the first row in the Lean model of the process theorems itself (`tests/AArch64Process.lean`), with the stack that the compiler computed | 172,103,617 steps of the model: 84 programs write the same bytes and end with the same status as in the first row, 6 write the beginning up to the limit of steps, 1 (`heapfull`) faults at the same point, 0 differ |
+| `MODEL=1 STACKS=16384 tests/aarch64-linux.py ...`: the runs with a stack limit of 16 KiB on the four kernels, each again in the Lean model with the number of bytes of stack that the kernel gave this process | 363 runs (the 364th is the one that the kernel with pages of 64 KiB cannot start): 306 write the same bytes and end with the same status, 17 write the same bytes and then fault where Linux sent SIGSEGV, 40 write the beginning and reach the limit of 3 million steps, 0 differ |
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
 | `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
 | the same with 20,000 conversions, `FMAX` and `FMIN` | 11,444 agree, none differ, 8,556 are not instructions of the subset |
@@ -330,6 +340,35 @@ the flags N, Z, C and V and the registers X1 to X30 are as before it, and the pr
 tracer cannot see X7 at a system call, so X7 was not compared. One bit of PSTATE outside the flags changes (bit 12, a setting against
 speculation); the model does not have it and no instruction of the subset reads it.
 
+### The model itself on whole programs
+
+Until 24 December the model of the theorems ran single instructions (`tests/aarch64-forms.py`) and code without system calls
+(`tests/aarch64-load.sh`). Whole programs ran in Unicorn and on Linux, which says nothing about the model if the model and Unicorn
+differ where no single-instruction test looks. `tests/AArch64Process.lean` is an interpreter of the model:
+`aarch64-process FILE.elf STACK` starts the file as `Elf.Started` says and takes one step of `Machine.ProcessStep` after the other,
+with the rights `Elf.zones f STACK sp` and a kernel that writes every byte. Proved in that file, with the three axioms: its check of
+the rights is `Allowed` (`allowed_iff`), and each step that it takes is an instruction of `Machine.advance`, or the `write`, `read`
+or `exit_group` of `Machine.Kernel` (`next_instruction`, `next_write`, `next_read`, `next_exit`). Not proved: the loop around the
+steps and its table of the bytes in memory. So its results are tests of the model, not theorems. It takes 10 to 25 microseconds
+for a step.
+
+- `tests/aarch64-process.py`: the 91 files, each with the stack that the compiler computed, at most 20 million steps each.
+  172,103,617 steps: 84 programs write the same bytes and end with the same status as in Unicorn (and so as on Linux), 6 write
+  the beginning of the same and reach the limit, `heapfull` faults at the same point, 0 differ.
+- `MODEL=1 tests/aarch64-linux.py`: the model against Linux where the stack is too small. The kernel lets a stack grow until it
+  has the size of the limit, and it keeps what it mapped at the start if that is more (with pages of 64 KiB a limit of 16 KiB
+  gives one page). So a process has `N = SP - lowest` bytes of stack, where `lowest` is the end of `[stack]` less the limit, or
+  the start of `[stack]` in the first state if that is lower. The model runs the file with this `N`. It has to write exactly the
+  bytes that the process wrote on Linux, not only their beginning, and to end in the same way.
+  363 runs on the four kernels (16 KiB of stack limit): 306 write the same bytes and end with the same status; 17 write the same
+  bytes and then fault where Linux sent SIGSEGV (`60_recursion`, `frames`, `recursion` and `heapfull` on each kernel, and
+  `58_switch` with pages of 64 KiB, where `N` happened to be smaller); 40 write the beginning of the same and reach the limit of 3
+  million steps (none of them ended early on Linux); 0 differ. A first version of the test took `lowest` as the end less the limit
+  on every kernel and so gave the model a negative `N` with pages of 64 KiB; that was an error of the test.
+
+This is the test of assumption 2 below with its exact number, and of the second case of `linux_process`: the process with too
+little stack stops at the instruction and after the bytes that the model says.
+
 ## What the theorems assume of Linux
 
 `Elf.Started`, `Elf.pages`, `Rights`, `Kernel` and `running` are a model of the kernel and the processor. They are assumptions; the
@@ -340,11 +379,14 @@ last section tested them, it did not prove them. In plain words:
    segments, nor about any register except SP.
 2. **The stack.** SP is a multiple of 16 at the start. Below SP the process has `N` bytes that it may read and write, for some `N`
    (the theorems for any stack hold for every such `N`; the others need the `N` that the compiler computed). All segments lie
-   below that.
+   below that. On Linux `N` is the distance from SP to the end of the stack mapping less the stack limit (`ulimit -s`), which
+   the test above confirmed to the byte. A state like this exists in the model for every file of the compiler (`Elf.starts`).
 3. **Rights.** Each page of 4, 16 or 64 KiB that contains a byte of a segment has the rights of that segment: read and execute
    for code, read for constants, read and write for data. The process may have more memory (the kernel's own pages, its arguments
    above SP), with two exceptions: nothing may be readable or writable in the `G` bytes below the stack, where `G` is the margin of
-   the program (twice its largest frame, and 64 KiB), and address 0 may not be written. Linux keeps a gap of 256 pages below a
+   the program (twice its largest frame, and 64 KiB), and address 0 may not be written (`Aside` in `linux_process`). `G` is a
+   number that the compiler computes and prints (`margin`), not an assumption about the program, and every compiled program has
+   one (`executable_margin`). Linux keeps a gap of 256 pages below a
    stack and refuses to grow the stack into it, so with pages of 4 KiB the kernel itself guarantees this for margins up to 1 MiB,
    that is for frames up to about 490 KB. For larger frames it holds only because the usual layout has nothing near the stack.
 4. **Faults.** An instruction that uses memory without the right, or a word that is no instruction, ends the process at once.
@@ -385,10 +427,13 @@ are not trusted.
 | `Executable.pages_rights`, `Rights.union` (`LinuxPages.lean`) | | the rights that Linux gives page by page are those that the theorems above want | one more page is free below the stack |
 | `Executable.linux_process`, `linux_units_process`, `linux_heap_process`, `linux_units_heap_process`, and `linux_process_run`, `linux_heap_process_run` for any time (`LinuxPages.lean`) | CompCert C, one or several units, with or without `malloc` | the second and third row for a process with pages of 4, 16 or 64 KiB, a stack of any `N` bytes (a multiple of 16) and the other mappings of the kernel | none. The model of Linux appears as: the first state is `Elf.Started` with `N + G` bytes and one page between the file and SP, and the other mappings are `Aside` |
 | `Elf.starts`, `Executable.executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts` (`LinuxPages.lean`) | | such a first state exists, for each file that the compiler writes and each stack of at most `2 ^ 46` bytes | none |
+| `Executable.executable_margin`, `heap_margin`, `units_margin`, `units_heap_margin` (`LinuxPages.lean`) | | the margin `G` of the rows above exists for each program that is compiled | none |
+| **`Executable.linux_program`, `linux_heap_program`**, and `linux_units_program`, `linux_units_heap_program` (`LinuxPages.lean`) | CompCert C, with or without `malloc`, one or several units | the three rows above in one statement | the compiler wrote the file (and for several units: they link in the sense of CompCert); nothing else |
 | `Source.translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` (lane `aarch64-front`, `Integration/`) | the raw text | the process writes the bytes of the text and ends with its status; for any stack: or the first of these bytes and then the early end above | the text has an execution that writes these bytes and ends, and the kernel writes every byte |
 
-`linux_process` is the theorem to quote for a C program: it has an explicit "or the stack overflows" outcome, and no premise that a
-reader would have to check on the file or on the program.
+`linux_program` is the theorem to quote for a C program: it has an explicit "or the stack overflows" outcome, and no premise that a
+reader would have to check on the file or on the program. What is left in its statement is the model of Linux: `Elf.Started`,
+`Elf.linux` with `Aside`, `running` and `Kernel`, which the section before this one lists in plain words.
 
 Removed or absent: there is no premise about external functions. A file exists only if every external function of the program is
 `putchar`, `getchar`, `exit`, `malloc` or `free`, whose code is part of the file and of the proof; other programs are refused with
