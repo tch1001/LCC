@@ -253,6 +253,12 @@ refused with the message that there are no machine words. It prints the axioms o
 `settle_settled`, `Elf.started_exists`, `Elf.started_room` and the two
 `hosted_startable` (`propext`, `Classical.choice`, `Quot.sound`, or fewer).
 
+The driver now adds the reason to its message when `-static` is refused and
+the bytes of `-stack` are not a multiple of 8 below 2^32 (before, the message
+spoke only of the calling convention). Tried by hand with 4096, 4094 and 2^32
+bytes, for one file and for two; what is accepted is the same, also the
+unverified text of `-stack 4094 -fallback` without `-static`.
+
 `tests/arm-static.py`, 90 programs on four targets, 360 runs with the final
 driver of 29 December:
 
@@ -302,7 +308,18 @@ and the words of the new builtins are those of `Pldr` and `Pstr`.
    `Machine/HostedExecutable.lean`, where definitions and theorems are
    together. The fix is to split the definitions that the driver runs
    (`lower`, the routines, `build`, `loadHosted`, `Elf.write`,
-   `hostedExecutable`) from their proofs in about twenty modules. Not done.
+   `hostedExecutable`) from their proofs. Not done. Counted on the imports
+   of 29 December: the closure of `ARMMain.lean` has 388 modules of this
+   repository with the driver, and 47 of them reach Mathlib: the driver, 26
+   of `LCC/Flocq/Reals` and `LCC/Lib`, and 20 of `LCC/ARM/Machine`. Of these 20, the four named above
+   import the libraries about real numbers themselves. The other 16 get them
+   through `Division` (which imports `Quotient`) and `Runtime` (which imports
+   `ToInteger`): `Division`, `Jumps`, `Volatile`, `Program`, `Compiler`,
+   `Process`, `Runtime`, `Loader`, `Kernel`, `Hosted`, `HostedLoader`,
+   `Image`, `Elf`, `Executable`, `Units`, `HostedExecutable`. So the first
+   cut is in `Division` and `Runtime`: the words of the routines in modules
+   without the proofs that they compute the quotient and the conversions.
+   Nothing below `Machine` reaches Mathlib.
 4. Thumb words and the front end: the two plans above.
 
 ## 2026-12-24, evening: executables that write and read
