@@ -28,7 +28,7 @@ CLASSES = [
     ("covered as another program", "the same theorems about the program with its volatile global variables as memory"),
     ("accepted, nothing promised", "the C program goes wrong, as CompCert C sees it"),
     ("refused: variadic definition", "a function with `...` in its definition"),
-    ("refused: no machine words", "a 64-bit volatile access or a builtin function without machine words"),
+    ("refused: no machine words", "a builtin function without machine words"),
     ("refused: needs a function", "a library function that is not `putchar` or `getchar` and has no C code here"),
     ("refused: other", ""),
     ("FAIL", "wrong output or status"),

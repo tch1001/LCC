@@ -23,9 +23,9 @@ layer below the one before it.
 | what the driver is asked for | what it calls | theorem about the result |
 |---|---|---|
 | `lcc-arm FILE.i` (assembly text) | `Pipeline.run` | `ExpandedC.compile_backward` (`LCC/ARM/ExpandedC.lean`, line 60), or `build_backward` (line 70) with `-stack N`: from CompCert C to expanded assembly. The text that is printed, and the assembler and linker that read it, are outside. With `-fallback` and a warning the expansion is not verified either. |
-| `lcc-arm -static -stack N FILE.i -o F` | `Pipeline.hostedExecutable o N true` | `Pipeline.hosted_correct` (`LCC/ARM/Machine/HostedExecutable.lean`, line 141) and `hosted_safe` (line 163): from CompCert C to the process that Linux starts from `F`. |
-| `lcc-arm -static FILE.i -o F` without `-stack` | `Pipeline.hostedExecutable o 0x100000 false`, with a warning | `Pipeline.hosted_runnable` (line 151). Its premise `Runnable`, that 1 MiB of stack is enough, is not checked. |
-| `lcc-arm -static -stack N A.i B.i ... -o F` | `Pipeline.Units.hostedExecutable` | `Pipeline.Units.hosted_correct` (line 272) and `hosted_safe` (line 295), about the CompCert C program that the files link to. |
+| `lcc-arm -static -stack N FILE.i -o F` | `Pipeline.hostedExecutable o N true` | `Pipeline.hosted_correct` (`LCC/ARM/Machine/HostedExecutable.lean`, line 169) and `hosted_safe` (line 191): from CompCert C to the process that Linux starts from `F`. |
+| `lcc-arm -static FILE.i -o F` without `-stack` | `Pipeline.hostedExecutable o 0x100000 false`, with a warning | `Pipeline.hosted_runnable` (line 179). Its premise `Runnable`, that 1 MiB of stack is enough, is not checked. |
+| `lcc-arm -static -stack N A.i B.i ... -o F` | `Pipeline.Units.hostedExecutable` | `Pipeline.Units.hosted_correct` (line 326) and `hosted_safe` (line 349), about the CompCert C program that the files link to. |
 | any of the three `-static` rows, with the warning about volatile variables | the same function on `s.settled` | the same theorem about another program: see "Volatile variables of a process" below. |
 
 `Pipeline.executable_correct` (`Machine/Executable.lean`, line 48) and
@@ -36,13 +36,22 @@ files without `putchar` and `getchar`. They are still proved, but since
 `Pipeline.image_correct` (`Machine/Image.lean`, line 121) is about code at an
 address without a kernel; no mode of the driver uses it.
 
-The premise `Elf.Started` of all process theorems can be met:
-`Elf.started_exists` (`Machine/Elf.lean`, line 305, written by the integration
-lane and moved here) gives a first state for every file with
-`Elf.startable f N = true`, a computed check that the segments are apart and
-end at least `N` bytes below 2 GiB. `tests/ARMHosted.lean` checks it on a
-compiled file. It is not proved for every file that `hostedExecutable`
-returns.
+The premise `Elf.Started` of the theorems about files can be met for every
+file that `-static` writes. `Pipeline.hosted_startable`
+(`HostedExecutable.lean`, line 153, and line 320 for several files): if `hostedExecutable o size check s = .ok f`, there
+is a state `start` with `Elf.Started f size start`. It is a checked
+validation: `hostedExecutable` returns the file of `hostedFile` only if
+`Elf.startable f size` holds (`Machine/Elf.lean`, line 274), a computed check
+that the segments are apart and end at least `size` bytes below the highest
+aligned address, and `Elf.started_exists` (line 306, written by the
+integration lane, moved here and stated with this bound) builds the state.
+The bound is not an extra restriction: `Elf.started_room` (`Elf.lean`,
+line 320) shows that every file with a `Started` state satisfies it, so a
+file that the new check refuses for its stack had a theorem that said
+nothing. That the segments are apart is more than a start state needs (equal
+bytes could overlap); the writer puts the data after the text, and this is
+checked for each file, not proved for the writer. The 360 runs of
+`tests/arm-static.py` are accepted as before.
 
 ### Volatile accesses to memory
 
@@ -92,12 +101,12 @@ refuses a program that accesses such a variable ("the program has a volatile
 global variable, and the machine has only memory"), and there is no theorem
 about it.
 
-`Pipeline.settle` (`Machine/HostedExecutable.lean`, line 182) is the program
+`Pipeline.settle` (`Machine/HostedExecutable.lean`, line 210) is the program
 with the volatile flag cleared on every global variable. The types of the
 accesses keep their qualifier, so the compiler still makes `EF_vload` and
 `EF_vstore`, and in the semantics of the settled program these are loads and
-stores. Proved about it: `settle_same` (line 193, a program without volatile
-variables is unchanged) and `settle_settled` (line 210, the result has none).
+stores. Proved about it: `settle_same` (line 221, a program without volatile
+variables is unchanged) and `settle_settled` (line 238, the result has none).
 
 When `hostedExecutable` refuses a unit that has volatile global variables,
 `lcc-arm -static` compiles the settled unit and warns:
@@ -218,14 +227,57 @@ brief were not done (Thumb words are open).
     lake build LCC lcc-arm                       # passes, 4682 jobs
     lake env lean tests/ARMMachine.lean          # passes
     lake env lean tests/ARMHosted.lean           # passes
+    lake env lean tests/ARM.lean                 # and ARMC, ARMCminor, ARMEmit, ARMExpanded, ARMLtl, ARMRtl, ARMStacking: pass
+    COMPCERT_ROOT=... python3 tests/arm-static.py -target armv7a-eabihf,armv7a-eabi,armv6-eabi,armv7r-eabihf \
+        tests/c/*.c tests/arm/{units,division.c,longlong.c,conversions.c} tests/arm-static/{rot13.c,sum.c}
+    COMPCERT_ROOT=... python3 tests/arm-coverage.py -target armv7a-eabihf,armv7a-eabi,armv6-eabi,armv7r-eabihf
 
 `tests/ARMHosted.lean` has new guards on four configurations: a function with
 volatile objects of seven types runs in Lean with the right output and
-status; a program that uses a volatile global variable is refused, and its
+status; so does one with volatile `long long` objects, also through a
+pointer; a program that uses a volatile global variable is refused, and its
 settled form runs with the right output; a volatile variable that is not used
 is no obstacle; a compiled file is `startable`. It prints the axioms of
-`volatile_step`, `calm_ok`, `settle_same`, `settle_settled` and
-`Elf.started_exists` (`propext`, `Classical.choice`, `Quot.sound`, or fewer).
+`volatile_step`, `long_load`, `long_store`, `calm_ok`, `settle_same`,
+`settle_settled`, `Elf.started_exists`, `Elf.started_room` and the two
+`hosted_startable` (`propext`, `Classical.choice`, `Quot.sound`, or fewer).
+
+`tests/arm-static.py`, 90 programs on four targets, 360 runs with the final
+driver of 29 December:
+
+| result | runs |
+|---|---|
+| pass | 288 |
+| pass, stack assumed (`hosted_runnable`) | 12 |
+| pass, with `tests/arm-static/libc.c` as one more file | 12 |
+| pass, volatile global variables as memory | 12 |
+| undefined (`15_printf`) | 4 |
+| refused: variadic definition | 20 |
+| refused: builtin without machine words (`clz`, `ctz`, barrier) | 8 |
+| refused: needs `exit` | 4 |
+| fail | 0 |
+
+The differential tests of the words and of the instruction semantics
+(`tests/arm-words.py`, `tests/arm-semantics.py`) were not run again on
+29 December: the step function and the instruction semantics did not change,
+and the words of the new builtins are those of `Pldr` and `Pstr`.
+
+### Next
+
+1. Meaning and machine words for `__builtin_clz`, `ctz`, their 64-bit forms
+   and the barriers (67_builtin_ops, 82_builtin_boundaries). CompCert gives
+   these builtins no meaning, so the C side needs one first (`Upper.hosted`),
+   then runs of up to 13 words with branches.
+2. `exit` as a third request to the kernel (37_binarytrees).
+3. The closure of `lcc-arm` imports Mathlib (found by the integration lane):
+   `Machine/Conversions.lean`, `ToInteger.lean`, `Quotient.lean` and
+   `Truncation.lean` import `LCC/Flocq/Reals` and `LCC/Lib/Floats_reals` for
+   the proofs about the conversion routines, and the driver imports
+   `Machine/HostedExecutable.lean`, where definitions and theorems are
+   together. The fix is to split the definitions that the driver runs
+   (`lower`, the routines, `build`, `loadHosted`, `Elf.write`,
+   `hostedExecutable`) from their proofs in about twenty modules. Not done.
+4. Thumb words and the front end: the two plans above.
 
 ## 2026-12-24, evening: executables that write and read
 
@@ -239,7 +291,7 @@ files; everything else that it refused before it still refuses.
 
 The theorems, all in `LCC/ARM/Machine/HostedExecutable.lean`:
 
-* `Pipeline.hosted_correct` (line 141). If
+* `Pipeline.hosted_correct` (line 169). If
   `hostedExecutable o size true s = .ok f` and the kernel starts `f` as
   `Elf.Started f size start` says, then
   `BackwardSimulation (A32.status (semantics s.whole)) (conversing o f size s start)`:
@@ -247,11 +299,11 @@ The theorems, all in `LCC/ARM/Machine/HostedExecutable.lean`:
   with the same calls of `putchar` and `getchar` in the same order and the low
   byte of the result of `main` as exit status, or continues one in which C goes
   wrong.
-* `Pipeline.hosted_safe` (line 163): for a program that never goes wrong, the
+* `Pipeline.hosted_safe` (line 191): for a program that never goes wrong, the
   process has only behaviours of the program.
-* `Pipeline.hosted_runnable` (line 151): the form without a check of the stack.
+* `Pipeline.hosted_runnable` (line 179): the form without a check of the stack.
   Its premise `Runnable` says that `size` bytes of stack are enough.
-* `Pipeline.Units.hosted_correct` (line 272) and `hosted_safe` (line 295): the
+* `Pipeline.Units.hosted_correct` (line 326) and `hosted_safe` (line 349): the
   same for several C files that are compiled one by one. The process behaves
   as the CompCert C program that they link to.
 
@@ -1086,13 +1138,13 @@ and compares output and exit status with clang's or CompCert's executable):
 
 | 84 programs | armv7a-eabihf | armv7a-eabi | armv6-eabi | armv7r-eabihf | what it means |
 |---|---:|---:|---:|---:|---|
-| covered | 65 | 65 | 65 | 65 | `Pipeline.hosted_correct`: the stack is checked, no premise about the program |
+| covered | 66 | 66 | 66 | 66 | `Pipeline.hosted_correct`: the stack is checked, no premise about the program |
 | covered, two files | 3 | 3 | 3 | 3 | `Pipeline.Units.hosted_correct`: linked with `tests/arm-static/libc.c` |
 | covered, stack assumed | 3 | 3 | 3 | 3 | `Pipeline.hosted_runnable`: premise that 1 MiB of stack is enough |
 | covered as another program | 3 | 3 | 3 | 3 | the same theorems about the program with its volatile global variables as memory |
 | accepted, nothing promised | 1 | 1 | 1 | 1 | the C program goes wrong, as CompCert C sees it |
 | refused: variadic definition | 5 | 5 | 5 | 5 | a function with `...` in its definition |
-| refused: no machine words | 3 | 3 | 3 | 3 | a 64-bit volatile access or a builtin function without machine words |
+| refused: no machine words | 2 | 2 | 2 | 2 | a builtin function without machine words |
 | refused: needs a function | 1 | 1 | 1 | 1 | a library function that is not `putchar` or `getchar` and has no C code here |
 
 The same programs are in each class on the four targets. Stack assumed:
@@ -1100,17 +1152,16 @@ The same programs are in each class on the four targets. Stack assumed:
 63_bool_inline, 80_volatile_accesses. Nothing promised: 15_printf (a
 `long long` read as `long`). Variadic: 22_varargs, 51_miniprintf, 65_macros,
 75_varargs_promotions, 76_varargs_register_spill. No machine words:
-67_builtin_ops and 82_builtin_boundaries (`__builtin_clz`, `ctz`, a barrier),
-74_abi_scalar_returns (a volatile `long long`). Needs a function:
-37_binarytrees (`exit`).
+67_builtin_ops and 82_builtin_boundaries (`__builtin_clz`, `ctz`, a barrier).
+Needs a function: 37_binarytrees (`exit`).
 
-In terms of the brief's three classes: 71 programs are covered by the
+In terms of the brief's three classes: 72 programs are covered by the
 strongest theorem of the lane or its form for two files or with the stack
 premise (the theorem is from CompCert C to the process; the front end before
 CompCert C is not verified, so no program is covered from its text); 3 are
 covered only as the settled program; 1 is accepted with a theorem that says
-nothing, because the program goes wrong; 9 are refused. No program is
-accepted by `-static` without a theorem. The 9 refused programs still compile
+nothing, because the program goes wrong; 8 are refused. No program is
+accepted by `-static` without a theorem. The 8 refused programs still compile
 to assembly text with `lcc-arm` without `-static` (the variadic ones only
 with `-fallback`, whose expansion is not verified), where the theorem ends at
 expanded assembly and the run of `tests/arm-run.py` is a test; see the
