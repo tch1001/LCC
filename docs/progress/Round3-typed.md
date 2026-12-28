@@ -308,7 +308,8 @@ Commits on `round3/typed`: 45fd79e (semantics and the simulations), bc2a7d8
 update only where the variable has the bytes of an integer), 0df9bb2 and the
 commit after it, ebdb9c4 (`After.shiftedAll`, `After.reruns`, the check
 result of a stopped run in the test script, this note), and the commit with
-`ObjectEither.lean` (`After.either`). Root build: 2502 jobs, passed.
+`ObjectEither.lean`, 7a47fda and after (`After.either`, `After.either_end`,
+`calls_either`). Root build: 2502 jobs, passed.
 
 **0df9bb2 does not build at the root**: its new theorem had the name
 `After.moved`, which `ObjectMove.lean` of round 2 already has; the module
@@ -405,11 +406,16 @@ has two.
   for two calls that count in the same variable. `After.seen` (`:60`): what
   one run changes, seen from the other log, is only the integers that both
   update. `Mem.Near.symm` (`:21`), `apart_symm` (`:44`).
-  For calls: `calls_either` in `tests/ObjectCount.lean` is the theorem with
-  `callWith` for both operands (from `callWith_local`): two calls of
-  functions of a unit without nested blocks, with a local model of the
-  library, that make no new block and have no conflict, give the same two
-  values and logs in the other order.
+  `After.either_end` (`:119`) adds the memories at the end of the two
+  orders: they have the same contents at every byte with a permission
+  outside of the ranges that both logs update, and each such range in a
+  block that was there at the start has the same bytes.
+  For calls: `calls_either` (`tests/ObjectCount.lean:132`) is
+  `After.either_end` with `callWith` for both operands (from
+  `callWith_local`): two calls of functions of a unit without nested blocks,
+  with a local model of the library, that make no new block and have no
+  conflict, give the same two values and logs in the other order, and
+  memories with the same contents in that sense.
 
 Premises, in plain words:
 
@@ -433,9 +439,13 @@ Premises, in plain words:
 * `After.either`: both computations are local (calls are:
   `callWith_local`); the first run does not change `nextblock`, the second
   one neither; `apart X Y` for the logs of the run in the order of the
-  program. **Not in the conclusion:** that the memories at the end of the
-  two orders are equal (the theorem gives `Near` between the memories in
-  between), and operands that make new blocks, which is every call of a
+  program. `After.either_end`: the same. **Not in the conclusion:** that
+  the permissions at the end of the two orders are the same (an operand may
+  call `free`; the contents are compared at the bytes with a permission
+  after the order of the program), contents of a range that both update in
+  a block that was not there at the start (there is none without new
+  blocks, but the theorem asks for `valid_block m`), and operands that make
+  new blocks, which is every call of a
   function with parameters or local variables (`runFun` allocates one block
   for each; that a call of a function without them leaves `nextblock` as it
   is I read off `runFun` and did not prove, so it is a premise of
@@ -559,9 +569,9 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
   (`After.moved`, see the remark on 0df9bb2 at the top of this section).
   `lake build LCC` at the tip, with `After.shiftedAll` and `After.reruns`:
   2501 jobs, passed (01:54).
-* `lake build LCC` with `ObjectEither.lean`: 2502 jobs, passed (01:58).
-* `lake env lean tests/ObjectCount.lean` (01:58, at the tip): exit status
-  0; 32 `#print axioms` lines (with `calls_either`), all within `propext`, `Classical.choice`,
+* `lake build LCC` with `ObjectEither.lean`: 2502 jobs, passed (02:04).
+* `lake env lean tests/ObjectCount.lean` (02:04, at the tip): exit status
+  0; 33 `#print axioms` lines (with `After.either_end`, `calls_either`), all within `propext`, `Classical.choice`,
   `Quot.sound`; 4 guards for the memory with the fragments of a `long` (it
   loads as that `long` and is not `solid`; after a store with `Mint64` it
   is). 8 guards for units
@@ -596,11 +606,13 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
    `Mem.Counted.before`; `call_bumped`/`Reruns` from `After.reruns`). Then
    the integration lane can take this branch again. If c2c wants
    `After.reruns` in another form, change it here; it is 40 lines.
-2. `After.either` gives the values and logs of two operands in the other
-   order when neither makes a new block. Still to do in this lane: the
-   memories at the end are equal where there is a permission (from the two
-   `Near` facts of the theorem and clause 9), and new blocks (`Moves.swap`
-   of `ObjectMoves.lean` has equal memories for logs without updates).
+2. `After.either_end` gives the values, the logs and the contents of the
+   memory for two operands in the other order when neither makes a new
+   block. Still to do in this lane: the permissions at the end, a proof
+   that a call of a function without parameters and local objects makes no
+   new block (so that `calls_either` has no such premise for them), and
+   new blocks in general (`Moves.swap` of `ObjectMoves.lean` has equal
+   memories for expressions without calls and logs without updates).
 3. `return ++g;` and `g++` in a `for` clause are not updates. They could be
    when the value is not used; `f() + f()` with `return ++g;` stays without
    a value in any case.

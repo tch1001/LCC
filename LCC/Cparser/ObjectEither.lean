@@ -39,7 +39,7 @@ theorem Near.symm {F : Block → Int → Prop} {P : Block → Int → Int → In
 end LCC.Mem
 
 namespace LCC.Cparser.CSemantics.Objects
-open Mem (Near Holds Stored Counted valid_block)
+open Mem (Near Holds Stored Counted valid_block getN)
 
 theorem apart_symm {X Y : Log} (h : apart X Y) : apart Y X := by
   unfold apart at h ⊢
@@ -113,5 +113,63 @@ theorem After.either {α β : Type} {calm : Calm} {c : Mem → Option (Out α)} 
   have s' := After.seen hd k' hn₃ (apart_symm hp)
   obtain ⟨m₄, h', n₄⟩ := After.near hc h s' (fun _ _ hu => hu) (fun b lo hi e hP => (apart_free hp).1 hP.1)
   exact ⟨m₃, m₄, k', h', n₃, n₄⟩
+
+/-- The memories at the end of the two orders. Outside of the ranges that both logs update they
+    have the same contents at every byte with a permission; a range that both update, in a block
+    that was there at the start, has the same bytes. (Permissions are not compared here.) -/
+theorem After.either_end {α β : Type} {calm : Calm} {c : Mem → Option (Out α)} {d : Mem → Option (Out β)}
+    (hc : Local c calm) (hd : Local d calm) {m m₁ m₂ : Mem} {a : α} {b : β} {X Y : Log}
+    (h : c m = some (a, m₁, X)) (k : d m₁ = some (b, m₂, Y))
+    (hn : m₁.nextblock = m.nextblock) (hn' : m₂.nextblock = m₁.nextblock) (hp : apart X Y) :
+    ∃ m₃ m₄, d m = some (b, m₃, Y) ∧ c m₃ = some (a, m₄, X) ∧
+      (∀ g o, Mem.perm m₂ g o .Max .Nonempty →
+        ¬ (∃ lo hi, .bytes .update g lo hi ∈ X ∧ .bytes .update g lo hi ∈ Y ∧ lo ≤ o ∧ o < hi) →
+        ZMap.get o (PMap.get g m₄.mem_contents) = ZMap.get o (PMap.get g m₂.mem_contents)) ∧
+      ∀ g lo hi, .bytes .update g lo hi ∈ X → .bytes .update g lo hi ∈ Y → valid_block m g → lo < hi →
+        getN (hi - lo).toNat lo (PMap.get g m₄.mem_contents) =
+          getN (hi - lo).toNat lo (PMap.get g m₂.mem_contents) := by
+  obtain ⟨m₃, m₄, k', h', n₃, n₄⟩ := After.either hc hd h k hn hn' hp
+  have e₃ : m₃.nextblock = m.nextblock := by rw [n₃.next, hn', hn]
+  have r₁ := (hc m a m₁ X h).2.2.1 _ (Pos.le_refl _)
+  have r₂ := (hd m₁ b m₂ Y k).2.2.1 _ (Pos.le_refl _)
+  have r₃ := (hd m b m₃ Y k').2.2.1 _ (Pos.le_refl _)
+  have r₄ := (hc m₃ a m₄ X h').2.2.1 _ (Pos.le_refl _)
+  refine ⟨m₃, m₄, k', h', fun g o hq hT => ?_, fun g lo hi hx hy hv hlt => ?_⟩
+  · have v₂ : valid_block m₂ g := Mem.perm_valid_block _ _ _ _ _ hq
+    have v₁ : valid_block m₁ g := by unfold valid_block at *; rwa [hn'] at v₂
+    have v : valid_block m g := by unfold valid_block at *; rwa [hn] at v₁
+    have v₃ : valid_block m₃ g := by unfold valid_block at *; rwa [e₃]
+    by_cases hX : Writes X g o
+    · have hY : ¬ Writes Y g o := fun hY => by
+        obtain ⟨kx, lo, hi, hk, hx, h₁, h₂⟩ := hX
+        obtain ⟨ky, l, u, hk', hy, h₃, h₄⟩ := hY
+        obtain ⟨e₁, e₂, e₃, e₄⟩ := (apart_writes hp hx hk h₁ h₂).2 ky l u hk' hy h₃ h₄
+        subst e₁ e₂ e₃ e₄
+        exact hT ⟨_, _, hx, hy, h₁, h₂⟩
+      rw [r₂.contents g o v₁ hY]
+      exact n₄.contents g o (r₂.less g o _ _ v₁ hq) (.inr hX) fun ⟨lo, hi, e, hS, h₁, h₂⟩ =>
+        hY ⟨.update, lo, hi, by decide, hS.1, h₁, h₂⟩
+    · rw [r₄.contents g o v₃ hX]
+      by_cases hY : Writes Y g o
+      · exact n₃.contents g o hq (.inr hY) fun ⟨lo, hi, e, hS, h₁, h₂⟩ =>
+          hX ⟨.update, lo, hi, by decide, hS.1, h₁, h₂⟩
+      · rw [r₃.contents g o v hY, r₂.contents g o v₁ hY, r₁.contents g o v hX]
+  · have fX : Free X g lo hi := (apart_free hp).1 hy
+    have fY : Free Y g lo hi := (apart_free hp).2 hx
+    have v₁ : valid_block m₁ g := by unfold valid_block at *; rwa [hn]
+    have v₃ : valid_block m₃ g := by unfold valid_block at *; rwa [e₃]
+    obtain ⟨-, -, x₁, y₁, hx₁, hy₁⟩ := After.updated hc h hx fX hv hlt
+    obtain ⟨-, -, _, y₂, -, hy₂⟩ := After.updated hd k hy fY v₁ hlt
+    obtain ⟨-, -, _, y₃, -, hy₃⟩ := After.updated hd k' hy fY hv hlt
+    obtain ⟨-, -, _, y₄, -, hy₄⟩ := After.updated hc h' hx fX v₃ hlt
+    have P₃ : Shared X Y m m₁ g lo hi (-(x₁ - y₁)) :=
+      ⟨hx, hy, x₁, hx₁, by rw [show x₁ + -(x₁ - y₁) = y₁ by omega]; exact hy₁.holds⟩
+    obtain ⟨-, -, z, hz, hz'⟩ := n₃.moved g lo hi (x₁ - y₁) P₃
+    have P₄ : Shared Y X m m₃ g lo hi (y₃ - x₁) :=
+      ⟨hy, hx, x₁, hx₁, by rw [show x₁ + (y₃ - x₁) = y₃ by omega]; exact hy₃.holds⟩
+    have s₁ := hy₃.holds.add hz' (y₁ - x₁)
+    have s₂ := hz.same hy₂.holds
+    rw [n₄.bytes P₄ hy₁ hy₄, hy₂.bytes, show y₁ + (y₃ - x₁) = y₃ + (y₁ - x₁) by omega, s₁,
+      show z + (x₁ - y₁) + (y₁ - x₁) = z by omega, s₂]
 
 end LCC.Cparser.CSemantics.Objects
