@@ -590,6 +590,59 @@ theorem linux_bounded_defined (h : transf_c_executable syms N p true = .ok f) (p
   linux_defined h (fun no => by cases no) (started_less started (Nat.le_add_right ..)) (linux_le (executable_pages h) page started above)
     safe hb
 
+/-- The same for a program of several files. -/
+theorem linux_units_bounded (h : transf_c_units syms N ps true = .ok f) (linked : link_list ps = some p) (page : PageSize P)
+    (started : Elf.Started f (N + P) s) (above : s.sp.toNat ≤ top)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ behavior_improves b' b := by
+  obtain ⟨b₁, h₁, -, lift⟩ := Cut.more_rights (Bad := fun _ => False) (linux_le (other := other) (top := top) (units_pages h linked) page started above)
+    (fun _ h => h.elim) hb
+  obtain ⟨symbols', refines⟩ := units_refines h linked (fun no => by cases no) (started_less started (Nat.le_add_right ..))
+  obtain ⟨b', source, improves⟩ := refines.preservation b₁ (running_symbols h₁)
+  exact ⟨b', source, (lift (.inl improves)).elim id fun ⟨_, _, _, _, _, no, _⟩ => no.elim⟩
+
+omit abi [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+/-- When `malloc` has no memory, its store through the null pointer is an
+    access that the process may not make, whatever else is mapped, if nothing
+    is mapped at address 0. -/
+theorem linux_full (ok : Elf.checkPages f = true) (page : PageSize P) (started : Elf.Started f (N + P) s) (above : s.sp.toNat ≤ top)
+    (null : ¬ other.writable 0) (full : HeapFull (Elf.zones f N s.sp) u) : HeapFull (Elf.linux P f N top s.sp other) u := by
+  refine ⟨fun allowed => ?_, full.next, full.null⟩
+  have := allowed.safe _ full.next ⟨true, u.x 4 + 0, 8⟩ List.mem_cons_self 0 (show 0 < 8 by decide)
+  rw [full.null] at this
+  exact this.elim (pages_rights (G := 0) ok page started above).null null
+
+/-- **A program with `malloc` and a static bound for its stack**, in a
+    process that has the `N` bytes which the compiler computed and nothing
+    mapped at address 0: all that the process does is a behavior of the C
+    program, with fewer undefined behaviors, or the beginning of one up to a
+    call of `malloc` for which the arena has no room. There the next
+    instruction is the store of `malloc` through the null pointer, and the
+    process may not execute it. The stack does not overflow. -/
+theorem linux_heap_bounded (h : transf_c_heap syms N p true = .ok f) (page : PageSize P) (started : Elf.Started f (N + P) s)
+    (above : s.sp.toNat ≤ top) (null : ¬ other.writable 0)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N top s.sp other) symbols s (HeapFull (Elf.linux P f N top s.sp other)) b b' := by
+  have full := fun u => linux_full (u := u) (heap_pages h) page started above null
+  obtain ⟨b₁, h₁, -, lift⟩ := Cut.more_rights (Bad := HeapFull (Elf.zones f N s.sp))
+    (linux_le (other := other) (top := top) (heap_pages h) page started above) (fun u bad => .access (full u bad).fault) hb
+  obtain ⟨b', source, cut⟩ := executable_heap h (fun no => by cases no) (started_less started (Nat.le_add_right ..)) symbols h₁
+  exact ⟨b', source, (lift cut).imp fun u bad => full u bad.1⟩
+
+/-- The same for a program of several files. -/
+theorem linux_units_heap_bounded (h : transf_c_units_heap syms N ps true = .ok f) (linked : link_list ps = some p) (page : PageSize P)
+    (started : Elf.Started f (N + P) s) (above : s.sp.toNat ≤ top) (null : ¬ other.writable 0)
+    (hb : ProgramBehaves (running (Elf.linux P f N top s.sp other) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut (Elf.linux P f N top s.sp other) symbols s (HeapFull (Elf.linux P f N top s.sp other)) b b' := by
+  have full := fun u => linux_full (u := u) (units_heap_pages h linked) page started above null
+  obtain ⟨b₁, h₁, -, lift⟩ := Cut.more_rights (Bad := HeapFull (Elf.zones f N s.sp))
+    (linux_le (other := other) (top := top) (units_heap_pages h linked) page started above) (fun u bad => .access (full u bad).fault) hb
+  obtain ⟨b', source, cut⟩ := units_heap h linked (fun no => by cases no) (started_less started (Nat.le_add_right ..)) symbols h₁
+  exact ⟨b', source, (lift cut).imp fun u bad => full u bad.1⟩
+
 /-- **At any time**, what the process has done is the beginning of what the
     program does, if the program has no undefined behavior: also for programs
     that never end, and for each size of the stack. -/

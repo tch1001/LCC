@@ -182,7 +182,10 @@ with CompCert's passes from C:
   one of the `G` bytes (or, with a heap, up to the store at address 0 in `malloc`). `linux_units_program` and
   `linux_units_heap_program` are the same for linked units. `linux_bounded` and `linux_bounded_defined`: for a program with a static
   bound for its stack, in a process with the `N` bytes that the compiler computed and one page between the file and SP, there is no
-  second case: all that the process does is a behavior of the C program, up to undefined behavior. `linux_program_exists`: for each
+  second case: all that the process does is a behavior of the C program, up to undefined behavior (`linux_units_bounded` for linked
+  units). `linux_heap_bounded` and `linux_units_heap_bounded` (29 December): the same with `malloc`, where the only early end is the
+  store at address 0 in `malloc` when the arena is full, if nothing else is mapped writable at address 0 (`linux_full`); the stack does
+  not overflow, and no margin and no free room below the stack is asked for. `linux_program_exists`: for each
   size of pages and each stack that fits, there is such a process, it has a behavior, and that is one of the two cases; so the
   theorems are not about nothing (`linux_heap_program_exists` with a heap).
 - `Integration/AnyStack.lean`: the file does not depend on the number of bytes of stack that the compiler was told (`translateAny_stack`),
@@ -198,7 +201,8 @@ with CompCert's passes from C:
   just below its stack. `Integration/SourceHeapOverflow.lean`: `translateHeapAny_correct`, the same for texts that call `malloc` and `free`.
 
 `tests/AArch64Machine.lean` prints the axioms of these theorems (`propext`, `Classical.choice`, `Quot.sound`) and compares
-single encodings with LLVM's.
+single encodings with LLVM's. On 29 December: 110 theorems, 104 with these three axioms, 6 with `propext` and `Quot.sound` only, no
+other axiom.
 
 ### Limits
 
@@ -240,7 +244,7 @@ single encodings with LLVM's.
 
 | check | result |
 |---|---|
-| `tests/aarch64-elf.sh`: `tests/c`, `tests/aarch64-elf` and its `units` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel and garbage in all registers but SP; `main` returns or calls `exit` | 95 programs: 91 compiled (16 of them without a static stack bound), 83 agree with gcc, 5 with CompCert for x86-64, 2 differ (47, 57), 1 (`heapfull`) fills the arena on purpose and faults; 4 refused |
+| `tests/aarch64-elf.sh`: `tests/c`, `tests/aarch64-elf` and its `units` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel and garbage in all registers but SP; `main` returns or calls `exit` | 95 programs: 91 compiled (16 of them without a static stack bound), 83 agree with gcc, 5 with CompCert for x86-64, 2 differ (47, 57), 1 (`heapfull`) fills the arena on purpose and faults; 4 refused. Run again at the tip on 29 December (`MALLOC=1`): the same numbers, and all 91 files byte for byte those of 24 December. The script exits with 1 because of 47 and 57 |
 | the same with `STACKS="4096 16384 65536"` (`tests/aarch64-overflow.py`): each file with these stacks | 260 runs give the same result, 13 the beginning of the output and then a fault at most `margin` bytes below the stack (or at address 0 for a full arena), 0 anything else |
 | `MALLOC=1 tests/aarch64-elf-upstream.sh`: CompCert's `test/c` and `test/regression` with the verified `malloc` | 95 compiled, 10 refused, 91 agree with CompCert for x86-64, 4 differ for known reasons (`attribs1`: alignment by addresses; `NaNs`: the sign of a new NaN; two builtin tests of other targets) |
 | GCC's torture tests (`gcc.c-torture/execute`, 1702 files), each with the small C library in front and `MALLOC=1` | 825 compiled (19 without a static bound), 862 refused, mostly by the front end (GNU syntax, unknown `__builtin_*`); 803 agree with gcc. Of the other 22, 20 do what CompCert for x86-64 does (they need options of gcc or its vector types), `980709-1` wants a `pow` with fractional exponents, which the test library has not, and no native compiler takes `bcp-1` |
@@ -455,7 +459,8 @@ are not trusted.
 | `Executable.linux_heap_signal`, `linux_units_heap_signal` | CompCert C with `malloc` and `free` | the same, or the early end is the store at address 0 in `malloc` when the arena is full | none |
 | `Executable.linux_run`, `linux_heap_run` (`LinuxPages.lean`) | CompCert C | at any time, what the process has written is the beginning of a behavior of the program, also for programs that never end | the C program has no undefined behavior |
 | `Executable.pages_rights`, `Rights.union` (`LinuxPages.lean`) | | the rights that Linux gives page by page are those that the theorems above want | one more page is free below the stack |
-| `Executable.linux_bounded`, `linux_bounded_defined` (`LinuxPages.lean`) | CompCert C | the first row for a process with pages of 4, 16 or 64 KiB and the other mappings of the kernel, whatever they are | the compiler found a static bound (`check = true`), and the process has that many bytes of stack |
+| `Executable.linux_bounded`, `linux_bounded_defined`, `linux_units_bounded` (`LinuxPages.lean`) | CompCert C, one or several units | the first row for a process with pages of 4, 16 or 64 KiB and the other mappings of the kernel, whatever they are | the compiler found a static bound (`check = true`), and the process has that many bytes of stack |
+| `Executable.linux_heap_bounded`, `linux_units_heap_bounded` (`LinuxPages.lean`) | CompCert C with `malloc` and `free`, one or several units | the same, or the beginning of such a behavior up to the store at address 0 in `malloc` when the arena is full, which ends the process | a static bound as in the row above, and no other mapping is writable at address 0 |
 | `Executable.linux_process`, `linux_units_process`, `linux_heap_process`, `linux_units_heap_process`, and `linux_process_run`, `linux_heap_process_run` for any time (`LinuxPages.lean`) | CompCert C, one or several units, with or without `malloc` | the second and third row for a process with pages of 4, 16 or 64 KiB, a stack of any `N` bytes (a multiple of 16) and the other mappings of the kernel | none. The model of Linux appears as: the first state is `Elf.Started` with `N + G` bytes and one page between the file and SP, and the other mappings are `Aside` |
 | `Elf.starts`, `Executable.executable_starts`, `heap_starts`, `units_starts`, `units_heap_starts`, `linux_program_exists` (`LinuxPages.lean`) | | such a first state exists, for each file that the compiler writes and each stack of at most `2 ^ 46` bytes; the process from it has a behavior, which is as the rows above say | none |
 | `Executable.executable_margin`, `heap_margin`, `units_margin`, `units_heap_margin` (`LinuxPages.lean`) | | the margin `G` of the rows above exists for each program that is compiled | none |
