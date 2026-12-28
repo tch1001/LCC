@@ -167,6 +167,20 @@ def settledTalk (cfg : Config) (text given : String) : Except String (Option (Li
 #guard configs.all fun cfg => (settledTalk cfg device "").toOption == some (some (bytes "9", 9))
 #guard configs.all fun cfg => (source { cfg } device).toOption.any fun s => s.unsettled && !s.settled.unsettled
 #guard configs.all fun cfg => (source { cfg } capitals).toOption.any fun s => !s.unsettled
+/- The same for several files: refused as they are, linked and run as settled units. -/
+def devices : List String :=
+  ["volatile int ticks = 7; int bump(void) { ticks = ticks + 2; return ticks; }",
+   "int putchar(int); int bump(void); extern volatile int ticks; int main(void) { putchar('0' + bump()); return ticks; }"]
+def linkSettled (cfg : Config) (texts : List String) : Except String (Option (List (BitVec 8) × Int32)) := do
+  let o : Pipeline.Options := { cfg }
+  match Pipeline.Units.parseAll o {} (texts.map ("test.i", ·)) with
+  | .ok (s :: l, _) =>
+    let all := Pipeline.Units.add s l
+    if !all.unsettled || all.settled.unsettled then throw "settled"
+    return (boot (← Pipeline.Units.hostedExecutable o 4096 all.settled)).bind fun s => converse cfg.target 20000 s [] []
+  | _ => throw "front end"
+#guard configs.all fun cfg => devices.permutations.all fun l => !(link cfg l "").isOk
+#guard configs.all fun cfg => devices.permutations.all fun l => (linkSettled cfg l).toOption == some (some (bytes "9", 9))
 /- A volatile variable that the program does not use is no obstacle. -/
 #guard prints "static volatile int unused = 1; int main(void) { return 3; }" "" "" 3
 
