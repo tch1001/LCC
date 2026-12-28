@@ -111,6 +111,15 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms checkImageServed_boots
 #print axioms checkImageRaw_runs
 #print axioms checkImageServed_runs
+-- The same with a library that exists (`Performs`), and states with an
+-- arena to start from.
+#print axioms checkImageRaw_starts
+#print axioms checkImageRawWith_starts
+#print axioms checkImageWrites_starts
+#print axioms Booted.arena
+#print axioms Image.Table.bootable
+#print axioms checkImageRaw_bootable
+#print axioms checkImageServed_bootable
 #print axioms Performs.always
 #print axioms checkImageRaw_performs
 #print axioms checkImageRawWith_performs

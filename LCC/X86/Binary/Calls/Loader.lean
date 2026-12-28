@@ -4,11 +4,11 @@
    an image which a checker accepts, this gives the premise `Caller` of the
    theorems, which speaks of the functions, constants and variables that the
    checker found. So no table of a checker is part of what is assumed. -/
-import LCC.X86.Binary.Calls.ImageExternal
+import LCC.X86.Binary.Calls.Perform
 
 namespace LCC.Binary.Calls
 
-open Asm AsmexpandProof
+open Asm AsmexpandProof LCC.Cparser.CSemantics.Objects
 
 /-- Memory after an executable file was mapped with a load bias. A byte of a
     PT_LOAD segment is that of the file, or zero behind the part which the
@@ -365,5 +365,126 @@ theorem checkImageServed_runs {F H name p exe fuel} {tr : Trace} {n : Int32} {de
         Starved (Image.parts ⟨name,p,exe⟩) bias (Popped s) choices s (loaded bias pcs) tr := by
   obtain ⟨pcs,h⟩ := checkImageServed_terminates hc hb
   exact ⟨pcs,fun bias s b => h bias s (checkImageServed_boots hc b)⟩
+
+/-! ## With a library that exists
+
+`Performs` of `Perform.lean` has no premise about the C library, but its
+start is still a `Caller`. Here both steps are taken together, so that what
+is assumed is a statement about the file, the stack pointer and a free
+arena. -/
+
+/-- For every state that a loader leaves, with an aligned stack, and every
+    arena of free memory there are external functions with this meaning
+    which let the bytes run to the return address of main's caller, or up
+    to a call of `malloc` for which the arena is too small. -/
+def Starts (F : Service) (u : Image) (depth : Nat) (pcs : List Nat) (tr : Trace) (n : Int32) : Prop :=
+  ∀ bias s, Booted u bias depth s → (s.regs rsp).toNat % 16 = 8 → ∀ A N, Arena u.parts bias depth A N s →
+    ∀ flags : Nat → Flags, ∃ call, Obeys F u.parts (arena A N) bias depth s call ∧ ((∃ t,
+      Exec (u.parts.Gate bias) (Popped s) (fun i => ⟨flags i,call⟩) s (loaded bias pcs) tr t ∧
+        Returned (fun a => u.parts.Owned bias a ∨ A ≤ a ∧ a < A + N) n depth s t) ∨
+      Starved u.parts bias (Popped s) (fun i => ⟨flags i,call⟩) s (loaded bias pcs) tr)
+
+/-- Programs with `printf`, `malloc` and `free`, accepted without a run. -/
+theorem checkImageRaw_starts {H name p exe} {tr : Trace} {n : Int32} {depth : Nat}
+    (hc : checkImageRaw H name p exe = true) (hi : shareable (Image.imports ⟨name,p,exe⟩) = true)
+    (hb : ProgramBehaves (Raw.semantics (Open.meaning Console.library) H p) (.Terminates tr n))
+    (hd : External.Enough (Open.meaning Console.library) p depth H) :
+    ∃ pcs, Starts (Open.meaning Console.library) ⟨name,p,exe⟩ depth pcs tr n := by
+  obtain ⟨pcs,_,h⟩ := checkImageRaw_performs hc hi hb hd
+  exact ⟨pcs,fun bias s b => h bias s (checkImageRaw_boots hc b)⟩
+
+/-- The same with guarded lines, after one run of the Asm by the checker. -/
+theorem checkImageRawWith_starts {H name p exe fuel} {tr : Trace} {n : Int32} {depth : Nat}
+    (hc : checkImageRawWith (Open.meaning Console.library) H name p exe fuel = some depth)
+    (hi : shareable (Image.imports ⟨name,p,exe⟩) = true)
+    (hb : ProgramBehaves (Raw.semantics (Open.meaning Console.library) H p) (.Terminates tr n)) :
+    ∃ pcs, Starts (Open.meaning Console.library) ⟨name,p,exe⟩ depth pcs tr n := by
+  obtain ⟨pcs,_,h⟩ := checkImageRawWith_performs hc hi hb
+  exact ⟨pcs,fun bias s b => h bias s (checkImageServed_boots hc b)⟩
+
+/-- Programs whose library functions also write memory. -/
+theorem checkImageWrites_starts {H name p exe fuel} {tr : Trace} {n : Int32} {depth : Nat}
+    (hc : checkImageWrites Strings.console H name p exe fuel = some depth)
+    (hi : composable (Image.imports ⟨name,p,exe⟩) = true)
+    (hb : ProgramBehaves (Strict.semantics (Open.change Strings.console) H p) (.Terminates tr n)) :
+    ∃ pcs, Starts (.writes Strings.console) ⟨name,p,exe⟩ depth pcs tr n := by
+  obtain ⟨pcs,_,h⟩ := checkImageWrites_performs hc hi hb
+  exact ⟨pcs,fun bias s b => h bias s (checkImageServed_boots hc b)⟩
+
+/-! ## Loaded states with an arena exist -/
+
+/-- Memory outside the segments does not matter. -/
+theorem Loaded.congr {exe bias mm mm'} (h : Loaded exe bias mm)
+    (same : ∀ g ∈ segments exe, ∀ a, g.addr ≤ a → a < g.addr + g.size → mm' (bias + a) = mm (bias + a)) :
+    Loaded exe bias mm' := by
+  intro g hg a lo hi
+  have := h g hg a lo hi
+  rw [same g hg a lo hi]
+  exact this
+
+/-- A state after loading with the stack pointer at `sp` and the first word
+    of an arena above it. -/
+theorem Booted.arena {u : Image} (ok : Loadable u.exe) {bias depth sp A : Nat} (still : word u.exe 16 2 = 2 → bias = 0)
+    (below : ∀ g ∈ segments u.exe, bias + g.addr + g.size ≤ sp - depth) (room : depth < sp) (above : sp + 8 ≤ A)
+    (high : A + 16 < 2^64) (s : State) :
+    ∃ s', Booted u bias depth s' ∧ (s'.regs rsp).toNat = sp ∧ read s'.mem A 8 = A + 16 := by
+  obtain ⟨mm,hm⟩ := Loaded.exists ok bias
+  have hsp : (set s.regs rsp (BitVec.ofNat 64 sp) rsp).toNat = sp := by
+    rw [set_same, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+  classical
+  refine ⟨{ s with
+    rip := if h : ∃ sym g, u.At 2 u.program.prog_main sym g then BitVec.ofNat 64 (bias + h.choose.addr) else 0
+    regs := set s.regs rsp (BitVec.ofNat 64 sp)
+    mem := write mm A (digits 8 (A + 16)) },⟨fun sym g hat => ?_,hm.congr fun g hg a lo hi => ?_,still,
+      fun g hg => ?_,?_,?_,fun g hg => ?_⟩,hsp,read_digits (by omega)⟩
+  · have ex : ∃ sym g, u.At 2 u.program.prog_main sym g := ⟨sym,g,hat⟩
+    dsimp only
+    rw [dif_pos ex]
+    obtain ⟨g',hat'⟩ := ex.choose_spec
+    rw [(hat'.unique hat).1]
+  · have := below g hg
+    exact write_other (.inl (by omega))
+  · have := below g hg
+    omega
+  · rw [hsp]; exact room
+  · rw [hsp]; omega
+  · rw [hsp]
+    have := below g hg
+    exact .inr (by omega)
+
+/-- For a checked image there is a state after loading with an aligned
+    stack and an arena of any size above it, so `Starts` is not empty. The
+    stack pointer is above 2^46, as on Linux, and the segments are below
+    the stack region. -/
+theorem Image.Table.bootable {u : Image} {H : Raw.Marks} {T V} (h : u.Table T V H) (ok : Loadable u.exe)
+    {bias depth sp A N : Nat} (still : word u.exe 16 2 = 2 → bias = 0) (low : bias ≤ 2^45)
+    (below : ∀ g ∈ segments u.exe, bias + g.addr + g.size ≤ sp - depth) (room : 2^46 + depth ≤ sp)
+    (above : sp + 8 ≤ A) (size : 16 ≤ N) (high : A + N < 2^64) (s : State) :
+    ∃ s', Booted u bias depth s' ∧ Arena u.parts bias depth A N s' ∧ (s'.regs rsp).toNat = sp := by
+  have rigid : u.rigid = true → bias = 0 := fun hf => by
+    unfold Image.rigid at hf
+    exact still (of_decide_eq_true (Bool.and_eq_true_iff.mp hf).1)
+  obtain ⟨_,_,ar,_,_⟩ := h.lists.arranged h.toLinked rigid low room above size high (ra := 0) (by decide) s
+  obtain ⟨s',b,hsp,hA⟩ := Booted.arena ok still below (by omega) above (by omega) s
+  exact ⟨s',b,⟨ar.positive,size,high,hA,by rw [hsp]; exact .inr above,ar.code,ar.data⟩,hsp⟩
+
+theorem checkImageRaw_bootable {H name p exe} (hc : checkImageRaw H name p exe = true)
+    {bias depth sp A N : Nat} (still : word exe 16 2 = 2 → bias = 0) (low : bias ≤ 2^45)
+    (below : ∀ g ∈ segments exe, bias + g.addr + g.size ≤ sp - depth) (room : 2^46 + depth ≤ sp)
+    (above : sp + 8 ≤ A) (size : 16 ≤ N) (high : A + N < 2^64) (s : State) :
+    ∃ s', Booted ⟨name,p,exe⟩ bias depth s' ∧ Arena (Image.parts ⟨name,p,exe⟩) bias depth A N s' ∧
+      (s'.regs rsp).toNat = sp := by
+  obtain ⟨_,ok,_,T,V,h,_⟩ := checkImageRaw_sound hc
+  exact h.bootable ok still low below room above size high s
+
+/-- Also for `checkImageRawWith` and `checkImageWrites`. -/
+theorem checkImageServed_bootable {F H name p exe fuel k} (hc : checkImageServed F H name p exe fuel = some k)
+    {bias depth sp A N : Nat} (still : word exe 16 2 = 2 → bias = 0) (low : bias ≤ 2^45)
+    (below : ∀ g ∈ segments exe, bias + g.addr + g.size ≤ sp - depth) (room : 2^46 + depth ≤ sp)
+    (above : sp + 8 ≤ A) (size : 16 ≤ N) (high : A + N < 2^64) (s : State) :
+    ∃ s', Booted ⟨name,p,exe⟩ bias depth s' ∧ Arena (Image.parts ⟨name,p,exe⟩) bias depth A N s' ∧
+      (s'.regs rsp).toNat = sp := by
+  obtain ⟨_,ok,_,T,V,h,_⟩ := checkImageServed_sound hc
+  exact h.bootable ok still low below room above size high s
 
 end LCC.Binary.Calls
