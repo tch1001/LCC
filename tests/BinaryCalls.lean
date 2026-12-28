@@ -100,6 +100,10 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Answers.strings
 -- The premise about the start, on the executable file alone: memory as a
 -- loader leaves it gives `Caller`, and such states exist.
+-- `Loaded.expected`, which tests/binary-loaded.sh compares with real
+-- processes, is exactly what `Loaded` says.
+#print axioms Loaded.expects
+#print axioms Loaded.of_expected
 #print axioms Loaded.plain
 #print axioms Loaded.data
 #print axioms Image.Table.boots
@@ -120,6 +124,14 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Image.Table.bootable
 #print axioms checkImageRaw_bootable
 #print axioms checkImageServed_bootable
+-- Any free region apart from the segments and the stack region is an arena.
+#print axioms Image.Table.arena
+#print axioms checkImageRaw_arena
+#print axioms checkImageServed_arena
+-- Everything in one statement.
+#print axioms checkImageRaw_launches
+#print axioms checkImageRawWith_launches
+#print axioms checkImageWrites_launches
 #print axioms Performs.always
 #print axioms checkImageRaw_performs
 #print axioms checkImageRawWith_performs

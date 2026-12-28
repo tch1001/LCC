@@ -198,12 +198,25 @@ In namespace `LCC.Binary.Calls`:
   size of 16 bytes or more exists for everything accepted.
 * `Waits.assisted` (Helper.lean): the code of the three conversion functions of libcompcert.a, as said in
   item 14, for every choice of undefined flags.
-* `Image.Table.boots` (Loader.lean:170): for a checked image, a state as a loader leaves it (`Booted`, a statement
-  about the PT_LOAD segments and the DT_RELA entries of the file) is a caller in the sense of all theorems above.
-  `checkImage_boots`, `checkImageRun_boots`, `checkImageRaw_boots`, `checkImageServed_boots` say this for each
-  checker, `checkImageRaw_runs` (Loader.lean:343) and `checkImageServed_runs` (Loader.lean:357) restate the two
-  image theorems with `Booted` in place of `Caller`, and `Loaded.exists` and `Booted.exists` show that such states
-  exist for every loadable file. See "The premises of `Answers`, one by one".
+* `Image.Table.boots` (Loader.lean:227): for a checked image, a state as a loader leaves it (`Booted`, a statement
+  about the PT_LOAD segments, the relocations of the dynamic section and the symbols of the file) is a caller in the
+  sense of all theorems above. `checkImage_boots`, `checkImageRun_boots`, `checkImageRaw_boots`,
+  `checkImageServed_boots` (Loader.lean:373 to 390) say this for each checker, `checkImageRaw_runs`
+  (Loader.lean:403) and `checkImageServed_runs` (Loader.lean:417) restate the two image theorems with `Booted` in
+  place of `Caller`, and `Loaded.exists` and `Booted.exists` (Loader.lean:318, 347) show that such states exist for
+  every loadable file.
+* `checkImageRaw_launches`, `checkImageRawWith_launches`, `checkImageWrites_launches` (Loader.lean:663, 673, 683):
+  the three statements of `Perform.lean` from the loaded file. The conclusion `Launches` (Loader.lean:645) has
+  neither a table of the checker nor a premise about the C library: for every `Booted` state with RSP = 8 modulo 16
+  and every region `[A, A+N)` of 16 bytes or more that is apart from the segments of the file and from the stack
+  region and has `A + 16` in its first word, there are external functions that obey the contract, and with them the
+  bytes run to the return address of main's caller with the events and the result of the Asm, or to a call of
+  `malloc` for which the region is too small. The steps: `Starts` and `checkImage*_starts` (Loader.lean:440 to 466,
+  `Performs` with `Booted`), `Image.Table.arena` (Loader.lean:587, the premise `Arena` from the segments),
+  `Starts.launches`. `checkImageRaw_bootable` and `checkImageServed_bootable` (Loader.lean:531, 541): such states
+  with an arena exist for every accepted image.
+* `Loaded.expects` and `Loaded.of_expected` (Loader.lean:157, 174): the function `Loaded.expected`, which the test
+  of the loader evaluates, is exactly what `Loaded` says. See "The premises of `Answers`, one by one".
 
 `#print axioms` reports subsets of `propext`, `Classical.choice`, `Quot.sound`.
 
@@ -284,29 +297,68 @@ program has the behavior `Terminates tr n`. What each premise says, and what bec
 | `Caller.still` | a file of type ET_EXEC with absolute addresses in its code is at bias 0 | now `Booted.still`: every ET_EXEC file is at bias 0, read from the header (`e_type` = 2) |
 | `Caller.range`, `Caller.extent` | no function, constant or variable wraps around 2^64 | **proved** from `Booted.mapped` (no segment wraps) |
 | `Caller.room`, `Caller.high` | RSP is above `depth`, and RSP + 8 does not wrap | assumed, unchanged (`Booted.room`, `Booted.high`) |
-| `Caller.apart`, `Caller.clear` | the `depth` bytes below RSP and the return slot meet no function, constant or variable | **proved** from `Booted.apart`: they meet no segment of the file |
-| `depth` | bytes of stack below the return slot that the program may use | without a run 8388600 (`External.Enough.full`: the stack block of the expanded Asm semantics, 8 MiB, less the return slot), with a run the depth that the checker measured (8 to 1032 bytes in the programs of `tests/binary-calls.sh`) |
-| `D.Fits` | the memory of the library is apart from the stack region, from code and from the variables of the program, and RSP is 8 modulo 16 at the entry | assumed; `Performs` (Perform.lean) replaces `D` by an arena `[A, A+N)` of free memory |
-| `Obeys` | every external function returns to its caller, keeps the callee-saved registers and the stack above its return address, writes only its own memory (and what its `Writer` says), and gives the value and the events of its meaning; `malloc` gives a new block or null | **removed** by `Performs`: functions that obey exist (`Answers.allocator`, `Answers.strings`). That the real C library obeys stays an assumption |
+| `Caller.apart`, `Caller.clear` | the `depth` bytes below RSP and the return slot meet no function, constant or variable | **proved** from `Booted.apart`: they meet no segment of the file (tested, see below) |
+| `depth` | bytes of stack below the return slot that the program may use | without a run 8388600 (`External.Enough.full`: the stack block of the expanded Asm semantics, 8 MiB, less the return slot), with a run the depth that the checker measured (8 to 1032 bytes in the programs of `tests/binary-calls.sh`). A statically accepted image may also take its depth from a run that only measures: `External.survey (fun _ => true) F p fuel H = some d` gives `External.Enough F p d H` (`survey_sound`, External.lean:1315) |
+| `D.Fits` | the memory of the library is apart from the stack region, from code and from the variables of the program, and RSP is 8 modulo 16 at the entry | `Performs` and `Starts` replace `D` by an arena `[A, A+N)` of free memory; that it is apart from code and variables is **proved** when it is apart from the segments (`Image.Table.arena`); the alignment stays assumed (tested, see below) |
+| `Obeys` | every external function returns to its caller, keeps the callee-saved registers and the stack above its return address, writes only its own memory (and what its `Writer` says), and gives the value and the events of its meaning; `malloc` gives a new block or null | **removed** in `Performs` and `Starts`: functions that obey exist (`Answers.allocator`, `Answers.strings`). That the real C library obeys stays an assumption |
 | `choices` | undefined flags and the answers of the library | universally quantified, no premise |
 
-`Booted u bias depth s` (Loader.lean:158) is the new form of `Caller`. It does not mention the lists of functions and
-variables that the checker made, only the file:
+`Booted u bias depth s` (Loader.lean:215) is the new form of `Caller`. It does not mention the lists of functions and
+variables that the checker made, only the file and the names of the program:
 
-* `loaded`: for every PT_LOAD segment and every address `a` in it (`p_memsz` bytes from `p_vaddr`), memory at
-  `bias + a` holds the byte of the file, or zero behind `p_filesz`, unless an entry of DT_RELA covers `a`. If an
-  entry of type R_X86_64_RELATIVE covers it, memory holds the corresponding byte of `bias + addend`. Nothing is said
-  about the eight bytes of other entries (GLOB_DAT, JUMP_SLOT, COPY: they get addresses from other files) and nothing
-  about memory outside the segments.
+* `loaded` (`Loaded`, Loader.lean:34): for every PT_LOAD segment and every *settled* address `a` in it (`p_memsz`
+  bytes from `p_vaddr`), memory at `bias + a` holds the byte of the file, or zero behind `p_filesz`, unless an entry
+  of DT_RELA or DT_JMPREL covers `a`. If an entry of type R_X86_64_RELATIVE covers it, memory holds the corresponding
+  byte of `bias + addend`. Nothing is said about the eight bytes of other entries (GLOB_DAT, JUMP_SLOT: they get
+  addresses from other files) and nothing about memory outside the segments. Settled (`Image.Settled`,
+  Loader.lean:22) are all addresses of a segment that is not writable, and in a writable segment those inside an
+  object symbol which carries the name of an identifier of the program.
 * `still`, `mapped`, `rip`, `room`, `high`, `apart` as in the table.
 * All registers but RIP and RSP, all flags and all other memory are arbitrary.
 
-`Image.Table.boots` proves `Caller` from it. The work is in `Loaded.plain` (a range that no relocation touches holds
-the bytes of the file) and `Loaded.data` (a range in which only RELATIVE entries lie holds `relocated (relative exe)
-bias ...`, which is how `Image.parts` describes a variable), and in the facts `Image.Fn.untouched`, `Image.Var.at_`
-and `Image.pool` that the image checker already established. `Booted.exists`: for a file with `Loadable`, every bias
+A false statement and its counterexample: the first form of `Loaded` (638020d) said this of every byte of every
+segment. For a real process that is wrong, so the premise could not have been met. glibc 2.35 rewrites entries of the
+dynamic section in place (in a PIE it adds the bias to the values of DT_GNU_HASH, DT_STRTAB, DT_SYMTAB, DT_PLTGOT,
+DT_JMPREL, DT_RELA and DT_VERSYM, and in every file it fills DT_DEBUG), and with lazy binding it fills the
+second and third word of the table at DT_PLTGOT. Smallest case: `tests/c/01_return42.c` as PIE, 30 to 36 bytes of
+`.dynamic` differ from the file at `main`, the first at link-time address 0x3e79; as ET_EXEC with `printf`, 6 bytes
+of `.dynamic` and 12 of `.got.plt`. All of them are in the writable segment and in no symbol, which is why `Settled`
+leaves that part open. Found by `tests/binary-loaded.sh` (below) before it had the restriction, and kept there as the
+control that the comparison can fail.
+
+Test of these premises against real processes: `tests/binary-loaded.sh` compiles every program of `tests/c` with
+`lcc` as PIE and as ET_EXEC, starts it under gdb with a random load bias, stops at the first instruction of `main`
+and compares the memory of the segments with what the Lean definition says: `tests/BinaryLoaded.lean`, compiled to
+native code, prints `Loaded.expected` for the file and the bias, and `Loaded.expects` and `Loaded.of_expected`
+prove that this function is `Loaded` for settled addresses. `tests/binary-loaded.py` computes the bytes a second
+time by hand and requires the two to agree. Which addresses are settled is decided by the script, and it checks
+more than the definition claims: all object symbols of the symbol table, not only those of the program. It also
+checks that RSP is 8 modulo 16, that 8388600 bytes below RSP reach no segment, that the direction flag is clear
+and that MXCSR is 0x1f80. Result on 2026-12-29 (glibc 2.35, gdb 12.1): 168 images, no difference; the control over
+all bytes differs. This is a test on one system, not a proof about the loader.
+
+`Image.Table.boots` proves `Caller` from it. The work is in `Loaded.plain` (a settled range that no relocation
+touches holds the bytes of the file) and `Loaded.data` (a settled range in which only RELATIVE entries lie holds
+`relocated (relative exe) bias ...`, which is how `Image.parts` describes a variable), and in facts that the image
+checker already established: a function is in a segment with flags R+X (`Image.Fn.executable`) and no relocation
+touches it, a constant of the pool is in a segment that is not writable (`Image.pool`), and a variable is an object
+symbol with the name of its identifier (`Image.Var.at_`). `Booted.exists`: for a file with `Loadable`, every bias
 (0 for ET_EXEC) and every `sp` with `depth < sp`, `sp + 8 < 2^64` and all segments below `sp - depth` there is a
-`Booted` state, so the theorems are not empty. Kind of evidence: semantic proof, for all files; no test is involved.
+`Booted` state, so the theorems are not empty. `Image.Table.bootable` adds an arena above the stack for `Starts`.
+Kind of evidence: `boots`, `runs`, `starts`, `launches` and the existence statements are semantic proofs, for all
+files. That real loaders produce `Booted` states is an assumption, supported by the test above.
+
+All premises of the strongest statement, `checkImageRaw_launches`, in plain words: (1) `checkImageRaw` accepts the
+expanded Asm and the file; (2) the file imports each library function under one signature (`shareable`, decided by
+evaluation); (3) the expanded Asm terminates with the trace and the result in `Raw.semantics` with the meaning of
+`Console.library` for its external functions; (4) `depth` suffices, which 8388600 always does, and so does the depth
+measured by `External.survey`; (5) the first state
+is `Booted`: RIP at `main`, the settled bytes of the segments as in the file with RELATIVE relocations applied,
+ET_EXEC at bias 0, no segment wraps, `depth` bytes below RSP and the return slot meet no segment; (6) RSP is 8 modulo
+16; (7) a free region apart from segments and stack starts with the word `A + 16`. Then functions that obey the
+contract exist and with them the bytes return, unless `malloc` ran out of the region. Not concluded: that the C
+library of the system is such a function. Outside the model as before: pages and permissions, signals, threads,
+the direction flag, MXCSR.
 
 What is still assumed about the start, and why it cannot be proved here:
 
@@ -328,7 +380,8 @@ What is still assumed about the start, and why it cannot be proved here:
 
 ## Upstream findings
 
-One finding, reproduced with ccomp 3.17. Nothing was reported to anyone.
+Two findings, reproduced with ccomp 3.17. Nothing was reported to anyone. The first is wrong code, the second a
+gap in the semantics with right code.
 
 ### Dense switches: wrong code in CompCert 3.17 and here
 
@@ -353,6 +406,25 @@ A dense switch on a parameter is accepted if every call in the program provides 
 upper half. The function alone would not be right for callers from other compilers.
 For other indices one run of the Asm decides (`checkImageRun`): `long_switch.c` has a dense switch on
 `long long` and is accepted, `jump_upper.c` is refused also with a run.
+
+### Bit-fields of local structures: no behavior for the first store
+
+```c
+struct s { unsigned a : 3; unsigned b : 5; };
+int main(void) { struct s x = { 5, 7 }; return x.a + x.b; }
+```
+
+`ccomp -interp` of 3.17 stops with "Stuck state: in function main, expression `<loc x> = 5`", "ERROR: Undefined
+behavior". The program compiled by ccomp returns 12. The same happens without an initializer
+(`struct s x; x.a = 5; return x.a;`: stuck in the interpreter, 5 when compiled). Read off the sources:
+`store_bitfield_intro` (cfrontend/Cop.v:1135, and the same rule in the port) asks
+`Mem.loadv (chunk_for_carrier sz) m addr = Some (Vint c)`, so the storage unit has to hold a defined integer
+before the first store into it, and the stuck expression shows that the initializer of a local is elaborated into
+stores of the members. C gives both programs a value: after the stores all named bits are set. So CompCert C has no
+behavior for a local structure whose first access to a storage unit is a store to a bit-field, its theorem says
+nothing about such a program, and the generated code is nevertheless the expected one. `lcc` behaves the same and
+stays as it is. It concerns 19, 54 and 66 of `tests/c`: their images can be accepted, but no statement with a
+behavior applies. Whether this is known upstream was not looked up.
 
 ## Tests
 
@@ -389,6 +461,9 @@ variables of the Asm memory. One changed bit at every byte of code, data, consta
 except redundant encodings, which run to the same result, and so is every changed bit of the
 relocations, symbols and stubs on which variables and imports depend. The library calls
 are answered by an executable console, which overwrites the free stack and all caller-saved registers.
+
+`tests/binary-loaded.sh` (3 to 10 minutes, needs gdb) is the test of the premise about the loader described under
+"The premises of `Answers`, one by one": 168 images, status 0.
 
 Not accepted: 22, 51, 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67 and 82
 (`bsr`), 49 (a call through a pointer in a structure of the caller's frame), 50 (`qsort`).
@@ -463,6 +538,41 @@ run       2  string move                                     68 77
 run       3  code of __compcert_i64_dtou or _utod            55 57 79
 ```
 
+Counted again on 2026-12-29 at 0d81cd6 (the checkers are unchanged since 385d0c3): the same numbers and the same
+lines. The script now also says what each program with a run would need at once, where "index" stands for the two
+classes with an index, "pointer" for loads, stores, copies of bytes and string moves through other pointers, and
+"library code" for the conversion functions:
+
+```
+needs     5  index                                                   09 30 44 54 66
+needs     5  index + pointer                                         36 45 46 62 68
+needs     3  comparison + index + pointer                            27 71 77
+needs     3  comparison + pointer                                    10 12 50
+needs     2  call through a register                                 31 81
+needs     1  call through a register + comparison                    70
+needs     1  call through a register + pointer                       78
+needs     1  comparison + index                                      58
+needs     1  comparison + library code                               55
+needs     1  index + library code                                    57
+needs     1  library code                                            79
+needs     1  pointer                                                 53
+```
+
+So no single class with a small rule is left: every remaining program needs bounds on an index, facts about
+pointers kept in memory, calls through tables, or definedness of an argument. The largest step is the index. In
+09, 54 and 66 every guarded line is in a counted loop of one shape (read off the assembly):
+`xorl r, r; L: ... movslq r, i; access c(base, i, scale) ...; leal 1(r), r; cmpl $N, r; jl L` with `base` a range
+of the own frame. 30 (`itoa10`: the number of digits bounds the index) and 44 (bounds that are variables) are not of
+this shape. What the rule needs, none of it done: a fact "the Asm value of r is `Vint n` with `0 ≤ n < N`" in `Abs`
+(it speaks of the Asm state only, unlike a range), set by `xorl r, r` and `movl $c, r`, moved by `mov` and by
+`leal c(r)` without overflow, kept on callee-saved registers over external calls (54 calls `printf` in the loop),
+dropped when the register is written; a fact about the flags after `cmpl $N, r` which lets the taken edge of `jl`
+lower the bound to `N` (needs `eval_testcond` on `compare_ints`); `movslq` to a 64-bit bound; `Abs.Aimed` with an
+index (`c + (N-1)*scale + size` within the range); and in the inference a widening to the constants of the
+compare instructions of the function, because the bound at the loop head is found only if it is guessed. Expected
+effect: 09, 54 and 66 static, 51 in all. But only 09 would gain a theorem: 54 and 66 have no behavior in CompCert C
+(see the last section), so the step is worth less than the count says.
+
 52 became static with the first step, 11, 21 and 39 with the second. No image went the other way: the two outputs
 were compared line by line (168 images). In the programs that still need a run the guarded lines became fewer
 (10: 6 to 2, 78: 19 to 5, 53: 6 to 3, 45: 52 to 44).
@@ -533,6 +643,9 @@ What each class would need:
 
 ## Next steps
 
+0. Bounds of indices in counted loops, as described at the end of "Static acceptance" (09, 54, 66). Then a static
+   bound of the stack for programs without recursion, which would replace the 8 MiB of the static theorems, and a
+   check that `_start` passes the address of the symbol `main` to `__libc_start_main`.
 1. Addresses of locals in variables and in blocks of `malloc`, and function pointers read from local
    structures (49). Both limits come from `Clean`: today nothing is known of a code pointer in a register, because it
    may be a return address read from old stack contents. In Asm a function pointer has offset 0 and a return address another offset,
@@ -600,8 +713,98 @@ What each class would need:
   lists are repaired.
 * 2026-12-24 18:30 · Stopped by the user in the middle of the loader step. The full `tests/binary-calls.sh` at 385d0c3
   was stopped with it after 17 sources, all passing up to there; no status.
-* 2026-12-29 01:00 · Resumed. 638020d: `Loader.lean` (`Loaded`, `Booted`, `Image.Table.boots`, `Booted.exists`,
+* 2026-12-29 00:50 · Resumed. 638020d: `Loader.lean` (`Loaded`, `Booted`, `Image.Table.boots`, `Booted.exists`,
   `checkImageRaw_runs`, `checkImageServed_runs`). `lake build LCC`: "Build completed successfully (3027 jobs)".
   `tests/BinaryCalls.lean` passes, 102 axiom lines, all within `propext`, `Classical.choice`, `Quot.sound`. The
   external functions that write memory (goal 2): the exact statement of `checkImageWrites_terminates` and the check
   that lane elab composes it from raw text are on the board, entry of 2026-12-24 16:42.
+* 2026-12-29 01:00 · 3073c60: `Starts`, `checkImageRaw_starts`, `checkImageRawWith_starts`, `checkImageWrites_starts`,
+  `Booted.arena`, `Image.Table.bootable`. `lake build LCC lcc` status 0, `tools/check-proof-boundary.sh` passes,
+  `tests/BinaryCalls.lean` passes (109 axiom lines).
+* 2026-12-29 01:15 · 773ecd3, 0d81cd6: the first `Loaded` was false of real processes (the dynamic section and the
+  table at DT_PLTGOT, see the counterexample above); now it speaks of settled bytes only. `tests/binary-loaded.sh`:
+  168 images, status 0. `tests/binary-survey.sh -lines` again: 48 static, 25 with a run, 11 refused, as before.
+* 2026-12-29 01:20 · 5e41d75: `Image.Table.arena`. `lake build LCC` status 0, `tests/BinaryCalls.lean` passes (112
+  axiom lines).
+* 2026-12-29 01:25 · 6bc96a7: `Launches` and the three `_launches` theorems. Board entry.
+* 2026-12-29 01:40 · 57193ba: `Loaded.expected` with `Loaded.expects` and `Loaded.of_expected`; the loader test takes
+  its bytes from the Lean definition (`tests/BinaryLoaded.lean`). `tests/binary-loaded.sh`: 168 images, status 0.
+  `lake build LCC` status 0, `tests/BinaryCalls.lean` passes (117 axiom lines).
+* 2026-12-29 01:52 · `tests/binary-check.sh`, `tests/binary-loop.sh`, `tests/loop-trace.sh`: status 0 each. The full
+  `tests/binary-calls.sh` at 638020d was stopped by a time limit of 60 minutes on a loaded machine after 127 of its
+  151 images, all passing in order (everything up to `strings.c` as PIE). The rest (`-write`, `-static`, `-refused`,
+  `-unsafe`) was started again by itself; see the next entry. `tests/binary-calls.sh -run-print N` for 54, 66, 57,
+  62, 50: status 1, "expanded Asm did not return"; for 44: stopped after 5 minutes.
+
+## Coverage of the 84 programs of `tests/c`
+
+Counted by `tests/binary-survey.sh` on 2026-12-29 at 0d81cd6, both images (PIE and ET_EXEC) of each program, nothing
+executed. "Static" means: `checkImage` or `checkImageRaw` accepts, so `checkImageRaw_runs` and, for the library
+functions that `Console.library` knows, `checkImageRaw_starts` apply to the image, under the premises listed in
+"The premises of `Answers`, one by one" and provided the expanded Asm has a terminating behavior (19 has none).
+"With a run" means: only `checkImageRun`, `checkImageRawWith` or `checkImageWrites` can accept, after evaluating the
+Asm once within the fuel (`checkImageServed_runs`, `checkImageRawWith_starts`, `checkImageWrites_starts`).
+The end-to-end statement from C text is composed by lanes elab and integration, not here.
+
+```
+programs: 84, static: 48, with a run of the Asm at best: 25, refused: 11
+static:  48  01 02 03 04 05 06 07 08 11 13 14 15 16 17 18 19 20 21 23 24 25 26 28 29 32 33 34 35 37 38 39 40 41 42 43 47 48 52 56 59 60 64 69 72 73 74 83 84
+run:     25  09 10 12 27 30 31 36 44 45 46 50 53 54 55 57 58 62 66 68 70 71 77 78 79 81
+refused: 11  22 49 51 61 63 65 67 75 76 80 82
+refused   5  not certified                                           22 51 65 75 76
+refused   2  instruction without a machine form                      67 82
+refused   1  call through a register that is not clean               49
+refused   1  variable ticks                                          61
+refused   1  function iabs                                           63
+refused   1  variable trace                                          80
+run      15  load through a pointer with an index                    09 27 30 36 44 45 46 54 57 58 62 66 68 71 77
+run      10  store through a pointer with an index                   09 27 30 36 44 45 46 68 71 77
+run       9  comparison or difference of addresses                   10 12 27 50 55 58 70 71 77
+run       8  load through a pointer                                  10 12 27 36 45 46 50 71
+run       4  call through a register                                 31 70 78 81
+run       4  copy of bytes through an unknown address                53 62 77 78
+run       3  store through a pointer                                 36 45 46
+run       2  string move                                             68 77
+run       1  code of __compcert_i64_dtou, __compcert_i64_utod        55
+run       1  code of __compcert_i64_utod                             57
+run       1  code of __compcert_i64_dtou                             79
+needs     5  index                                                   09 30 44 54 66
+needs     5  index + pointer                                         36 45 46 62 68
+needs     3  comparison + index + pointer                            27 71 77
+needs     3  comparison + pointer                                    10 12 50
+needs     2  call through a register                                 31 81
+needs     1  call through a register + comparison                    70
+needs     1  call through a register + pointer                       78
+needs     1  comparison + index                                      58
+needs     1  comparison + library code                               55
+needs     1  index + library code                                    57
+needs     1  library code                                            79
+needs     1  pointer                                                 53
+```
+
+The first three lines after the count give the programs of each kind. The lines `refused` and `run` give the check
+that fails, and a program appears in every class of which it has a line. The lines `needs` give for each program with
+a run all that it needs at once ("index": the two classes with an index; "pointer": loads, stores, copies of bytes
+and string moves through other pointers; "library code": the conversion functions of libcompcert.a). Refused: 22, 51,
+65, 75, 76 use `va_arg` or define variadic functions, 67 and 82 use `bsr`, 49 calls through a pointer read from a
+structure in the caller's frame, 61 and 80 have volatile variables, 63 defines the variadic `iabs`.
+
+What is known of these programs beyond acceptance, from the lists of `tests/binary-calls.sh` (which runs the image
+and compares with the native program), from six runs by hand today, and from `ccomp -interp` of CompCert 3.17 as a
+reference for the behavior in CompCert C (it does not know `strlen`, `write`, `qsort`, variadic definitions and
+builtins, so it is silent about 14, 22, 27, 30, 50, 51, 65, 67, 75, 76, 82):
+
+* Static, 48: 37 are run in the test and print and return what the native program does (01-08 11 16 17 20 21 24 26
+  29 32 34, 13 18 23 25 28 33 35, 14 15 48 52 56 59 64 69 73 74 83 84). 8 are only checked statically there, because
+  their runs are long (37 38 40 41 42 43 47 60). 39 is in no list; it was accepted with a run by hand before the
+  takeover. 19 and 72 have no behavior in CompCert C (`ccomp -interp`: undefined behavior, a bit-field of an
+  uninitialized structure in 19 and `%` on a pointer in 72), so no theorem applies to them.
+* With a run, 25: 17 are accepted with their run in the test (09 10 12 27 30 31 36 53 55 58 68 70 71 77 78 79 81).
+  45 and 46 were accepted by hand before the takeover (185 s and 581 s), not repeated. 44 was stopped after 5
+  minutes. For 50, 54, 57, 62 and 66 the test stops with "expanded Asm did not return": the Asm has no terminating
+  run in the semantics with `Console.library`. `ccomp -interp` reports undefined behavior for 54 and 66 (a bit-field
+  of an uninitialized structure is written, as in 19) and for 57 (`(int) 2147483648.f`); 50 calls `qsort` with a
+  callback; 62 returns in the interpreter and uses `%p`, the reason was not examined.
+
+So the image theorems have their premise about the behavior for at most 46 of the static programs (37 of them with
+a tested run) and for 19 of those with a run.
