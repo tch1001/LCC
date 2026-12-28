@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Three defects which the C front end of LCC once had and CompCert 3.17 does
+# Four defects which the C front end of LCC once had and CompCert 3.17 does
 # not have. Each program is compiled by lcc and by ccomp with the same command;
 # the results must be the same.
 #
@@ -8,6 +8,9 @@
 #   operand  A named operand `%[name]` of an asm statement was not replaced.
 #   bytes    `printf` in the interpreter printed and counted each byte from
 #            128 on as two bytes.
+#   octal    `printf` in the interpreter wrote the zero of `%#o` before digits
+#            that the precision had already begun with a zero (`%#.3o` of 5
+#            gave `0005`), and wrote nothing for `%#.0o` of 0.
 #
 #   usage: frontend-defects.sh        (LCC, CCOMP, RUNTIME, COMPCERT_CONFIG as for run.sh)
 set -euo pipefail
@@ -40,6 +43,12 @@ END
 printf '%s\n' '#include <stdio.h>' \
   'int main(void) { int n = printf("caf\xc3\xa9 \xff\x80|\n"); printf("%d\n", n); return 0; }' \
   > "$work/bytes.c"
+
+printf '%s\n' '#include <stdio.h>' \
+  'int main(void) {' \
+  '  printf("%#.3o|%#.0o|%#o|%#o|%#5.3o|%#-6.3o|%#05o|%#.1o|\n", 5, 0, 0, 5, 5, 5, 5, 0);' \
+  '  printf("%#.3x|%#.0x|%#x|%#x|%#X|%#10.3x|%.0o|%.0x|\n", 5, 0, 0, 5, 255, 5, 0, 0);' \
+  '  return 0; }' > "$work/octal.c"
 
 failed=0
 fail() { echo "FAIL $*" >&2; failed=1; }
@@ -79,5 +88,15 @@ else
   fail "bytes: output of the interpreter differs (lcc: $(od -An -c "$work/bytes.lcc" | tr -s ' \n' ' '))"
 fi
 
-[ "$failed" = 0 ] && echo "front-end defects: 3 of 3 programs agree with ccomp"
+( cd "$work" && "$ccomp" -interp -quiet octal.c > octal.ccomp ) || fail "octal: ccomp -interp fails"
+( cd "$work" && "$lcc" -interp -quiet -interp-fuel 100000 -interp-string-limit 4096 octal.c > octal.lcc ) ||
+  fail "octal: lcc -interp fails"
+printf '%s\n' '005|0|0|05|  005|005   |00005|0|' '0x005||0|0x5|0XFF|     0x005|||' > "$work/octal.want"
+if cmp -s "$work/octal.ccomp" "$work/octal.want" && cmp -s "$work/octal.lcc" "$work/octal.want"; then
+  echo "ok   octal: 16 conversions with # and a precision as both interpreters and the C library"
+else
+  fail "octal: output of the interpreter differs (lcc: $(tr '\n' ' ' < "$work/octal.lcc"))"
+fi
+
+[ "$failed" = 0 ] && echo "front-end defects: 4 of 4 programs agree with ccomp"
 exit "$failed"

@@ -452,14 +452,18 @@ private def formatUnsignedInteger (spec : PrintfConversion) (value : Nat) : Stri
     | 'x' => (16, false)
     | 'X' => (16, true)
     | _ => (10, false)
+  let digits := conversionDigits spec base upper value
+  -- `#` with `o` asks for a first digit zero: nothing is added when the
+  -- precision has already put one there, and the zero is written for the
+  -- value zero with precision zero. With `x` it adds nothing to the value zero.
   let leader :=
-    if !spec.flags.contains '#' || value = 0 then ""
+    if !spec.flags.contains '#' then ""
     else match spec.conversion with
-      | 'o' => "0"
-      | 'x' => "0x"
-      | 'X' => "0X"
+      | 'o' => if digits.startsWith "0" then "" else "0"
+      | 'x' => if value = 0 then "" else "0x"
+      | 'X' => if value = 0 then "" else "0X"
       | _ => ""
-  applyNumericWidth spec "" leader (conversionDigits spec base upper value)
+  applyNumericWidth spec "" leader digits
 
 private def int32Length (length : String) : Bool :=
   ["", "h", "hh", "l", "z", "t"].contains length
