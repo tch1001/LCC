@@ -10,7 +10,7 @@
 -/
 import LCC.AArch64.Cfrontend.C2CObjectOrder
 import LCC.AArch64.Cfrontend.C2CObjectReach
-import LCC.Cfrontend.C2CObjectPoke
+import LCC.AArch64.Cfrontend.C2CObjectPoke
 import LCC.AArch64.Cparser.ObjectMove
 import LCC.AArch64.Cparser.ObjectModel
 

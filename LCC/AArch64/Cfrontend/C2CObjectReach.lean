@@ -9,7 +9,7 @@
 import LCC.AArch64.Cfrontend.C2CObjectExpr
 import LCC.AArch64.Cfrontend.C2CObjectPrune
 import LCC.AArch64.Cfrontend.C2CObjectTree
-import LCC.Cfrontend.C2CObjectUpdate
+import LCC.AArch64.Cfrontend.C2CObjectUpdate
 import LCC.AArch64.Cparser.ObjectLocal
 
 open LCC
