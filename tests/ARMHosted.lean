@@ -125,9 +125,17 @@ def units : List String :=
    "int getchar(void); void say(const char *); int main(void) { say(\"in: \"); return getchar(); }"]
 #guard configs.all fun cfg => units.permutations.all fun l => (link cfg l "x").toOption == some (some (bytes "in: ", 120))
 
-/- Linux can start the files: their segments are apart and below 2 GiB with the stack, so a first state exists. -/
+/- Linux can start the files: their segments are apart and end below the stack, whose top is 2^32 - 8, so a first state exists. -/
 #guard configs.all fun cfg => (Pipeline.hostedExecutable { cfg } 4096 true =<< source { cfg } capitals).toOption.any (Elf.startable · 4096)
 #guard !Elf.startable (ByteArray.mk #[1, 2, 3]) 4096
+/- Half of the address space as stack is accepted, and the file can be started
+   with it. A stack that does not fit above the program is refused, and a
+   file that was written for a small stack has no first state with that one. -/
+#guard configs.all fun cfg =>
+  (Pipeline.hostedExecutable { cfg } (2 ^ 31) true =<< source { cfg } capitals).toOption.any (Elf.startable · (2 ^ 31))
+#guard configs.all fun cfg => !(Pipeline.hostedExecutable { cfg } (2 ^ 32 - 2 ^ 17) true =<< source { cfg } capitals).isOk
+#guard configs.all fun cfg =>
+  (Pipeline.hostedExecutable { cfg } 4096 true =<< source { cfg } capitals).toOption.any (!Elf.startable · (2 ^ 32 - 2 ^ 17))
 
 /-! ## Volatile accesses -/
 
