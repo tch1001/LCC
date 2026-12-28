@@ -114,14 +114,16 @@ theorem After.either {α β : Type} {calm : Calm} {c : Mem → Option (Out α)} 
   obtain ⟨m₄, h', n₄⟩ := After.near hc h s' (fun _ _ hu => hu) (fun b lo hi e hP => (apart_free hp).1 hP.1)
   exact ⟨m₃, m₄, k', h', n₃, n₄⟩
 
-/-- The memories at the end of the two orders. Outside of the ranges that both logs update they
-    have the same contents at every byte with a permission; a range that both update, in a block
-    that was there at the start, has the same bytes. (Permissions are not compared here.) -/
+/-- The memories at the end of the two orders. They have the same blocks and the same permissions.
+    Outside of the ranges that both logs update they have the same contents at every byte with a
+    permission; a range that both update, in a block that was there at the start, has the same
+    bytes. -/
 theorem After.either_end {α β : Type} {calm : Calm} {c : Mem → Option (Out α)} {d : Mem → Option (Out β)}
     (hc : Local c calm) (hd : Local d calm) {m m₁ m₂ : Mem} {a : α} {b : β} {X Y : Log}
     (h : c m = some (a, m₁, X)) (k : d m₁ = some (b, m₂, Y))
     (hn : m₁.nextblock = m.nextblock) (hn' : m₂.nextblock = m₁.nextblock) (hp : apart X Y) :
-    ∃ m₃ m₄, d m = some (b, m₃, Y) ∧ c m₃ = some (a, m₄, X) ∧
+    ∃ m₃ m₄, d m = some (b, m₃, Y) ∧ c m₃ = some (a, m₄, X) ∧ m₄.nextblock = m₂.nextblock ∧
+      (∀ g o, PMap.get g m₄.mem_access o = PMap.get g m₂.mem_access o) ∧
       (∀ g o, Mem.perm m₂ g o .Max .Nonempty →
         ¬ (∃ lo hi, .bytes .update g lo hi ∈ X ∧ .bytes .update g lo hi ∈ Y ∧ lo ≤ o ∧ o < hi) →
         ZMap.get o (PMap.get g m₄.mem_contents) = ZMap.get o (PMap.get g m₂.mem_contents)) ∧
@@ -134,7 +136,29 @@ theorem After.either_end {α β : Type} {calm : Calm} {c : Mem → Option (Out �
   have r₂ := (hd m₁ b m₂ Y k).2.2.1 _ (Pos.le_refl _)
   have r₃ := (hd m b m₃ Y k').2.2.1 _ (Pos.le_refl _)
   have r₄ := (hc m₃ a m₄ X h').2.2.1 _ (Pos.le_refl _)
-  refine ⟨m₃, m₄, k', h', fun g o hq hT => ?_, fun g lo hi hx hy hv hlt => ?_⟩
+  refine ⟨m₃, m₄, k', h', by rw [n₄.next, hn'], fun g o => ?_, fun g o hq hT => ?_,
+    fun g lo hi hx hy hv hlt => ?_⟩
+  · by_cases v : valid_block m g
+    · have v₁ : valid_block m₁ g := by unfold valid_block at *; rwa [hn]
+      have v₃ : valid_block m₃ g := by unfold valid_block at *; rwa [e₃]
+      by_cases hX : Writes X g o
+      · rw [n₄.byte g o (.inr hX)]
+        by_cases hY : Writes Y g o
+        · obtain ⟨kx, lo, hi, hk, hx, h₁, h₂⟩ := hX
+          obtain ⟨ky, l, u, hk', hy, h₃, h₄⟩ := hY
+          obtain ⟨q₁, q₂, q₃, q₄⟩ := (apart_writes hp hx hk h₁ h₂).2 ky l u hk' hy h₃ h₄
+          subst q₁ q₂ q₃ q₄
+          obtain ⟨-, hq, -⟩ := After.updated hd k hy ((apart_free hp).2 hx) v₁ (by omega)
+          exact (hq o h₁ h₂).symm
+        · exact (r₂.byte g o v₁ hY).symm
+      · rw [r₄.byte g o v₃ hX]
+        by_cases hY : Writes Y g o
+        · exact n₃.byte g o (.inr hY)
+        · rw [r₃.byte g o v hY, r₂.byte g o v₁ hY, r₁.byte g o v hX]
+    · have e₄ : m₄.nextblock = m.nextblock := by rw [n₄.next, hn]
+      have e₂ : m₂.nextblock = m.nextblock := by rw [hn', hn]
+      rw [Mem.noaccess (m := m₄) (by unfold valid_block at *; rwa [e₄]),
+        Mem.noaccess (m := m₂) (by unfold valid_block at *; rwa [e₂])]
   · have v₂ : valid_block m₂ g := Mem.perm_valid_block _ _ _ _ _ hq
     have v₁ : valid_block m₁ g := by unfold valid_block at *; rwa [hn'] at v₂
     have v : valid_block m g := by unfold valid_block at *; rwa [hn] at v₁

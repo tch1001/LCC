@@ -407,9 +407,10 @@ has two.
   one run changes, seen from the other log, is only the integers that both
   update. `Mem.Near.symm` (`:21`), `apart_symm` (`:44`).
   `After.either_end` (`:120`) adds the memories at the end of the two
-  orders: they have the same contents at every byte with a permission
-  outside of the ranges that both logs update, and each such range in a
-  block that was there at the start has the same bytes.
+  orders: they have the same `nextblock`, the same permissions at every
+  byte, the same contents at every byte with a permission outside of the
+  ranges that both logs update, and each such range in a block that was
+  there at the start has the same bytes.
   For calls: `calls_either` (`tests/ObjectCount.lean:131`) is
   `After.either_end` with `callWith` for both operands (from
   `callWith_local`): two calls of functions of a unit without nested blocks,
@@ -439,12 +440,10 @@ Premises, in plain words:
 * `After.either`: both computations are local (calls are:
   `callWith_local`); the first run does not change `nextblock`, the second
   one neither; `apart X Y` for the logs of the run in the order of the
-  program. `After.either_end`: the same. **Not in the conclusion:** that
-  the permissions at the end of the two orders are the same (an operand may
-  call `free`; the contents are compared at the bytes with a permission
-  after the order of the program), contents of a range that both update in
-  a block that was not there at the start (there is none without new
-  blocks, but the theorem asks for `valid_block m`), and operands that make
+  program. `After.either_end`: the same. **Not in the conclusion:**
+  contents of bytes without a permission; the single bytes of a range that
+  both update (the statement is about the list of its bytes, `getN`, and
+  asks for `valid_block m` and `lo < hi`); and operands that make
   new blocks, which is every call of a
   function with parameters or local variables (`runFun` allocates one block
   for each; that a call of a function without them leaves `nextblock` as it
@@ -570,8 +569,8 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
   (`After.moved`, see the remark on 0df9bb2 at the top of this section).
   `lake build LCC` at the tip, with `After.shiftedAll` and `After.reruns`:
   2501 jobs, passed (01:54).
-* `lake build LCC` with `ObjectEither.lean`: 2502 jobs, passed (02:04).
-* `lake env lean tests/ObjectCount.lean` (02:04, at the tip): exit status
+* `lake build LCC` with `ObjectEither.lean`: 2502 jobs, passed (02:08).
+* `lake env lean tests/ObjectCount.lean` (02:08, at the tip): exit status
   0; 33 `#print axioms` lines (with `After.either_end`, `calls_either`), all within `propext`, `Classical.choice`,
   `Quot.sound`; 4 guards for the memory with the fragments of a `long` (it
   loads as that `long` and is not `solid`; after a store with `Mint64` it
@@ -607,10 +606,10 @@ Read off the Coq sources of CompCert 3.17; no typed semantics was added.
    `Mem.Counted.before`; `call_bumped`/`Reruns` from `After.reruns`). Then
    the integration lane can take this branch again. If c2c wants
    `After.reruns` in another form, change it here; it is 40 lines.
-2. `After.either_end` gives the values, the logs and the contents of the
-   memory for two operands in the other order when neither makes a new
-   block. Still to do in this lane: the permissions at the end, a proof
-   that a call of a function without parameters and local objects makes no
+2. `After.either_end` gives the values, the logs and the memory (blocks,
+   permissions, contents where there is a permission) for two operands in
+   the other order when neither makes a new block. Still to do in this
+   lane: a proof that a call of a function without parameters and local objects makes no
    new block (so that `calls_either` has no such premise for them), and
    new blocks in general (`Moves.swap` of `ObjectMoves.lean` has equal
    memories for expressions without calls and logs without updates).

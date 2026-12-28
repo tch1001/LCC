@@ -125,8 +125,8 @@ def fragments (chunk : MemoryChunk) : Option (Mem × Block) :=
     blocks (`hc`, as in `callWith_local`), and the model of the library is local. If the calls make
     no new block and their logs have no conflict, the second call gives the same value and log when
     it runs first, and the first call the same after it. Both may count in the same variable
-    (`g++;`): two updates of one range are no conflict. The memory at the end has the same contents
-    in both orders: at every byte with a permission outside of the ranges that both calls update,
+    (`g++;`): two updates of one range are no conflict. The memory at the end has the same blocks,
+    permissions and contents in both orders; the contents at every byte with a permission outside of the ranges that both calls update,
     and in each such range of a block that was there before the calls. -/
 theorem calls_either {X : Model} {calm : Calm} (hX : X.Local calm) {N : Names} {Λ : Layout}
     {code : Block → Option Callee} (hc : ∀ b f, code b = some (.defined f) → nested f.fd_body = [])
@@ -135,7 +135,8 @@ theorem calls_either {X : Model} {calm : Calm} (hX : X.Local calm) {N : Names} {
     (k : callWith X N Λ code n g tg ws m₁ = some (b, m₂, K))
     (hn : m₁.nextblock = m.nextblock) (hn' : m₂.nextblock = m₁.nextblock) (hp : apart L K) :
     ∃ m₃ m₄, callWith X N Λ code n g tg ws m = some (b, m₃, K) ∧
-      callWith X N Λ code n f tf vs m₃ = some (a, m₄, L) ∧
+      callWith X N Λ code n f tf vs m₃ = some (a, m₄, L) ∧ m₄.nextblock = m₂.nextblock ∧
+      (∀ c o, PMap.get c m₄.mem_access o = PMap.get c m₂.mem_access o) ∧
       (∀ c o, Mem.perm m₂ c o .Max .Nonempty →
         ¬ (∃ lo hi, .bytes .update c lo hi ∈ L ∧ .bytes .update c lo hi ∈ K ∧ lo ≤ o ∧ o < hi) →
         ZMap.get o (PMap.get c m₄.mem_contents) = ZMap.get o (PMap.get c m₂.mem_contents)) ∧
